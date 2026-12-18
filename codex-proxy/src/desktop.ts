@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // TypeScript, Node 22.18+. Launch the app executable directly so it inherits this environment.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { accessSync, constants, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
@@ -21,6 +21,12 @@ async function launch(): Promise<void> {
   if (realpathSync(real) === realpathSync(proxy)) throw new Error('CHEAPSHOT_CODEX_BIN names the proxy itself')
   const app = executable('CHEAPSHOT_DESKTOP_BIN', process.env.CHEAPSHOT_DESKTOP_BIN ?? '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT')
   if ([app, real].some(file => realpathSync(file) === import.meta.filename)) throw new Error('An executable path points back to the launcher')
+
+  // On macOS `comm` is the full executable path, so this finds a running instance of the same app.
+  const appPath = realpathSync(app)
+  const running = execFileSync('ps', ['-axo', 'pid=,comm='], { encoding: 'utf8' }).split('\n')
+    .some(row => { const comm = row.trim().replace(/^\d+\s+/, ''); return comm.length > 0 && comm === appPath })
+  if (running) throw new Error('ChatGPT is already running. Fully quit it with Command-Q first.')
 
   // A fresh private directory prevents a previous launch from satisfying this check.
   const dir = mkdtempSync(join(tmpdir(), 'cheapshot-desktop-'))
