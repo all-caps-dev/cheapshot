@@ -990,22 +990,31 @@ for s in '' 1; do
     *) fail "empty PDF (strict='$s'): wrong reason: $r" ;;
   esac
 done
+# CHE-895: a question is not a pass-through. The reason doubles as the permission prompt.
+pdf_ask() {
+  if printf '%s' "$2" | jq -e '
+      .hookSpecificOutput.permissionDecision == "ask" and
+      (.hookSpecificOutput.permissionDecisionReason | contains("Read again") and contains("pages: \"1-5\"") and contains("embedded images unredacted")) and
+      (.systemMessage | contains("as-is with embedded images unredacted"))' >/dev/null &&
+      ! grep -q -- '--note-passthrough' "$FAKE_LOG"; then
+    pass "$1 asks before sending the PDF without logging a pass"
+  else
+    fail "$1: $2 $(cat "$FAKE_LOG")"
+  fi
+}
 # The hook's own page-count probe is not an explicit range request.
 fresh
 o=$(input /tmp/report.pdf | FAKE_EXIT=1 FAKE_STDERR="$empty_pdf" run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
-  && pass "empty PDF without pages still passes in default mode" || fail "empty PDF without pages: $o"
+pdf_ask "empty PDF without pages" "$o"
 # With no temp file the binary's stderr is unseen, so a failed read with pages cannot be told
 # apart from a range past the end: it is denied too, not passed as pixels.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
 denied "pages past the end, no temp file"
-# Controls: a failed PDF read with no pages, or with pages but another error, still fails open
-# in default mode, as before (only a range the PDF does not have is new).
+# A different error with pages gets the normal PDF question.
 fresh
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
-  && pass "pages with another error still fails open in default mode" || fail "pages with another error: $o $(cat "$FAKE_LOG")"
+pdf_ask "pages with another error" "$o"
 # The match stops at the count, so the deny holds if the message's tail (" for <name>") changes.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | FAKE_EXIT=1 FAKE_STDERR='cheapshot: --pages 2-9999 is outside 1-1' run_hook 2>/dev/null)
@@ -1025,19 +1034,19 @@ o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDE
 '"$past" run_hook 2>/dev/null)
 fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
 # The exit-0 exception: no temp file, pages set, unreadable output from a run that exited 0 is not
-# a range past the end (that always fails), so it keeps the old default-mode pass.
+# a range past the end (that always fails), so the hook asks.
 fresh
 o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "pages, no temp file, unreadable exit-0 output still fails open" || fail "pages, no temp file, unreadable exit-0 output: $o"
+pdf_ask "pages, no temp file, unreadable exit-0 output" "$o"
 # ed_none left in the environment does not turn the no-temp-file deny into a pass.
 fresh
 o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
 denied "pages past the end, no temp file, ed_none=1 in the environment"
 fresh
 o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "no pages, no temp file: a failed PDF read still fails open" || fail "no pages, no temp file: $o"
+pdf_ask "no pages, no temp file, failed PDF read" "$o"
 
-# 8. pdf without pages: small one is denied, big one passes through with a hint
+# 8. PDF without pages: a small one returns text, a large one asks.
 fresh
 dec=$(input /tmp/report.pdf | FAKE_PAGES=5 run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "5 page pdf is denied" || fail "5 page pdf is denied"
@@ -1045,14 +1054,13 @@ grep -q -- '--via read_hook --all-rules --session s1 --json --no-ledger --pages 
 fresh
 err=$(mktemp "$ROOT/err.XXXXXX")
 out=$(input /tmp/report.pdf | FAKE_PAGES=42 run_hook 2>"$err")
-dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')
-[ -z "$dec" ] && pass "42 page pdf passes through" || fail "42 page pdf passes through: $out"
-grep -q 'pages' "$err" && grep -q '42' "$err" && pass "big pdf hint names the page count and pages" || fail "big pdf hint: $(cat "$err")"
+pdf_ask "42-page PDF" "$out"
+grep -q '42 pages' "$err" && pass "big PDF message names the page count" || fail "big PDF message: $(cat "$err")"
 
 grep -q -- '--all-rules --session s1 --json --stats' "$FAKE_LOG" && fail "big pdf never fully run" || pass "big pdf never fully run"
-# Ruling 2: the hint is a systemMessage on stdout and names the Bash escape hatch.
+# The prompt names the count and the system message keeps the terminal alternative.
 msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')
-case "$msg" in *"42"*"--all-rules --pages 1-5 /tmp/report.pdf"*"unknown option --all-rules"*) pass "big pdf systemMessage names --all-rules --pages 1-5 and the old-binary fallback";; *) fail "big pdf systemMessage: $out";; esac
+case "$msg" in *"42 pages"*"--all-rules --pages 1-5 '/tmp/report.pdf'"*"unknown option --all-rules"*) pass "big PDF systemMessage names the count, range and old-binary fallback";; *) fail "big PDF systemMessage: $out";; esac
 
 # 8b. CHE-253: an image-named link to a PDF gets the page probe. Any other target, text-named or
 # with no extension, keeps the name's type: the Read opens the link as an image, so the hook runs.
@@ -1147,11 +1155,11 @@ fresh; printf 'png' > "$TMPDIR/blob"; ln -s "$TMPDIR/blob" "$TMPDIR/doc.pdf"
 m=$(input "$TMPDIR/doc.pdf" | FAKE_EXIT=1 run_hook 2>/dev/null | jq -r '.systemMessage // empty')
 case "$m" in *"no extension"*) pass "failure on a link to an extensionless image: copy-to-.png hint";; *) fail "link to an extensionless image: allow hint: $m";; esac
 case "$m" in *"Read that path"*) fail "link to an extensionless image: says Read that path: $m";; *) pass "link to an extensionless image: no Read-that-path hint";; esac
-# A .pdf-named link to a .pdf keeps the PDF default: a failure still passes, visibly.
+# A .pdf-named link to a .pdf keeps the PDF default.
 fresh
 printf 'pdf' > "$TMPDIR/real.pdf"; ln -s "$TMPDIR/real.pdf" "$TMPDIR/doc.pdf"
 out=$(input "$TMPDIR/doc.pdf" 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass ".pdf-named link to a .pdf keeps the PDF failure pass" || fail ".pdf-named link to a .pdf: $out"
+pdf_ask ".pdf-named link to a .pdf, failed read" "$out"
 # 8e. CHE-356 item 2: an image-named link to an empty text file (shot.png -> empty.txt) comes back
 # as text with no ocr_status. That is not an old binary, so the deny must not say to upgrade, and
 # must not name allow or mask (both decode the link's .png name as an image and would fail).
@@ -1392,12 +1400,12 @@ err=$(mktemp "$ROOT/err.XXXXXX")
 o=$(input /tmp/shot.png | FAKE_EXIT=1 run_hook 2>"$err"); fail_closed "binary failure, image" "cheapshot allow '/tmp/shot.png'"
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"could not read /tmp/shot.png (exit 1)"*"brew reinstall all-caps-dev/tap/cheapshot"*) pass "binary failure: user message names the exit code and the reinstall";; *) fail "binary failure user message: $o";; esac
 grep -q 'could not read /tmp/shot.png (exit 1)' "$err" && pass "failure reported on stderr" || fail "failure reported on stderr: $(cat "$err")"
-# A PDF keeps the old default: the failure passes through, visible and recorded.
+# A PDF failure asks and keeps the error visible.
 fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
-[ "$code" = 0 ] && [ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass "binary failure on a PDF passes through" || fail "binary failure on a PDF: $out"
+pdf_ask "binary failure on a PDF" "$out"
+[ "$code" = 0 ] && pass "PDF failure exits 0" || fail "PDF failure exit: $code"
 case "$(printf '%s' "$out" | jq -r '.systemMessage // empty')" in *"could not read /tmp/report.pdf (exit 1)"*) pass "PDF failure is a visible systemMessage";; *) fail "PDF failure systemMessage: $out";; esac
-grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" && pass "PDF failure recorded in the ledger" || fail "PDF failure recorded: $(cat "$FAKE_LOG")"
 
 # 9b. binary exits 0 with output that is not the JSON shape: an image is denied in default mode
 # too (NOV-160), with a stderr line
@@ -1411,10 +1419,10 @@ fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":[{"file":"/tmp/shot.png","text":"hel' run_hook 2>/dev/null); fail_closed "truncated JSON" "cheapshot allow '/tmp/shot.png'"
 fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.6.0","results":{"text":"hello"}}' run_hook 2>/dev/null); fail_closed "results not an array" "cheapshot allow '/tmp/shot.png'"
-# A PDF keeps the old default for unreadable output.
+# Unreadable binary output takes the same PDF failure path.
 fresh
 out=$(input /tmp/report.pdf 1-2 | FAKE_RAW='not json' run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')" ] && pass "non-JSON output on a PDF passes through" || fail "non-JSON PDF: $out"
+pdf_ask "non-JSON output on a PDF" "$out"
 
 # 9c. NOV-160: the binary says the image read empty without a retry (ocr_status "empty",
 # retried false): a photo or a small image, so the pixels are the content. Pass through, recorded.
@@ -1934,7 +1942,7 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR='cheapshot: cannot read rules 
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "broken named rules file denies in default mode" || fail "broken rules: $o"
 o=$(input /tmp/shot.png | FAKE_EXIT=2 run_hook 2>/dev/null); denied "other exit 2 on an image, default mode"
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "other exit 2 on a PDF still fails open in default mode" || fail "other exit 2 PDF: $o"
+pdf_ask "other exit 2 on a PDF" "$o"
 
 # 14b. CHE-134: with no temp file (mktemp fails) the hook cannot read the binary's stderr, so it
 # cannot tell a broken rules file from any other failure. With CHEAPSHOT_RULES set, a failed PDF
@@ -1957,11 +1965,10 @@ grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2
 # anyway since CHE-822 (7b).
 fresh
 o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
-  && pass "no temp file, no CHEAPSHOT_RULES: PDF still fails open" || fail "no temp file, no rules var: $o $(cat "$FAKE_LOG")"
+pdf_ask "no temp file, no CHEAPSHOT_RULES" "$o"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
-[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && pass "temp file, CHEAPSHOT_RULES set, other failure: PDF still fails open" || fail "temp file, rules var, other failure: $o"
+pdf_ask "temp file, CHEAPSHOT_RULES set, other failure" "$o"
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "no temp file, CHEAPSHOT_RULES set, good run: redacted text";; *) fail "no temp file good run: $o";; esac
@@ -1972,8 +1979,8 @@ o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES
 # The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
 fresh
 o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
-[ "$code" = 0 ] && [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] \
-  && pass "no temp file, CHEAPSHOT_RULES unset: PDF still fails open, exit 0" || fail "no temp file, rules var unset: code $code $o"
+pdf_ask "no temp file, CHEAPSHOT_RULES unset" "$o"
+[ "$code" = 0 ] && pass "no temp file, CHEAPSHOT_RULES unset: exit 0" || fail "no temp file, rules var unset: code $code $o"
 # The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.
 fresh
 o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
@@ -2335,8 +2342,11 @@ for c in 124 125; do
   o=$(input /tmp/shot.png | FAKE_EXIT=$c run_hook 2>/dev/null); fail_closed "binary exit $c, image" "brew reinstall"
   fresh
   o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=$c run_hook 2>/dev/null)
-  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput // empty')" ] && grep -qx -- '--note-passthrough error --session s1' "$FAKE_LOG" \
-    && pass "binary exit $c, PDF: the usual failure, not an ask" || fail "binary exit $c, PDF: $o"
+  pdf_ask "binary exit $c, PDF" "$o"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in
+    *"could not read /tmp/report.pdf (exit 1)"*) pass "binary exit $c, PDF: plain failure" ;;
+    *) fail "binary exit $c, PDF: expected plain failure: $o" ;;
+  esac
 done
 # Fable review 3: the watchdog is waited for, so bash prints no "Terminated" job notice when a
 # root-shell run (the ledger note) ends.

@@ -1,8 +1,8 @@
 #!/bin/sh
 # cheapshot PreToolUse hook for Read (POSIX sh). Input: the hook JSON on stdin. Output: nothing
-# (let the Read proceed), a {"systemMessage": ...} hint with no decision (still proceeds), or a
-# deny decision whose reason is the redacted text plus one savings line, or (for a one-shot allow
-# entry with a hash) an allow decision with `updatedInput` pointing the Read at a checked copy.
+# (let the Read proceed), a {"systemMessage": ...} hint with no decision (still proceeds), an
+# ask decision before sending an unredacted PDF, a deny with redacted text and a savings line,
+# or a one-shot allow with a hash and `updatedInput` pointing the Read at a checked copy.
 # The savings line also goes out as a top-level systemMessage, since stderr on exit 0 is not
 # shown to the user.
 #
@@ -10,9 +10,9 @@
 # non-zero exit, empty, truncated or non-JSON output, results that are not an array) denies the
 # Read in every mode (NOV-160; Ryan, 2026-11-25: "Block in default too"). The user message says
 # how to fix it, or names `cheapshot allow` or CHEAPSHOT_PASSTHROUGH=1; the model's reason names
-# none of them. A path starting with "-" is read like any other, after "--". For a PDF, and for a
-# PDF over 20 pages, the default still lets the Read through (fail open) and says so in a
-# systemMessage; a timeout asks instead (below). With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
+# none of them. A path starting with "-" is read like any other, after "--". By default the hook
+# asks before sending a PDF if the binary fails, times out or reports over 20 pages with no
+# range (CHE-895). With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
 # reach the model unless a person chose that (CHEAPSHOT_PASSTHROUGH=1 for the session, or
 # `cheapshot allow <path>` from a terminal) or the image has no text to redact (Fleet #290 item
 # 4). "No text" passes only when the binary says so for a photo (ocr_status
@@ -780,7 +780,7 @@ err_detail() {
 }
 
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
-# otherwise let the Read through with a visible hint. A rules file error denies in every mode,
+# otherwise ask before sending the PDF. A rules file error denies in every mode,
 # since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
 # is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
 # past the PDF's end is denied in every mode, and so is any failed read with pages when its error
@@ -788,7 +788,7 @@ err_detail() {
 # Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 # A pages read whose error is PDFSource's "<path> has no pages" is denied in every mode too
 # (CHE-835). It is a guard only: current macOS refuses a zero-page PDF at open ("cannot open PDF",
-# Tests/CheapshotCoreTests/PDFPageRangeEdgeTests.swift), which still fails open in default mode.
+# Tests/CheapshotCoreTests/PDFPageRangeEdgeTests.swift), which prompts in default mode.
 failed() {
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
@@ -884,8 +884,8 @@ failed() {
     deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
-    note error
-    hint "cheapshot: $1 Reading $path as pixels instead."
+    ask "cheapshot could not read this PDF. For redacted text, Read again with a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+        "cheapshot: $1 If you allow this Read, the model will receive $path as-is with embedded images unredacted."
   fi
   exit 0
 }
@@ -1500,8 +1500,8 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
       deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get redacted text of a range." \
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
-      note over_cap
-      hint "cheapshot: $path has $count pages, reading it as-is. For redacted text of a range, Read it with pages (for example pages: \"1-5\") or run from Bash: cheapshot --all-rules --pages 1-5 $path (a binary older than 0.6.5 says \"unknown option --all-rules\": run it again without that flag)"
+      ask "This PDF has $count pages. For redacted text, Read again with a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+          "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For redacted text, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
     fi
     exit 0
   fi
@@ -1517,7 +1517,7 @@ case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
-# A jq error must deny, not reach failed, which passes a PDF as pixels outside strict mode (PR
+# A jq error must deny, not reach failed, which can ask about a PDF outside strict mode (PR
 # #172 bot reviews). jq gives the same exit (5) for non-JSON input and for its own errors, and a
 # jq that fails on every input was already denied at the path parse, so what reaches here is an
 # error on this output: a kill (exit above 128, such as an OOM on a large result) denies; else a
