@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// JavaScript. Use the desktop app's engine flags and capture the reply directly to a file.
+import { spawn } from 'node:child_process'
+import { openSync, writeFileSync } from 'node:fs'
+
+writeFileSync(process.env.FAKE_APP_PID, String(process.pid))
+const engine = spawn(process.env.CODEX_CLI_PATH, [
+  '-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled',
+], { stdio: ['pipe', openSync(process.env.FAKE_APP_REPLY, 'w'), 'inherit'] })
+engine.stdin.write('{"id":1,"method":"model/list","params":{}}\n')
+// Stay open like a GUI app until the test finishes, with a backstop if interrupted.
+const quit = () => engine.stdin.end()
+process.once('SIGTERM', quit)
+setTimeout(quit, 15_000).unref()
