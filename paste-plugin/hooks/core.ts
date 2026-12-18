@@ -1155,9 +1155,10 @@ export function createHandler(deps: Deps) {
       throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
     }
 
-    // An older binary can reject --via auto_ocr, or the rules file can be invalid.
+    // Exit 2 with no output: most often an older binary refusing --via auto_ocr, but also a
+    // rules file that is not valid or any other uncaught error. The wrapper drops stderr.
     if (ran.exitCode === EX_USAGE && ran.stdout.trim() === '') {
-      throw new PassThrough('cheapshot refused its arguments (exit 2): needs cheapshot 0.7.1 or newer, or redaction-rules.json is not valid')
+      throw new PassThrough('cheapshot refused its arguments (exit 2): needs cheapshot 0.7.1 or newer; on a newer binary, run cheapshot in a terminal to see why (for example a rules file that is not valid)')
     }
 
     // cheapshot exits non-zero when any file failed (its JSON then has a per-file error).
