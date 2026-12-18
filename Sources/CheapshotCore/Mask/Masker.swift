@@ -888,7 +888,8 @@ public enum Masker {
     static let blankFirstReadRefusal = "OCR's full read of the image came back blank, even after a re-read, though the checked read saw text, so nothing was masked or written; a person can approve the original from a terminal"
 
     /// Where a confidence-0 read is checked (CHE-209): the first read of the original, before
-    /// anything is painted, or a re-read of a masked copy in `settle`.
+    /// anything is painted, or a re-read of a masked copy in `settle`. Phase 1's re-reads of a
+    /// banded image are checked as `.first` (all-empty rule only, CHE-924: `settle`'s `shareRule`).
     enum ReadSite { case first, reread }
 
     /// The share of a line two boxes must overlap to count as one line in `distinctLines`:
@@ -1135,8 +1136,8 @@ public enum Masker {
     /// CHE-133: on an image taller than one band this runs in two phases. Phase 1 is main's own
     /// loop: main's unbanded passes only, from main's unbanded page, with main's floor read, so it
     /// paints what main paints in main's order, except that its re-reads, main's thin read of a
-    /// tall page, are not held to CHE-209's share (CHE-924, `settle`'s `shareRule`). Which boxes a re-read finds depends on what is
-    /// already painted (a painted line can join its neighbours into a new hit), so the banded
+    /// tall page, are not held to CHE-209's share (CHE-924, `settle`'s `shareRule`). Which boxes a
+    /// re-read finds depends on what is already painted (a painted line can join its neighbours into a new hit), so the banded
     /// passes wait until main's loop has settled or thrown; a throw passes straight through.
     /// Phase 2 then reads the banded passes and the banded page of the original, adds what they
     /// flag on top of phase 1's boxes, and re-reads every pass set, main's page included, until a
