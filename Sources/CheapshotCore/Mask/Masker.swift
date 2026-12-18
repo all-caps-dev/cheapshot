@@ -1080,8 +1080,12 @@ public enum Masker {
     /// read brings back raises both counts, which alone could trust a read main refused). The
     /// `.first` callers in `mask` paint `refused` too (CHE-728): at that site only the all-empty
     /// rule refuses, so a refused first read holds nothing but unread boxes (CHE-71).
+    ///
+    /// CHE-924: a non-empty `heldTo` is a further set of lines the read is held to on its own
+    /// (phase 2 passes the lines phase 1 saw), so lines another set alone sees cannot make up for
+    /// those lines not coming back.
     static func confirmedPasses(_ image: CGImage, ocr: OCRSource, kind: PassKind, site: ReadSite, seen: [CGRect],
-                                alsoSeen: [CGRect] = [], painted: [CGRect], rerunLeft: inout Bool,
+                                alsoSeen: [CGRect] = [], heldTo: [CGRect] = [], painted: [CGRect], rerunLeft: inout Bool,
                                 refusal: String) throws -> (sets: [PassSet], refused: [PassSet]) {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         func provesNothing(_ sets: [PassSet], seen: [CGRect]) -> Bool {
@@ -1093,6 +1097,7 @@ public enum Masker {
         }
         func provesNothing(_ sets: [PassSet]) -> Bool {
             provesNothing(sets, seen: seen) || (!alsoSeen.isEmpty && provesNothing(sets, seen: seen + alsoSeen))
+                || (!heldTo.isEmpty && provesNothing(sets, seen: heldTo))
         }
         let read = try passes(image, ocr: ocr, kind: kind)
         guard provesNothing(read) else { return (read, []) }
@@ -1234,6 +1239,9 @@ public enum Masker {
                              extra: { _ in [] })
         guard banded else { return MaskResult(image: one.masked, boxes: one.boxes, report: report, rounds: one.rounds) }
 
+        // CHE-924: what phase 1 saw, which phase 2's re-reads must bring back on its own share,
+        // since phase 1's re-reads were held to the all-empty rule only.
+        let phaseOneSeen = seen
         // Phase 2: the banded passes and the banded page, read on the original as main's set was.
         seen += checked.lines.map(\.bbox)
         let (bandSets, bandRefused) = try confirmedPasses(image, ocr: ocr, kind: .banded, site: .first, seen: checked.lines.map(\.bbox),
@@ -1255,7 +1263,8 @@ public enum Masker {
         func mainPage(_ img: CGImage) throws -> [MaskBox] {
             renderedBoxes(try ocr.mainFloor(img, minConfidence), redactor: redactor, minConfidence: minConfidence)
         }
-        let two = try settle(image, boxes: one.boxes + added, seen: &seen, refusedSeen: &refusedSeen, kind: .all, rerunLeft: &rerunLeft, ocr: ocr,
+        let two = try settle(image, boxes: one.boxes + added, seen: &seen, refusedSeen: &refusedSeen, heldTo: phaseOneSeen,
+                             kind: .all, rerunLeft: &rerunLeft, ocr: ocr,
                              redactor: redactor, minConfidence: minConfidence,
                              floor: { try ocr.floor($0, minConfidence) }, extra: mainPage)
         return MaskResult(image: two.masked, boxes: two.boxes, report: report, rounds: one.rounds + two.rounds)
@@ -1276,8 +1285,11 @@ public enum Masker {
     /// false: there every read is main's unbanded set of a page taller than one band, which reads
     /// a few lines of it by design (`OCRBandingTests`' retina page: 3 of 132 on macOS 27.2, 13 on 27.3), and on
     /// macOS 27.3 a different few on each masked copy, so the share rule refused correct copies.
-    /// Phase 2 always follows and re-reads the masked copy with both sets under the share rule.
-    static func settle(_ image: CGImage, boxes start: [MaskBox], seen: inout [CGRect], refusedSeen: inout [CGRect], kind: PassKind,
+    /// Phase 2 always follows and re-reads the masked copy with both sets under the share rule,
+    /// held to it twice: on every line seen, and on phase 1's lines alone (`heldTo`), so lines only
+    /// the banded set sees cannot outvote main's lines that stopped coming back (Astra review).
+    static func settle(_ image: CGImage, boxes start: [MaskBox], seen: inout [CGRect], refusedSeen: inout [CGRect],
+                       heldTo: [CGRect] = [], kind: PassKind,
                        rerunLeft: inout Bool, ocr: OCRSource, redactor: Redactor, minConfidence: Float, shareRule: Bool = true,
                        floor: (CGImage) throws -> [RenderedLine],
                        extra: (CGImage) throws -> [MaskBox]) throws -> (boxes: [MaskBox], masked: CGImage, rounds: Int) {
@@ -1287,7 +1299,7 @@ public enum Masker {
         for round in 1...maxRounds {
             let paintedRects = boxes.map { painted($0.rect, width: image.width, height: image.height) }
             let (sets, refused) = try confirmedPasses(masked, ocr: ocr, kind: kind, site: shareRule ? .reread : .first, seen: seen,
-                                                      alsoSeen: refusedSeen,
+                                                      alsoSeen: refusedSeen, heldTo: heldTo,
                                                       painted: paintedRects, rerunLeft: &rerunLeft, refusal: blankRereadRefusal)
             seen += bboxes(sets)
             refusedSeen += bboxes(refused)
