@@ -805,7 +805,7 @@ if priv_dir && run_d=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
   ( : > "$errf" ) 2>/dev/null || errf=/dev/null
 fi
 # Where the no-file messages in failed() say the temp file could not be made.
-errf_where="${readdir:-the cheapshot folder} (a plain folder you own with mode 700, outside \$TMPDIR)"
+errf_where="${readdir:-the cheapshot folder} (a plain folder you own with mode 700, outside \$TMPDIR and /tmp)"
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
 # took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
 # normal release.
