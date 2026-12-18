@@ -1,5 +1,5 @@
 // TypeScript, Node 22.18+. T3 supplies its own environment and expects a binary named agy.
-import { accessSync, constants, existsSync, mkdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -56,7 +56,12 @@ exec ${quote(process.execPath)} ${quote(proxy)} "$@"
   mkdirSync(dir, { recursive: true })
   const temp = join(dir, `.agy-${process.pid}`)
   writeFileSync(temp, script, { flag: 'wx', mode: 0o755 })
-  renameSync(temp, launcher)
+  try {
+    renameSync(temp, launcher)
+  } catch (err) {
+    rmSync(temp, { force: true })
+    throw err
+  }
   console.log(launcher)
 }
 
