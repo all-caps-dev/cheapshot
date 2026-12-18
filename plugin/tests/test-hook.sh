@@ -997,8 +997,8 @@ pdf_ask() {
       .hookSpecificOutput.permissionDecision == "ask" and
       (.hookSpecificOutput.permissionDecisionReason |
         contains("embedded images unredacted") and
-        (if $pages == "" then contains("Read again") and contains("pages: \"1-5\"")
-         else (contains("Read again") | not) end)) and
+        (if $pages == "" then contains("Read a page range") and contains("pages: \"1-5\"")
+         else (contains("page range") | not) end)) and
       (.systemMessage | contains("as-is with embedded images unredacted"))' >/dev/null &&
       ! grep -q -- '--note-passthrough' "$FAKE_LOG"; then
     pass "$1 asks before sending the PDF without logging a pass"

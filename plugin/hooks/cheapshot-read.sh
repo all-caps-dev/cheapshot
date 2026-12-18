@@ -887,7 +887,7 @@ failed() {
          "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
     range_hint=
-    [ -n "$pages" ] || range_hint=' For redacted text, Read again with a page range (for example pages: "1-5").'
+    [ -n "$pages" ] || range_hint=' For redacted text instead, answer no and ask the agent to Read a page range (for example pages: "1-5").'
     ask "cheapshot could not read this PDF.$range_hint Send it to the model as-is with embedded images unredacted?" \
         "cheapshot: $1 If you allow this Read, the model will receive $path as-is with embedded images unredacted."
   fi
@@ -1504,7 +1504,7 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
       deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get redacted text of a range." \
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
-      ask "This PDF has $count pages. For redacted text, Read again with a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+      ask "This PDF has $count pages. For redacted text instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
           "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For redacted text, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
     fi
     exit 0
