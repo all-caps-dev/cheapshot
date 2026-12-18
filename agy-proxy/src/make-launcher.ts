@@ -1,5 +1,5 @@
 // TypeScript, Node 22.18+. T3 supplies its own environment and expects a binary named agy.
-import { accessSync, constants, existsSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -40,6 +40,11 @@ function makeLauncher(): void {
   if (!executable(agy)) throw new Error(`--agy is missing or not executable: ${agy}`)
   if (existsSync(launcher) && realpathSync(launcher) === realpathSync(agy)) {
     throw new Error('--agy must point to the real binary, not the output launcher')
+  }
+  // Another generated launcher is not the real agy either: chaining launchers reads every image
+  // twice, and two that point at each other start Node processes without end.
+  if (readFileSync(agy).subarray(0, 4096).toString('latin1').includes('CHEAPSHOT_AGY_BIN=')) {
+    throw new Error('--agy must point to the real binary, not a generated launcher')
   }
   const cheapshot = values.cheapshot === undefined ? findCheapshot() : resolve(values.cheapshot)
   if (!executable(cheapshot)) throw new Error(`--cheapshot is missing or not executable: ${cheapshot}`)
