@@ -44,6 +44,8 @@ The Codex config was checked against Codex rust-v0.175.0 source on 2026-12-09 an
 | Antigravity IDE | Put the `agy-plugin` folder in `~/.gemini/config/plugins/` (all IDE windows) or `.agents/plugins/` in the project root, as Google's plugins page sets out for the standalone IDE. That page lists only workspace and global `hooks.json` for the IDE, no plugin-level hooks (CHE-878), so the read hook may not load there. Until a live run shows it fires, assume an image or PDF the agent reads with `read_file` in the IDE reaches the model as pixels, with no redaction and no deny: have the agent call the `cheapshot_ocr` MCP tool on the file path instead. The IDE does load a workspace or global `hooks.json`; wiring the read hook there is untested. | unconfirmed |
 | T3 Code | Works today through the MCP server, as the [README](../README.md) "MCP server" section sets out. For the plugin: T3 gives Antigravity its own home at `~/.t3/userdata/providers/antigravity/<id>/config/`. Bridge `~/.gemini/config/plugins` in through `plugins.json` there, or install into the provider's own `config/plugins/` directory. Whether plugin hooks load in ACP mode is unknown. | MCP server: confirmed. Plugin: unconfirmed |
 
+Known limit on the CLI (CHE-885): agy 1.5.30 does not wait for plugin MCP servers before the first model call, so a prompt sent in the first few seconds can find no cheapshot MCP tools. The read hook does not need the MCP server, so `read_file` on an image still returns text. Wait a few seconds after starting agy, or check the cheapshot MCP server is on, before the first image prompt; if the tools are missing, turn it on and resend.
+
 ## T3 Code
 
 T3 Code gives Antigravity its own home, and non-default Codex instances a shadow home:

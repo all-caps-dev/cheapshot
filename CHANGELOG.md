@@ -10,6 +10,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Changed
 
+- Docs: `agy-plugin/README.md` lists two more known limits. The read hook is unverified in the Antigravity IDE, whose hooks docs list plugin-level hooks only for the App and the CLI (CHE-878). On agy 1.5.30 the cheapshot MCP tools can be missing for a prompt sent in the first few seconds after launch, while the read hook still returns image reads as text; wait or turn the MCP server on and resend (CHE-885). `docs/multi-host-install.md` notes the second under Antigravity.
 - Codex image guard for local sessions. The managed setup pins a text-only catalog from Codex's bundled models, blocks unknown models and adds redacted OCR for image paths in prompts. Native image paste is blocked. See the [install guide](site/src/content/docs/codex-image-guard.md).
 - Codex plugin 0.1.0 bundles the cheapshot MCP server, a skill and a `view_image` hook. The hook denies image reads with redacted text or allows a checked copy once after a matching `cheapshot allow` or `cheapshot mask` grant. The managed setup includes this hook too.
 
