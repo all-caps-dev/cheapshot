@@ -63,7 +63,8 @@ check "$out" '.reason | contains("shot.png: [AWS_KEY] [IPV4] x3 [LOW_CONFIDENCE]
   and contains("menu.png") and contains("This list includes keys or passwords.") and contains("these 2 images")'
 code=$(code_of "$out")
 case "$code" in [0-9][0-9][0-9][0-9]) ;; *) echo "FAIL no code: $out"; exit 1 ;; esac
-echo 'ok  step 1 blocks the prompt and shows only the person the list and a code'
+if grep -q "$code" "$CHEAPSHOT_HOME/recent/batch.s1"; then echo "FAIL the code is readable in the state file"; exit 1; fi
+echo 'ok  step 1 blocks the prompt and shows only the person the list and a code (the state file keeps only its digest)'
 
 # Wrong code burns the offer; the right code then fails too.
 wrong=$(printf '%04d' $(( (1$code + 1) % 10000 )))
@@ -82,8 +83,9 @@ echo 'ok  another prompt (a header before the keyword included) cancels the offe
 fresh
 code=$(code_of "$(submit '#originals')")
 mkdir -p "$root/badperl"; printf '#!/bin/sh\nexit 9\n' > "$root/badperl/perl"; chmod +x "$root/badperl/perl"
-check "$(PATH="$root/badperl:$PATH" submit "#originals $code")" "$blocked"
-echo 'ok  a dying state helper in step 2 still blocks the prompt'
+out=$(PATH="$root/badperl:$PATH" submit "#originals $code") || { echo "FAIL hook exited non-zero, so Claude Code would ignore the block"; exit 1; }
+check "$out" "$blocked"
+echo 'ok  a dying state helper in step 2 still blocks the prompt, with exit 0'
 
 # Happy path: the right code lets the prompt through with the paths, then one view each.
 fresh

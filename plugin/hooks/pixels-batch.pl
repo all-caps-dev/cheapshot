@@ -6,6 +6,7 @@ use warnings;
 use Fcntl qw(:flock O_NOFOLLOW O_RDONLY);
 use File::Temp qw(tempfile);
 use JSON::PP;
+use Digest::SHA qw(sha256_hex);
 use Encode qw(decode_utf8 encode_utf8 FB_CROAK);
 use Time::HiRes qw(time alarm);
 
@@ -88,7 +89,7 @@ if ($action eq 'approve' || $action eq 'redeem' || $action eq 'revoke') {
         my $offer = delete $batch->{offer};
         my $status = !$offer ? 'none'
             : time - $offer->{at} >= 300 || $offer->{at} > time ? 'expired'
-            : !defined $code || $code !~ /\A[0-9]{4}\z/ || $code ne $offer->{code} ? 'wrong'
+            : !defined $code || $code !~ /\A[0-9]{4}\z/ || sha256_hex("$sid $code") ne ($offer->{code_sha} // '') ? 'wrong'
             : 'ok';
         if ($status ne 'ok') {
             # One try per code: anything but a match deletes the offer.
@@ -146,7 +147,7 @@ if ($action eq 'save') {
 if ($action eq 'offer') {
     # stdin {generation, files:[{path,hash}]}. Only files whose hash is still
     # the one their queue item holds are offered; the rest are printed as
-    # changed. Replaces any earlier offer. Prints {"code","changed":[...]}.
+    # changed. Replaces any earlier offer. Prints {code, offered, changed}.
     local $/;
     my $req = $json->decode(<STDIN>);
     die unless ($req->{generation} // '') eq ($batch->{generation} // '');
@@ -165,10 +166,12 @@ if ($action eq 'offer') {
         do { read($r, my $b, 2) == 2 or die; $n = unpack('n', $b) } while $n >= 60000;
         close $r;
         $code = sprintf('%04d', $n % 10000);
-        $batch->{offer} = {code => $code, at => time, files => \@files};
+        # Only a digest is kept: the state file is readable by anything that
+        # can Read the cheapshot home, and the code must stay with the person.
+        $batch->{offer} = {code_sha => sha256_hex("$sid $code"), at => time, files => \@files};
     }
     save_batch($batch);
-    print $json->encode({code => $code, changed => \@changed});
+    print $json->encode({code => $code, offered => [map { $_->{path} } @files], changed => \@changed});
     exit;
 }
 

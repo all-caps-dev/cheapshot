@@ -24,6 +24,10 @@ o_exit() {
     [ "$approved" = 1 ] && batch revoke
     printf '%s\n' '{"decision":"block","reason":"cheapshot: something failed, so nothing was sent. Type #originals for a new list.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}'
   fi
+  # Claude Code reads a hook's JSON only on exit 0; any other status is a
+  # non-blocking error that lets the prompt through. Every path here has
+  # printed its JSON by now.
+  exit 0
 }
 trap o_exit EXIT
 trap 'exit 1' HUP INT TERM
@@ -48,9 +52,13 @@ o_dir="${o_base%/}/cheapshot-$(id -u)"
 
 if [ "$originals" != list ]; then
   # Step 2. One try per code: approve deletes the offer on anything but a match.
+  # Armed before the call: an approval the helper saved but this script could
+  # not deliver is revoked on the way out.
+  approved=1
   res=$(printf '' | batch approve "$originals") || exit 1
   status=$(printf '%s' "$res" | jq -er '.status | strings' 2>/dev/null) || exit 1
   if [ "$status" != ok ]; then
+    approved=0
     if [ "$status" = expired ]; then
       o_block "cheapshot: that code expired, so nothing was sent. Type #originals for a new list."
     else
@@ -58,7 +66,6 @@ if [ "$originals" != list ]; then
     fi
     exit 0
   fi
-  approved=1
   out=$(printf '%s' "$res" | jq -ce '
     .paths as $p | select(($p | length) > 0) |
     {systemMessage: ("cheapshot: the agent can see \($p | length) original" + (if ($p | length) > 1 then "s" else "" end) + " once."),
@@ -92,18 +99,20 @@ want=$(printf '%s' "$listing" | jq -ce --argjson page "$page" '
        | {path, hash: .sha256}]}' 2>/dev/null) || exit 1
 offer=$(printf '%s' "$want" | batch offer) || exit 1
 code=$(printf '%s' "$offer" | jq -er '.code | strings' 2>/dev/null) || exit 1
-reason=$(printf '%s' "$listing" | jq -er --argjson page "$page" --argjson want "$want" --arg code "$code" '
+# The list shows what the helper accepted, not what was asked for: an image
+# whose queue entry expired or changed while the masker ran is not offered.
+reason=$(printf '%s' "$listing" | jq -er --argjson page "$page" --argjson offer "$offer" --arg code "$code" '
   def name: split("/") | last
     | gsub("[\u0001-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?")
     | if length > 40 then .[:39] + "\u2026" else . end;
   def times($n): if $n != null and $n > 1 then " x\($n)" else "" end;
   def lines($n): " x\($n) line" + (if $n > 1 then "s" else "" end);
   ([$page.paths, $page.hashes] | transpose | map({key: .[0], value: .[1]}) | from_entries) as $h
-  | ($want.files | map(.path)) as $offered
+  | (if $code == "" then [] else $offer.offered end) as $offered
   | [.files[] |
       (.path | name) + ": " +
       if .status != "checked" then "[UNCHECKED] cheapshot could not read all of it, so it may hold more"
-      elif $h[.path] != .sha256 then "changed since the agent read it, so it is not offered"
+      elif $h[.path] != .sha256 or (.path | IN($offer.changed[])) then "changed or expired since the agent read it, so it is not offered"
       elif (.path | IN($offered[]) | not) then "nothing was held back"
       else
         ([.tags[] | "[\(.name)]" + times(.count)]
@@ -116,7 +125,7 @@ reason=$(printf '%s' "$listing" | jq -er --argjson page "$page" --argjson want "
   | ($offered | length) as $n
   | ([.files[] | select(.path | IN($offered[])) | .tags[] | select(.key)] | length > 0) as $keys
   | if $n == 0 and ([.files[] | select(.status != "checked")] | length) == 0
-      and ([.files[] | select($h[.path] != .sha256)] | length) == 0 then
+      and ([.files[] | select($h[.path] != .sha256)] | length) == 0 and ($offer.changed | length) == 0 then
       "cheapshot: nothing was held back. Type #pixels to show the agent the picture."
     elif $n == 0 then
       (["cheapshot: nothing can be sent:"] + ($lines | map("  " + .))) | join("\n")

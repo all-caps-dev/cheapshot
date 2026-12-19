@@ -136,10 +136,12 @@ since Claude read it is not offered. Each view writes one `originals` line to
 the [ledger](/cheapshot/ledger/).
 
 The code is there because a hook cannot tell a prompt you typed from one Claude
-scheduled or another session sent; Claude never sees the code. Limits, in plain
-words: a program with an unsandboxed shell can already read the file itself, and
-the code may sit in Claude Code's local session transcript, which cheapshot does
-not cover. `CHEAPSHOT_STRICT=1` turns `#originals` off (use `cheapshot allow`), and
+scheduled or another session sent. Claude does not see the code until you type it, and by
+then it is spent. Limits, in plain
+words: a program with an unsandboxed shell can already read the file itself (and
+could try all 10,000 codes against cheapshot's state file, which keeps only a
+digest of the code), and the code may sit in Claude Code's local session
+transcript, which cheapshot does not cover. `CHEAPSHOT_STRICT=1` turns `#originals` off (use `cheapshot allow`), and
 so do `CHEAPSHOT_NO_ORIGINALS=1` and `CHEAPSHOT_NO_PIXELS=1`. PDFs are not covered.
 
 ## Pasted images
