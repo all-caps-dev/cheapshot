@@ -36,7 +36,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Added to every `model/list` result; a launcher checks for it. */
@@ -82,10 +82,14 @@ function cheapshotBin(): string {
   return 'cheapshot'
 }
 
-/** Runs `cheapshot --json <file>` and returns the redacted text, or throws Refused. */
+/**
+ * Runs `cheapshot --json -- <file>` and returns the redacted text, or throws Refused. The `--` ends
+ * cheapshot's option parsing, so a path like `--clipboard` or `--newest` is read as a file, never
+ * a flag (the MCP server does the same, #290).
+ */
 export const cheapshotOcr: Ocr = (file, signal) =>
   new Promise((resolve, reject) => {
-    execFile(cheapshotBin(), ['--json', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
+    execFile(cheapshotBin(), ['--json', '--', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
       if (signal?.aborted) {
         const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))
@@ -177,9 +181,7 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
     let text: string
     if (item.type === 'localImage') {
       if (typeof item.path !== 'string' || item.path === '') throw new Refused(`image ${n} has no path`)
-      // A relative path gets "./" so one like `--clipboard` reaches cheapshot as a file, never a
-      // flag. No normalizing: `..` is left for the OS to follow through symlinks.
-      text = await ocr(isAbsolute(item.path) ? item.path : `./${item.path}`, signal)
+      text = await ocr(item.path, signal)
     } else if (typeof item.url === 'string' && item.url.startsWith('data:')) {
       text = await ocrDataUrl(item.url, ocr, signal)
     } else {

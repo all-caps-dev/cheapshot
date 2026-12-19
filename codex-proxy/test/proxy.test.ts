@@ -9,13 +9,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-import { PROXY_MARKER, convertInput } from '../src/proxy.ts'
+import { PROXY_MARKER, cheapshotOcr } from '../src/proxy.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const PROXY = join(here, '..', 'src', 'proxy.ts')
@@ -97,20 +97,26 @@ test('when OCR fails the whole turn is rejected and nothing is forwarded', async
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
 })
 
-/** An Ocr that records the file it was handed, standing in for the cheapshot call. */
-function recordingOcr() {
-  const files: string[] = []
-  return { files, ocr: async (file: string) => { files.push(file); return 'text' } }
+/** Runs the real cheapshotOcr against a fake cheapshot that records its arguments, one per line. */
+async function argvFor(file: string): Promise<string[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-proxy-argv-'))
+  const bin = join(dir, 'cheapshot')
+  const args = join(dir, 'args')
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\necho '{"redacted":true,"results":[{"text":"t"}]}'\n`)
+  chmodSync(bin, 0o755)
+  const saved = process.env.CHEAPSHOT_BIN
+  process.env.CHEAPSHOT_BIN = bin
+  try { await cheapshotOcr(file) } finally {
+    if (saved === undefined) delete process.env.CHEAPSHOT_BIN
+    else process.env.CHEAPSHOT_BIN = saved
+  }
+  return readFileSync(args, 'utf8').trimEnd().split('\n')
 }
 
 test('a localImage path is handed to cheapshot as that file', async () => {
-  const r = recordingOcr()
-  await convertInput([{ type: 'localImage', path: '/tmp/shot.png' }], r.ocr)
-  assert.deepEqual(r.files, ['/tmp/shot.png'])
+  assert.deepEqual((await argvFor('/tmp/shot.png')).slice(-2), ['--', '/tmp/shot.png'])
 })
 
-test('a localImage path named like a flag is read as a file, not a flag', async () => {
-  const r = recordingOcr()
-  await convertInput([{ type: 'localImage', path: '--clipboard' }], r.ocr)
-  assert.deepEqual(r.files, ['./--clipboard'])
+test('a path named like a flag comes after "--", so cheapshot reads it as a file', async () => {
+  assert.deepEqual((await argvFor('--clipboard')).slice(-2), ['--', '--clipboard'])
 })
