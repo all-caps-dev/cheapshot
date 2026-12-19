@@ -40,8 +40,8 @@ Two forms are plumbing for the plugin's `#pixels` hooks, not for typing:
 `cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
 prompt on stdin, writes a masked copy and a one-time ticket for each image it
 names after `#pixels`, and prints one JSON line; `cheapshot mask --redeem <path>
-[--via <how>] [--session <id>]` uses that ticket once and prints the copy's
-path. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
+[--via <how>] [--session <id>] [--sha256]` uses that ticket once and prints the copy's
+path (with `--sha256`, the ticket's hash of the copy on a second line). Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
 `cheapshot warm` is the plugin's too: it loads Vision's models ahead of a read.
 
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
@@ -299,7 +299,9 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including why an un
 
 `cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
 redacted or low-confidence line painted black and prints its path. The default folder
-is `$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
+is `cheapshot-masked/` in the cheapshot folder (`$CHEAPSHOT_HOME`, else
+`~/Library/Application Support/cheapshot`); before CHE-916 it was
+`$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
 the rules file's preset or switches say. It does not take PDFs; use
 [`cheapshot redact`](#redacted-copies) for those.
 
@@ -309,7 +311,7 @@ the rules file's preset or switches say. It does not take PDFs; use
 - Run in a foreground terminal, mask also writes a one-time `#pixels` ticket
   for the copy, so the plugin can show that copy once. Its output is
   unchanged, and a ticket it cannot write is a note on stderr, not a failure.
-- Mask refuses to run when `$TMPDIR/cheapshot-masked/` is a symlink, not a
+- Mask refuses to run when that `cheapshot-masked/` folder is a symlink, not a
   folder, owned by another user, or not mode 0700. The error gives the `chmod`
   that fixes it.
 - Mask and allow refuse to add an entry when the grants folder

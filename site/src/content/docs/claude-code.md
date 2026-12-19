@@ -390,10 +390,13 @@ Read the original for redacted text in that case.
 **What it does not protect against.** A peer or scheduled prompt can trigger the keyword too. A process running
 as your user with write access can forge ticket files or replace a checked
 copy before Read opens it. These checks do not isolate an unsandboxed shell.
-A sandboxed agent that can write `$TMPDIR` can still swap a masked copy in
-`$TMPDIR/cheapshot-masked` around the moment the ticket is redeemed (tracked
-in CHE-916); the copy the Read is shown is made in the private `read-copies`
-folder, so it cannot be swapped after the check.
+Masked copies are written to `cheapshot-masked` in the cheapshot folder, not
+`$TMPDIR`. The Read hook copies a masked copy into the private `read-copies`
+folder first and shows it only when that copy's hash is the one its ticket was
+written with (`cheapshot mask --redeem --sha256`), so bytes swapped in before
+or after the binary's own check are never shown. This plugin needs a binary
+that knows `--sha256`; with an older one, masked views are refused (the ticket
+is kept) until you update.
 
 ## The grants file
 

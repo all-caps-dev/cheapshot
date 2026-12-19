@@ -48,7 +48,7 @@ case "${1:-}" in
       *) echo '{"mode":"none","context":"","notice":"","images":[]}'; exit 0 ;;
     esac
     [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 1
-    tbase="${TMPDIR:?}"; tbase="${tbase%/}"
+    tbase="${CHEAPSHOT_HOME:?}"; tbase="${tbase%/}"   # <home>/cheapshot-masked, as the binary (CHE-916)
     mkdir -p "$tbase/cheapshot-masked" || exit 1
     copy=$(mktemp "$tbase/cheapshot-masked/copy.XXXXXX") || exit 1
     copy="$copy.png"
@@ -62,6 +62,12 @@ case "${1:-}" in
     jq -cn --arg copy "$copy" --arg notice "$notice" '{mode:"masked",context:("Read "+$copy),notice:$notice,images:[{masked:$copy,status:"masked"}]}'
     exit $? ;;
   mask)
+    # CHE-916: --sha256 prints the ticket's hash of the copy on a second line. Every fake copy is
+    # written as "masked", so that is the ticket's hash. FAKE_NO_SHA256=1 plays an older binary,
+    # which refuses the flag as unknown (exit 2) before it touches a ticket.
+    sha=0
+    for a do shift; if [ "$a" = --sha256 ]; then sha=1; else set -- "$@" "$a"; fi; done
+    [ "$sha" = 1 ] && [ "${FAKE_NO_SHA256:-0}" = 1 ] && exit 2
     [ "${2:-}" = --redeem ] && [ "${FAKE_NO_PIXELS:-0}" != 1 ] || exit 2
     [ "${4:-}" = --via ] && [ "${5:-}" = read_hook ] || exit 2
     sid=""
@@ -85,7 +91,9 @@ case "${1:-}" in
     [ -z "$sid" ] || [ -z "$tsid" ] || [ "$tsid" = "$sid" ] || exit 1
     [ "$(cat "$std_p" 2>/dev/null)" = masked ] && ( set -C; : > "$std_p.claim" ) 2>/dev/null || exit 1
     [ -n "${FAKE_LOG:-}" ] && echo "masked read_hook ${sid:-nosession}" >> "$FAKE_LOG"
-    printf '%s\n' "$std_p"; exit 0 ;;
+    printf '%s\n' "$std_p"
+    [ "$sha" = 1 ] && printf masked | shasum -a 256 | cut -d' ' -f1
+    exit 0 ;;
 esac
 v="${FAKE_VERSION:-0.6.1}"
 # FAKE_OLD=1: a binary older than 0.6.5, which rejects --all-rules the way the real parser does.

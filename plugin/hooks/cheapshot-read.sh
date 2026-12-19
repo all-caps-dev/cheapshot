@@ -1065,8 +1065,9 @@ std_rpath=$(jq -rn --arg p "$rpath" '
   ) | "/" + join("/")' 2>/dev/null) || std_rpath=""
 # Only default masked copies and terminal --out copies are redemption
 # candidates. Redeeming an original would spend the copy's ticket too.
-# The match is on any cheapshot-masked folder, not only this hook's $TMPDIR: a terminal's
-# $TMPDIR differs from Claude Code's, so a narrower test would let a refused real copy take the
+# The match is on any cheapshot-masked folder, not only the default one (<home>/cheapshot-masked
+# since CHE-916, $TMPDIR/cheapshot-masked before): older copies and a terminal's own folder
+# differ from it, so a narrower test would let a refused real copy take the
 # blank-photo pass-through. The cost, kept on purpose: a text-free image the user keeps in a
 # folder named cheapshot-masked is denied, not passed as pixels (test-hook.sh pins both).
 masked_path=0
@@ -1426,22 +1427,30 @@ fi
 # ordinary blank-photo pass-through, even when OCR finds no readable text.
 if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
   strict=1
-  # CHE-855: the masked copy sits in $TMPDIR, which an agent can write, so it is capped like an
-  # allow copy before it is hashed or copied (both already run under bounded).
+  rc=""
+  # CHE-855: the masked copy may sit where an agent can write ($TMPDIR before CHE-916, or a
+  # terminal's --out folder), so it is capped like an allow copy before it is copied or hashed
+  # (both run under bounded).
   if [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && pixel_session && [ -n "$std_rpath" ] &&
-     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap" && read_copies; then
-    # Snapshot the digest before redemption. A replacement after the
-    # binary checked the path must not become the bytes sent to Read.
-    before=$(bounded shasum -a 256 "$rpath" 2>/dev/null) || before=""
-    before=${before%% *}
-    redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" 2>/dev/null)
-    rc=$?
-    if [ "$rc" = 0 ] && [ "$redeemed" = "$std_rpath" ] &&
-       [ -f "$redeemed" ] && [ ! -L "$redeemed" ] &&
-       rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
-      f="$rd/masked.png"
-      if [ -n "$before" ] && bounded cp "$redeemed" "$f" 2>/dev/null && chmod 600 "$f" &&
-         after=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${after%% *}" = "$before" ] &&
+     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap" && read_copies &&
+     rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
+    # CHE-916: copy first into the private folder and hash that copy, then redeem with --sha256
+    # and allow only when the copy's hash is the ticket's. The copy is the only read of the file
+    # the Read sees, so bytes swapped in before or after the binary's own check (an A-B-A swap)
+    # never pass: they are not what the ticket was written with. A failed copy spends no ticket.
+    # An older binary refuses --sha256 as an unknown option (exit 2) before it opens the ticket
+    # store, so the ticket is kept and the Read is denied with an update note.
+    f="$rd/masked.png"
+    if bounded cp "$rpath" "$f" 2>/dev/null && chmod 600 "$f" &&
+       got=$(bounded shasum -a 256 "$f" 2>/dev/null); then
+      got=${got%% *}
+      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 2>/dev/null)
+      rc=$?
+      r_path=${redeemed%%"$nl"*}
+      r_hash=${redeemed#*"$nl"}
+      case "$r_hash" in *[!0-9a-f]*|'') r_hash="" ;; esac
+      if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ "${#r_hash}" = 64 ] &&
+         [ "$got" = "$r_hash" ] &&
          reply=$(printf '%s' "$input" | jq -ce --arg f "$f" '
            {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
              permissionDecisionReason: "cheapshot: one masked view",
@@ -1450,10 +1459,10 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
         printf '%s\n' "$reply"
         exit 0
       fi
-      rm -rf "${rd:?}"
     fi
+    rm -rf "${rd:?}"
     if [ "$rc" = 2 ]; then
-      mask_note="(The binary rejected the redemption arguments. If it predates ticket support, update with brew upgrade all-caps-dev/tap/cheapshot.)"
+      mask_note="(The binary rejected the redemption arguments, so no masked copy was shown and its ticket is kept. This plugin needs a cheapshot that checks the masked copy against its ticket: update with brew upgrade all-caps-dev/tap/cheapshot, then ask for #pixels again.)"
     fi
   fi
 fi

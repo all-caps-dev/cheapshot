@@ -47,7 +47,7 @@ final class ScratchPathTests: XCTestCase {
 
     /// The stem is cut at 60 characters, and only the last extension is dropped, so a name like
     /// my.file-name_v2.tar.gz keeps "my.file-name_v2.tar". The default mask folder is a private
-    /// copy under $TMPDIR, never next to the source.
+    /// folder in the cheapshot home (CHE-916), never next to the source.
     func testScratchURLCutsALongStemAndKeepsADottedStem() {
         let longStem = String(repeating: "a", count: 100)
         let long = CLI.scratchURL(for: "/a/" + longStem + ".png", folder: "f", tag: "t", io(tmpdir: "/x"))
@@ -60,7 +60,9 @@ final class ScratchPathTests: XCTestCase {
         XCTAssertTrue(dotted.lastPathComponent.hasPrefix("my.file-name_v2.tar-t-"), dotted.lastPathComponent)
 
         let masked = CLI.defaultMaskURL(for: "shot.png", io(tmpdir: "/x"))
-        XCTAssertEqual(masked.deletingLastPathComponent().path, "/x/cheapshot-masked")
+        // CHE-916: the masked copy goes in the cheapshot home, not $TMPDIR.
+        XCTAssertEqual(masked.deletingLastPathComponent().path,
+                       "/nonexistent-cheapshot-home/Library/Application Support/cheapshot/cheapshot-masked")
         XCTAssertTrue(masked.lastPathComponent.hasPrefix("shot-masked-"), masked.lastPathComponent)
     }
 

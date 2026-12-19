@@ -134,7 +134,7 @@ check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
 echo 'ok  one checked view, then denied'
 if [ -z "${PIXELS_BIN:-}" ]; then
   grep -Fx "prompt-pixels --cwd $root --session s1 --tool Read" "$FAKE_LOG" >/dev/null
-  grep -Fx "mask --redeem $copy --via read_hook --session s1" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $copy --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
   test "$(grep -cx 'masked read_hook s1' "$FAKE_LOG")" = 1
   if grep -Eq '^allow |--note-passthrough' "$FAKE_LOG"; then exit 1; fi
   out=$(FAKE_NO_PIXELS=1 read_copy "$copy")
@@ -145,7 +145,7 @@ else
   unbound=$(printf '#pixels shot.png' | cheapshot prompt-pixels --cwd "$root" --tool Read | jq -er '.images[0].masked')
   no_session "$unbound"
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="allow"'
-  grep -Fx "mask --redeem $unbound --via read_hook --session s1" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $unbound --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="deny"'
   echo 'ok  unbound ticket survives missing session and works once for s1'
 fi
