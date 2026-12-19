@@ -35,9 +35,10 @@ public struct LedgerEntry: Codable, Equatable {
     /// unknown and counts as real savings.
     public var via: String?
 
-    /// The reasons the hook may record. "allow" is a one-shot `cheapshot allow`, "passthrough_env"
-    /// is CHEAPSHOT_PASSTHROUGH=1, "error" is any hook or binary failure, "over_cap" a PDF over the
-    /// page cap, "no_text" an image with nothing recognised, "masked" a masked copy (`#pixels`)
+    /// The reasons a hook may record. "allow" is a one-shot `cheapshot allow`, "passthrough_env"
+    /// is CHEAPSHOT_PASSTHROUGH=1. The current hook uses "error" only when it lets Read report a
+    /// missing image. Only older hooks wrote "over_cap" for a PDF over the page cap.
+    /// "no_text" is an image with nothing recognised, "masked" a masked copy (`#pixels`)
     /// whose pixels reached the model. New reasons go at the end, so the "--note-passthrough takes
     /// one of: ..." message keeps its old prefix.
     public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked"]
