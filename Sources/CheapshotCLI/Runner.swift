@@ -31,6 +31,9 @@ public enum CLI {
         case .redeem(let path): return PromptPixels.redeem(path: path, opts, io: io)
         case .promptPixels(let cwd, let tool):
             return PromptPixels.run(cwd: cwd, tool: tool, session: opts.session, io: io)
+        // #originals (CHE-903). The list loads every rule itself; the copy reads no rules.
+        case .promptOriginals: return PromptOriginals.list(io: io)
+        case .promptOriginalsCopy(let path, let sha, let out): return PromptOriginals.copy(path: path, sha256: sha, out: out, io: io)
         default: break
         }
 
@@ -48,7 +51,8 @@ public enum CLI {
         }
 
         switch opts.command {
-        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels:
+        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels,
+             .promptOriginals, .promptOriginalsCopy:
             preconditionFailure("handled above")
         case .mask(let path, let out): return runMask(opts, path: path, out: out, redactor: redactor ?? Redactor(), io: io)
         case .text(let path): return runText(opts, path: path, redactor: redactor, io: io)
