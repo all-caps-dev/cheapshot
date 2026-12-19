@@ -2,10 +2,13 @@
 # Fake cheapshot for the codex-proxy tests. Never runs OCR and never reads the file: it prints
 # canned --json output shaped like cheapshot 0.7.1+ (with "redacted": true), as if the image held
 # a synthetic AWS key that redaction replaced with [AWS_KEY].
+# Token counts are canned too: 1500 image tokens -> 12 text tokens, so 1488 saved.
+# FAKE_CHEAPSHOT_ARGS=<file>: append the arguments it was called with to this file, one run per line.
 # FAKE_CHEAPSHOT_EXIT=<n>: print an error on stderr and exit n instead, like a failed read.
 if [ "${FAKE_CHEAPSHOT_EXIT:-0}" != 0 ]; then
   echo "cheapshot: fake failure" >&2
   exit "$FAKE_CHEAPSHOT_EXIT"
 fi
+if [ -n "${FAKE_CHEAPSHOT_ARGS:-}" ]; then echo "$*" >> "$FAKE_CHEAPSHOT_ARGS"; fi
 for last; do :; done
-printf '{"version":"0.7.1","redacted":true,"results":[{"file":"%s","text":"hello world\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}]}\n' "$last"
+printf '{"version":"0.7.1","redacted":true,"results":[{"file":"%s","text":"hello world\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}],"image_tokens":1500,"text_tokens":12}\n' "$last"
