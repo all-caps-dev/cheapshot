@@ -332,3 +332,7 @@ jobs:
       - name: Codex proxy
         working-directory: codex-proxy
         run: node --test test/proxy.test.ts
+      # CHE-926: same shape as the Codex proxy step.
+      - name: agy proxy
+        working-directory: agy-proxy
+        run: node --test test/proxy.test.ts
