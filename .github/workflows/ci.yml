@@ -81,28 +81,14 @@ jobs:
       # and hold the lock only while tests run; the swift test that follows reuses the build.
       - name: Build tests
         run: swift build --build-tests
-      # The portable tests, outside the Vision lock: CheapshotPortableTests depends on
-      # CheapshotPortable alone (Package.swift), which builds on Linux and Windows and cannot call
-      # Vision. They were about 17 of this job's 23 locked minutes, so the other Mac jobs now take
-      # the lock while these run. The log feeds the floors step below (every redact-portable suite is
-      # in this target; scripts/check-workflows.sh checks that). shell: bash runs with pipefail, so a
-      # failing swift test still fails the step through tee.
-      - name: Portable tests (no Vision lock)
-        shell: bash
-        run: swift test --filter 'CheapshotPortableTests\.' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
-      # Every other test except the suites the test-slow jobs run, under the Vision lock;
-      # scripts/check-workflows.sh keeps this skip list, the portable filter above and those jobs the
-      # same, so no suite drops out of CI or runs twice.
+      # Every test except the portable target (test-portable runs it) and the suites the test-slow
+      # jobs run, under the Vision lock; scripts/check-workflows.sh keeps this skip list, the
+      # test-portable filter and those jobs the same, so no suite drops out of CI or runs twice.
       - name: Tests (Vision lock)
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
           CHEAPSHOT_VISION_LOCK_WAIT: '4200'
         run: scripts/vision-lock.sh swift test --skip 'CheapshotPortableTests\.' --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/'
-      # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
-      # green when a redact suite is deleted or renamed; this step does not. It reads the Portable
-      # tests step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
-      - name: Redact engine portable tests (per-suite floors)
-        run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       - name: Universal release build and gate
         run: make build check
       # brew style needs write access to Homebrew; only a self-hosted runner may skip it (see the script).
@@ -111,6 +97,48 @@ jobs:
           CHEAPSHOT_BREW_STYLE_OPTIONAL: ${{ runner.environment == 'self-hosted' }}
         run: scripts/check-formula.sh
 
+  # The portable tests in their own job (CHE-928 follow-up): 18.7 of test-core's 27.6 minutes on
+  # #376. CheapshotPortableTests depends on CheapshotPortable alone (Package.swift), which builds on
+  # Linux and Windows and cannot call Vision, so no step here takes the Vision lock. The floors step
+  # reads this job's own log ($RUNNER_TEMP is per job, so the two steps must stay together); every
+  # redact-portable suite is in this target, and scripts/check-workflows.sh checks that. Same
+  # docs-only gate, runner choice and fork guard as test-core. The same runner choice is on purpose
+  # for now: with MACOS_VISION_RUNNER set it keeps this job on the three cheapshot-vision runners
+  # although it makes no Vision call. Runner 4 (MACOS_RUNNER only) could take it, but whether that
+  # runner exists and is warm is not confirmed; moving the job there needs a second allowed runs-on
+  # in check-workflows.sh. The split also lets this CPU-heavy run (mostly CookieChainDifferentialTests)
+  # overlap test-core's locked step on one mini, which until now ran after it in one job. That tests
+  # the lock's assumption that the OCR flakes came from parallel Vision clients, not CPU load (see
+  # test-core): if CHE-730-style flakes come back, look at this overlap first.
+  test-portable:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
+    # Measured on the mini (run 50401213932, #376): the Portable step took 18.7 minutes, 12.8 of them
+    # CookieChainDifferentialTests; the build was warm. Fork PRs run this job on macos-latest with a
+    # cold build, where the whole target has not been timed alone (the fuzz took 1551 s on Linux).
+    # 60, not test-core's 90: this job never waits for the Vision lock.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Build tests
+        run: swift build --build-tests
+      # shell: bash runs with pipefail, so a failing swift test still fails the step through tee.
+      - name: Portable tests (no Vision lock)
+        shell: bash
+        run: swift test --filter 'CheapshotPortableTests\.' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
+      # green when a redact suite is deleted or renamed; this step does not. It reads the Portable
+      # tests step's log instead of running the 11 suites a second time (that second run alone cost
+      # about 16 minutes on macos-latest, when test-core ran there; the whole Portable step took 18.7
+      # minutes on the mini).
+      - name: Redact engine portable tests (per-suite floors)
+        run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
+
   # The banded OCR arms (about 20 minutes) and the mask differential arms (about 12) of the
   # macOS suite, one runner each, beside test-core (CHE-226; the arms are CHE-133), with the same
   # docs-only gate. Two named jobs, not a matrix, so each reports its own check. The script fails
@@ -118,7 +146,7 @@ jobs:
   # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
   # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
   # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
-  # test-core and all three slow jobs use MACOS_RUNNER (a JSON label list) until the
+  # test-core, test-portable and all three slow jobs use MACOS_RUNNER (a JSON label list) until the
   # Vision pool is ready. GitHub queues jobs with unmatched labels. First add cheapshot-vision
   # only to mini-cheapshot-1 through -3, then set the repository variable MACOS_VISION_RUNNER
   # to ["self-hosted","macOS","cheapshot-mini","cheapshot-vision"]. Runner 4 keeps its labels.
@@ -245,7 +273,7 @@ jobs:
         run: swift build --build-tests
       # Every portable test but the Cookie differential fuzz. shell: bash runs with pipefail, so a
       # failing swift test still fails the step through tee. The log feeds the floors step below, as
-      # in test-core. The fuzz took 1551 s here on its first run (41 of the job's 45 minutes in all;
+      # in test-portable. The fuzz took 1551 s here on its first run (41 of the job's 45 minutes in all;
       # run 49042928934), so it is skipped, as on Windows, where it has its own weekly job;
       # check-redact-portable-tests.sh leaves it out of the floors on Linux to match.
       - name: Portable tests
@@ -260,12 +288,12 @@ jobs:
         run: scripts/check-redaction-tests.sh --log "$RUNNER_TEMP/swift-test.log"
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
-  # test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
+  # test-portable, test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
   # always() keeps it running when one of them fails or is cancelled, so it reports a failure
   # instead of a skip, which GitHub would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
   test:
-    needs: [changes, test-core, test-mask-e2e, test-slow-banding, test-slow-mask, test-slow-redact]
+    needs: [changes, test-core, test-portable, test-mask-e2e, test-slow-banding, test-slow-mask, test-slow-redact]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

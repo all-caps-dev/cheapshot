@@ -84,23 +84,30 @@ grep -q 'id-token: write' $n || { echo "npm-publish.yml needs id-token: write fo
 grep -q 'npm publish --provenance' $n || { echo "npm-publish.yml must publish with --provenance"; exit 1; }
 grep -q 'runs-on: ubuntu-latest' $n || { echo "npm-publish.yml must run on a GitHub-hosted runner"; exit 1; }
 if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not use a stored npm token"; exit 1; fi
-# CHE-136: the redact engine's per-suite floors run in the macOS test-core job (gating) and in the
+# CHE-136: the redact engine's per-suite floors run in the macOS test-portable job (gating) and in the
 # windows-core job in windows-weekly.yml (gating too, both in the `gating` list below). A step with
-# continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test-core job has a time limit, so a hung
-# test cannot hold the runner for the 6-hour default. test-core runs the script with --log on its
-# Portable tests step's output (its first swift test step), after that step, so the 11 suites run
-# once on macOS, not twice; windows-core
+# continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: test-core and
+# test-portable have time limits, so a hung test cannot hold the runner for the 6-hour default.
+# test-portable runs the script with --log on its Portable tests step's output (its only swift test
+# step), after that step, so the 11 suites run once on macOS, not twice; windows-core
 # runs it bare. --log counts each suite by class name across the whole run, so no other test target
 # may declare a class with a redact-portable floor file's name.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
-  # windows-core lives in windows-weekly.yml (weekly and by hand, 2026-12-12), test-core in ci.yml.
+  # windows-core lives in windows-weekly.yml (weekly and by hand, 2026-12-12), test-portable in ci.yml.
   w = begin; YAML.load_file(ARGV[1], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[1]); end
   script = "scripts/check-redact-portable-tests.sh"
-  gating = %w[test-core windows-core]
+  gating = %w[test-portable windows-core]
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
-  bad << "test-core: must need the changes job" unless y.dig("jobs", "test-core", "needs") == "changes"
+  %w[test-core test-portable].each { |n| bad << "#{n}: must need the changes job" unless y.dig("jobs", n, "needs") == "changes" }
+  # test-core left the floors loop below with its portable step, so its job-level gate is checked
+  # here: exactly the docs-only if:, no continue-on-error. It must not run the floors script either:
+  # bare, that reruns the 11 suites test-portable already ran.
+  tc = y.dig("jobs", "test-core") || {}
+  bad << "test-core: job-level if: must be exactly the docs-only gate" unless tc["if"] == gate
+  bad << "test-core: job-level continue-on-error" if tc.key?("continue-on-error") && tc["continue-on-error"] != false
+  bad << "test-core: must not run #{script} (test-portable runs it on its own log)" if (tc["steps"] || []).any? { |s| s["run"].to_s.include?(script) }
   ch = y.dig("jobs", "changes")
   if ch.nil?
     bad << "changes: job missing"
@@ -113,15 +120,15 @@ ruby -ryaml -e '
   # The Catalyst guard needs no Xcode, so it stays on every PR now that ios-core runs only daily and by hand.
   ck = (y.dig("jobs", "checks", "steps") || []).map { |s| s["run"].to_s.strip }
   bad << "checks: must run scripts/check-no-canimport-appkit.sh" unless ck.include?("scripts/check-no-canimport-appkit.sh")
-  want_run = { "test-core" => "#{script} --log \"$RUNNER_TEMP/swift-test.log\"", "windows-core" => script }
-  { "test-core" => nil, "windows-core" => "bash" }.each do |job, shell|
+  want_run = { "test-portable" => "#{script} --log \"$RUNNER_TEMP/swift-test.log\"", "windows-core" => script }
+  { "test-portable" => nil, "windows-core" => "bash" }.each do |job, shell|
     j = (job == "windows-core" ? w : y).dig("jobs", job)
     if j.nil? then bad << "#{job}: job missing"; next; end
     must_gate = gating.include?(job)
     bad << "#{job}: job-level continue-on-error" if must_gate && j.key?("continue-on-error") && j["continue-on-error"] != false
-    # CHE-182: test-core may skip only on the docs-only gate, which fails open when `changes` fails.
-    allowed_if = job == "test-core" ? gate : nil
-    # test-core must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
+    # CHE-182: test-portable may skip only on the docs-only gate, which fails open when `changes` fails.
+    allowed_if = job == "test-portable" ? gate : nil
+    # test-portable must carry the gate exactly: with `needs: changes` and no if:, a failed `changes` would skip it.
     bad << "#{job}: job-level if: (the job could be skipped)" if must_gate && (allowed_if ? j["if"] != allowed_if : j.key?("if"))
     steps = (j["steps"] || []).select { |s| s["run"].to_s.include?(script) }
     bad << "#{job}: no step runs #{script}" if steps.empty?
@@ -133,21 +140,24 @@ ruby -ryaml -e '
       bad << "#{job}: the #{script} step needs shell: #{shell}" if shell && s["shell"] != shell
     end
   end
-  tcs = y.dig("jobs", "test-core", "steps") || []
+  tcs = y.dig("jobs", "test-portable", "steps") || []
   ti = tcs.index { |s| s["run"].to_s.include?("swift test") }
   fi = tcs.index { |s| s["run"].to_s.include?(script) }
-  bad << "test-core: the #{script} step must come after the swift test step whose log it reads" unless ti && fi && ti < fi
+  bad << "test-portable: the #{script} step must come after the swift test step whose log it reads" unless ti && fi && ti < fi
   # The floors step reads that log, so the swift test step must gate too.
   if ti
-    bad << "test-core: the swift test step must gate (no continue-on-error)" if tcs[ti].key?("continue-on-error") && tcs[ti]["continue-on-error"] != false
-    bad << "test-core: the swift test step must not be conditional (no if:)" if tcs[ti].key?("if")
+    bad << "test-portable: the swift test step must gate (no continue-on-error)" if tcs[ti].key?("continue-on-error") && tcs[ti]["continue-on-error"] != false
+    bad << "test-portable: the swift test step must not be conditional (no if:)" if tcs[ti].key?("if")
     # Checked here as well as in the CHE-226 block, which skips itself when no test-slow job exists.
-    bad << "test-core: the swift test step needs shell: bash (pipefail through tee)" unless tcs[ti]["shell"] == "bash"
-    bad << "test-core: the swift test step must end 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"" unless tcs[ti]["run"].to_s.strip.end_with?(" 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
+    bad << "test-portable: the swift test step needs shell: bash (pipefail through tee)" unless tcs[ti]["shell"] == "bash"
+    bad << "test-portable: the swift test step must end 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"" unless tcs[ti]["run"].to_s.strip.end_with?(" 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
   end
-  # Up to 90 since CHE-730: the job may wait for the Vision lock behind the test steps on two other runners.
-  t = y.dig("jobs", "test-core", "timeout-minutes")
-  bad << "test-core: needs timeout-minutes, a whole number from 1 to 90" unless t.is_a?(Integer) && t >= 1 && t <= 90
+  # Up to 90 since CHE-730: test-core may wait for the Vision lock behind the test steps on two other runners.
+  # test-portable takes no lock, so up to 60.
+  { "test-core" => 90, "test-portable" => 60 }.each do |n, max|
+    t = y.dig("jobs", n, "timeout-minutes")
+    bad << "#{n}: needs timeout-minutes, a whole number from 1 to #{max}" unless t.is_a?(Integer) && t >= 1 && t <= max
+  end
   others = Dir.glob("Tests/**/*.swift").reject { |f| f.start_with?("Tests/CheapshotPortableTests/") }
   Dir.children("scripts/test-floors/redact-portable").reject { |f| f.start_with?(".") }.each do |suite|
     dup = others.select { |f| File.read(f, encoding: "UTF-8").scrub.match?(/\bclass\s+#{Regexp.escape(suite)}\b/) }
@@ -187,16 +197,16 @@ ruby -ryaml -e '
     end
   end
   bad << "test-slow-*: each suite once" unless suites.uniq.size == suites.size
-  # test-core and the test-slow jobs share one runner choice: macos-latest, or MACOS_RUNNER with
+  # test-core, test-portable and the test-slow jobs share one runner choice: macos-latest, or MACOS_RUNNER with
   # pull requests from forks kept on macos-latest. A same-repo edit that drops the fork clause from
   # one job fails here; a fork PR can still edit this file and ci.yml (CHE-485).
   # Keep the optional Vision pool behind both the fork guard and the MACOS_RUNNER switch.
   guarded = "${{ fromJSON((github.event_name != \x27pull_request\x27 || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || \x27\"macos-latest\"\x27) }}"
-  (["test-core"] + jobs.keys).each do |name|
+  (["test-core", "test-portable"] + jobs.keys).each do |name|
     ro = y.dig("jobs", name, "runs-on")
     bad << "#{name}: runs-on must be macos-latest or the guarded MACOS_RUNNER expression of the test-slow jobs" unless ["macos-latest", guarded].include?(ro)
   end
-  bad << "test-core and test-slow-*: must all use the same runs-on" unless (["test-core"] + jobs.keys).map { |n| y.dig("jobs", n, "runs-on") }.uniq.size == 1
+  bad << "test-core, test-portable and test-slow-*: must all use the same runs-on" unless (["test-core", "test-portable"] + jobs.keys).map { |n| y.dig("jobs", n, "runs-on") }.uniq.size == 1
   # check-formula.sh may skip brew style only when CHEAPSHOT_BREW_STYLE_OPTIONAL is true: it must be
   # set nowhere but on steps, always to the self-hosted test, and on test-core\x27s formula step.
   opt = "${{ runner.environment == \x27self-hosted\x27 }}"
@@ -239,6 +249,11 @@ ruby -ryaml -e '
       bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
     end
   end
+  # test-portable runs only CheapshotPortableTests, which cannot call Vision, so nothing in it may
+  # take the lock: holding it there would make the locked jobs wait for no reason.
+  tp = y.dig("jobs", "test-portable") || {}
+  bad << "test-portable: must not set CHEAPSHOT_VISION_LOCK (its tests make no Vision call)" if (tp["env"] || {}).key?("CHEAPSHOT_VISION_LOCK") || (tp["steps"] || []).any? { |s| (s["env"] || {}).key?("CHEAPSHOT_VISION_LOCK") }
+  bad << "test-portable: must not run scripts/vision-lock.sh or run-slow-suite.sh" if (tp["steps"] || []).any? { |s| s["run"].to_s.match?(/vision-lock\.sh|run-slow-suite\.sh/) }
   # Comment lines do not count, and the wrapper must stay executable: the steps run it by path.
   rs = File.readlines("scripts/run-slow-suite.sh").reject { |l| l.lstrip.start_with?("#") }.join
   bad << "run-slow-suite.sh must run swift test through scripts/vision-lock.sh (CHE-730)" unless rs.include?("scripts/vision-lock.sh swift test")
@@ -249,19 +264,23 @@ ruby -ryaml -e '
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
   bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?
-    # Two swift test steps, which together run every test once: the portable target outside the
-    # lock (first; the tee saves the log check-redact-portable-tests.sh --log reads, and shell: bash
-    # adds pipefail, without which the exit status of tee would hide a failing swift test), then
-    # everything else but the test-slow suites under the lock. The skip alternation is the same set
-    # in any order: it need not follow the job order.
+    # Two swift test steps in two jobs, which together run every test once: the portable target
+    # in test-portable, outside the lock (the tee saves the log check-redact-portable-tests.sh --log
+    # reads, and shell: bash adds pipefail, without which the exit status of tee would hide a failing
+    # swift test), and everything else but the test-slow suites in test-core, under the lock. The
+    # skip alternation is the same set in any order: it need not follow the job order.
     port = "swift test --filter \x27CheapshotPortableTests\\.\x27 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\""
     skip = "scripts/vision-lock.sh swift test --skip \x27CheapshotPortableTests\\.\x27 --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
+    pr = (y.dig("jobs", "test-portable", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
+    bad << "test-portable: needs exactly one swift test step, and it must run exactly #{port}" unless pr.size == 1 && pr[0]["run"].to_s.strip == port
+    bad << "test-portable: the swift test step needs shell: bash (pipefail through tee)" unless pr.size == 1 && pr[0]["shell"] == "bash"
+    pr.each do |s|
+      bad << "test-portable: a swift test step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+    end
     tr = (y.dig("jobs", "test-core", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
-    bad << "test-core: needs exactly two swift test steps: #{port}, then #{skip}" unless tr.size == 2
-    bad << "test-core: the first swift test step must run exactly #{port}" unless tr.size == 2 && tr[0]["run"].to_s.strip == port
-    bad << "test-core: the portable swift test step needs shell: bash (pipefail through tee)" unless tr.size == 2 && tr[0]["shell"] == "bash"
-    sm = tr.size == 2 && tr[1]["run"].to_s.strip.match(/\Ascripts\/vision-lock\.sh swift test --skip \x27CheapshotPortableTests\\\.\x27 --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27\z/)
-    bad << "test-core: the second swift test step must skip the portable target and the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
+    bad << "test-core: needs exactly one swift test step: #{skip} (the portable target runs in test-portable)" unless tr.size == 1
+    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Ascripts\/vision-lock\.sh swift test --skip \x27CheapshotPortableTests\\\.\x27 --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27\z/)
+    bad << "test-core: the swift test step must skip the portable target and the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
     tr.each do |s|
       bad << "test-core: a swift test step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
     end
@@ -303,7 +322,7 @@ ruby -ryaml -e '
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
 # CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core,
-# test-mask-e2e and each test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
+# test-portable, test-mask-e2e and each test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
 # skipped job reports Success), and passes only through scripts/ci-test-gate.sh, which counts a
 # skip only on a docs-only pull request.
 ruby -ryaml -e '
@@ -313,7 +332,7 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test: job missing"
   else
-    want = ["changes", "test-core", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
+    want = ["changes", "test-core", "test-portable", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
     needs = j["needs"].is_a?(Array) ? j["needs"] : [j["needs"]].compact
     bad << "test: needs must be exactly #{want.sort.join(", ")}" unless needs.sort == want.sort
     bad << "test: job-level if: must be ${{ always() }}" unless j["if"] == "${{ always() }}"
@@ -446,7 +465,7 @@ ruby -ryaml -e '
   abort("windows-weekly.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/windows-weekly.yml
 # Run the floors script under a stub uname and a stub swift that prints its arguments: on Darwin
-# (macOS test-core) the suite must stay in the filter and keep a floor of at least 3; under Git Bash
+# (macOS test-portable) the suite must stay in the filter and keep a floor of at least 3; under Git Bash
 # (MINGW) it must be gone from both, since windows-cookie-fuzz runs it. A grep for the floor's
 # text alone would pass if the Windows case were widened to match Darwin.
 stub=$(mktemp -d "${TMPDIR:-/tmp}/check-workflows-stub.XXXXXX")
@@ -457,7 +476,7 @@ chmod +x "$stub/uname" "$stub/swift"
 p=scripts/check-redact-portable-tests.sh
 mac=$(STUB_UNAME=Darwin PATH="$stub:$PATH" sh $p 2>&1 || true)
 win=$(STUB_UNAME=MINGW64_NT-10.0 PATH="$stub:$PATH" sh $p 2>&1 || true)
-# macOS test-core runs it with --log on the Tests step's output: the Cookie floor must still apply
+# macOS test-portable runs it with --log on the Portable tests step's output: the Cookie floor must still apply
 # there, and no second swift test may start. The log ran no suite, so every floor reads 0.
 printf "Test Suite 'Selected tests' started at 2026-12-05 00:00:00.000.\n" >"$stub/tests.log"
 rm -f "$stub/swift-ran"

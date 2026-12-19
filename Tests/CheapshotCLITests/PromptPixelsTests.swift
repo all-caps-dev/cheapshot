@@ -6,6 +6,7 @@
 import XCTest
 import CoreGraphics
 import ImageIO
+import CryptoKit
 @testable import CheapshotCLI
 @testable import CheapshotCore
 
@@ -694,6 +695,17 @@ final class PromptPixelsTests: XCTestCase {
         assertNoAllowFile()
     }
 
+    /// CHE-916: with --sha256 the redeem prints the ticket's hash of the copy as a second line,
+    /// which the Read hook compares with its own private copy.
+    func testRedeemWithSHA256PrintsTheTicketsHash() async throws {
+        let shot = try file("shot.png")
+        let copy = try writeTicket(shot, session: "S1")
+        let want = SHA256.hash(data: Data("masked pixels".utf8)).map { String(format: "%02x", $0) }.joined()
+        let r = await cli(["mask", "--redeem", shot, "--via", "read_hook", "--session", "S1", "--sha256"])
+        XCTAssertEqual(r.code, 0, r.err)
+        XCTAssertEqual(r.out, copy + "\n" + want + "\n")
+    }
+
     func testSecondRedeemIsRefusedWithNoSecondLine() async throws {
         let shot = try file("shot.png")
         _ = try writeTicket(shot)
@@ -749,7 +761,9 @@ final class PromptPixelsTests: XCTestCase {
                      ["mask", "--redeem", "/tmp/odd\u{202E}.png"],
                      ["mask", shot, "--via", "read_hook"], ["mask", shot, "--session", "S1"],
                      // An empty session would drop the session check: a usage error, not unset.
-                     ["mask", "--redeem", shot, "--session", ""], ["mask", shot, "--session", ""]] {
+                     ["mask", "--redeem", shot, "--session", ""], ["mask", shot, "--session", ""],
+                     // CHE-916: --sha256 only goes with --redeem.
+                     ["mask", shot, "--sha256"]] {
             let r = await cli(args)
             XCTAssertEqual(r.code, 2, "\(args): \(r.err)")
             XCTAssertEqual(r.out, "", "\(args)")
