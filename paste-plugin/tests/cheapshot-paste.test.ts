@@ -2094,13 +2094,15 @@ describe('layout', () => {
     ])
     expect(cells).toHaveLength(3)
     expect(cells.map(c => alignmentOf(c, 870, cells))).toEqual(['left', 'left', 'left'])
-    // a truly centred block: both edges move, so it stays centred, even with a byline at its left edge
+    // truly centred blocks stay centred, even when a byline starts at their left edge
     const centred = blocksOf([
       { n: 1, text: 'A centred headline line', bbox: [400, 100, 1040, 140] },
       { n: 2, text: 'shorter second', bbox: [480, 146, 960, 186] },
       { n: 3, text: 'byline', bbox: [400, 300, 560, 320] },
+      { n: 4, text: 'A one-line centred title', bbox: [420, 500, 1020, 560] },
     ])
     expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
+    expect(alignmentOf(centred[2]!, 1440, centred)).toBe('centred')
   })
 
   test('blocks: lines of one paragraph join; a far line starts a new block', () => {

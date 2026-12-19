@@ -976,14 +976,15 @@ export function alignmentOf(
     (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
     b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance
   ) return 'left'
-  // Another block only counts when this block's own left edges agree: a centred block whose
-  // lines move on both sides stays centred even when a byline starts at its left edge.
+  const offset = (b.minX + b.maxX) / 2 - width / 2
+  // Another block's left edge counts only for a block its own margins do not centre, and whose
+  // own left edges agree: a centred headline stays centred when a byline or a nav link happens
+  // to start at its left edge.
   const ownLeftAgrees = b.leftLo === undefined || b.leftHi === undefined || b.leftHi - b.leftLo <= tolerance
   if (
-    ownLeftAgrees &&
+    Math.abs(offset) > tolerance && ownLeftAgrees &&
     others.some(o => o !== b && Math.abs(o.minX - b.minX) <= tolerance && Math.abs(o.maxX - b.maxX) > tolerance)
   ) return 'left'
-  const offset = (b.minX + b.maxX) / 2 - width / 2
   if (Math.abs(offset) <= tolerance) return 'centred'
   return offset < 0 ? 'left' : 'right'
 }
