@@ -903,12 +903,17 @@ export function imageSize(b: Uint8Array): { width: number; height: number } | un
 }
 
 /**
- * Groups OCR lines into blocks: a line joins the block above when it starts
- * within 1.5 line heights of it and their x ranges overlap. Lines come in
- * reading order from cheapshot.
+ * Groups OCR lines into blocks: a line joins the block above when their x
+ * ranges overlap and it sits within 1.5 line heights below or above it. Lines
+ * come in reading order from cheapshot, but its row sort can hand back the
+ * second line of a wrapped headline first (CHE-930), so a line just above the
+ * block still joins it; the block's box, line range and snippet then read top
+ * to bottom, then left to right.
  */
 export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
   const blocks: Box[] = []
+  // Where each block's topmost (then leftmost) line starts, to pick its snippet.
+  const tops: { y: number; x: number }[] = []
   lines.forEach((line, i) => {
     const bb = line.bbox
     if (!bb || bb.length !== 4 || bb.some(v => typeof v !== 'number' || !Number.isFinite(v))) return
@@ -916,14 +921,23 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
     const n = line.n ?? i + 1
     const h = Math.max(1, maxY - minY)
     const prev = blocks.at(-1)
-    if (prev && minY - prev.maxY <= 1.5 * h && minY >= prev.minY && minX <= prev.maxX && maxX >= prev.minX) {
+    const top = tops.at(-1)
+    if (prev && top && minY - prev.maxY <= 1.5 * h && prev.minY - maxY <= 1.5 * h && minX <= prev.maxX && maxX >= prev.minX) {
+      if (minY < top.y || (minY === top.y && minX < top.x)) {
+        top.y = minY
+        top.x = minX
+        prev.snippet = (line.text ?? '').trim()
+      }
       prev.minX = Math.min(prev.minX, minX)
+      prev.minY = Math.min(prev.minY, minY)
       prev.maxX = Math.max(prev.maxX, maxX)
       prev.maxY = Math.max(prev.maxY, maxY)
-      prev.last = n
+      prev.first = Math.min(prev.first, n)
+      prev.last = Math.max(prev.last, n)
       return
     }
     blocks.push({ minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim() })
+    tops.push({ y: minY, x: minX })
   })
   return blocks
 }
@@ -1675,8 +1689,8 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   const blocks = images.map(img => {
     if (img.pending) return pendingNotice(img.label)
     if (img.empty) return emptyNotice(img.label)
-    const redacted =
-      img.redactions > 0 ? `secrets redacted (${img.redactions})` : 'secrets redacted'
+    // Always the count, (0) included, so a clean image reads the same way as one with a hit.
+    const redacted = `secrets redacted (${img.redactions})`
     const ocrBlock = `[${img.label}, read on device by cheapshot: OCR text, ${redacted}]\n${neutralise(img.text)}\n[end of ${img.label.split(' (')[0]}]`
     return img.layout ? `${ocrBlock}\n${img.layout}` : ocrBlock
   })
