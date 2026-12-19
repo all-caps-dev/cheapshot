@@ -60,8 +60,11 @@ const REFUSED_CODE = -32000
 type Json = Record<string, unknown>
 type Item = Json & { type?: unknown }
 
-/** Reads one image file and returns its redacted text, or throws. `signal` cancels the read. */
-export type Ocr = (file: string, signal?: AbortSignal) => Promise<string>
+/** One read: the redacted text and the tokens it saved over sending the image. */
+export type Read = { text: string; saved: number }
+
+/** Reads one image file and returns its redacted text and tokens saved, or throws. `signal` cancels the read. */
+export type Ocr = (file: string, signal?: AbortSignal) => Promise<Read>
 
 /** Thrown when a request must not be forwarded; the message goes back to the client. */
 export class Refused extends Error {}
@@ -82,22 +85,29 @@ function cheapshotBin(): string {
   return 'cheapshot'
 }
 
-/** Runs `cheapshot --json <file>` and returns the redacted text, or throws Refused. */
+/**
+ * Runs `cheapshot --json --session codex-proxy <file>` and returns the redacted text, or throws
+ * Refused. The session tag lets `cheapshot --ledger --by-session` show this proxy's reads apart.
+ */
 export const cheapshotOcr: Ocr = (file, signal) =>
   new Promise((resolve, reject) => {
-    execFile(cheapshotBin(), ['--json', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
+    execFile(cheapshotBin(), ['--json', '--session', 'codex-proxy', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
       if (signal?.aborted) {
         const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))
       }
       if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
-      let out: { redacted?: unknown; results?: Array<{ text?: unknown; error?: unknown }> }
+      let out: { redacted?: unknown; image_tokens?: unknown; text_tokens?: unknown; results?: Array<{ text?: unknown; error?: unknown }> }
       try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
       // Only text cheapshot says it redacted goes on (cheapshot 0.7.1 and newer say so).
       if (out.redacted !== true) return reject(new Refused('cheapshot did not say it redacted the text'))
       const r = out.results?.[0]
       if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapshot returned no text for the image'))
-      resolve(r.text)
+      // Tokens saved, with cheapshot's own formula (Pipeline.savings): image tokens minus text
+      // tokens, never below 0. The --json output carries both counts but no `saved` field.
+      const img = typeof out.image_tokens === 'number' ? out.image_tokens : 0
+      const txt = typeof out.text_tokens === 'number' ? out.text_tokens : 0
+      resolve({ text: r.text, saved: Math.max(0, img - txt) })
     })
   })
 
@@ -108,7 +118,7 @@ function extFor(mime: string): string {
 }
 
 /** Writes a data: URL's bytes to a private temp folder, reads it, removes the folder. */
-async function ocrDataUrl(url: string, ocr: Ocr, signal?: AbortSignal): Promise<string> {
+async function ocrDataUrl(url: string, ocr: Ocr, signal?: AbortSignal): Promise<Read> {
   const m = /^data:(image\/[^;,]+);base64,(.*)$/s.exec(url)
   if (!m) throw new Refused('an inline image is not a base64 data: URL')
   const dir = mkdtempSync(join(tmpdir(), 'cheapshot-codex-proxy-')) // mode 700
@@ -165,33 +175,36 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
 
 /**
  * The shared converter for turn/start and turn/steer: returns a copy of `input` with every image
- * item replaced by a text item holding cheapshot's redacted OCR text. Throws Refused when any
- * image cannot be read, so the caller forwards nothing.
+ * item replaced by a text item holding cheapshot's redacted OCR text, the number of images
+ * converted, and the tokens those reads saved in total. Throws Refused when any image cannot be
+ * read, so the caller forwards nothing.
  */
-export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{ input: Item[]; converted: number }> {
+export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{ input: Item[]; converted: number; saved: number }> {
   const out: Item[] = []
   let n = 0
+  let saved = 0
   for (const item of input) {
     if (!isImage(item)) { out.push(item); continue }
     n += 1
-    let text: string
+    let read: Read
     if (item.type === 'localImage') {
       if (typeof item.path !== 'string' || item.path === '') throw new Refused(`image ${n} has no path`)
-      text = await ocr(item.path, signal)
+      read = await ocr(item.path, signal)
     } else if (typeof item.url === 'string' && item.url.startsWith('data:')) {
-      text = await ocrDataUrl(item.url, ocr, signal)
+      read = await ocrDataUrl(item.url, ocr, signal)
     } else {
       // A remote URL or an uploaded file id: no local bytes to read, so it cannot be sent.
       throw new Refused(`image ${n} is not a local file or inline data, so it cannot be read on this Mac`)
     }
-    const body = text.trim() === '' ? '(no text found)' : text
+    saved += read.saved
+    const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
       text: `[image ${n}, read on device by cheapshot: OCR text, secrets redacted]\n${body}\n[end of image ${n}]`,
       text_elements: [],
     })
   }
-  return { input: out, converted: n }
+  return { input: out, converted: n, saved }
 }
 
 /** Adds `image` to every model's inputModalities and the marker to the result. */
@@ -309,14 +322,14 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       // One deadline for the whole request, however many images it holds, so a hung read cannot
       // hold the session even when the client has no turn id to interrupt with yet.
       const signal = AbortSignal.any([reading.signal, AbortSignal.timeout(DEADLINE_MS)])
-      const { input: next, converted } = await convertInput(input, ocr, signal)
+      const { input: next, converted, saved } = await convertInput(input, ocr, signal)
       const out = { ...msg, params: { ...params, input: next } }
       // The check on what actually leaves: any image item left means refuse, never forward.
       const leaving = countImages(out)
       if (leaving > 0) throw new Refused(`${leaving} image item(s) left after conversion`)
       toEngine(JSON.stringify(out), out)
       forwardedImages += countImages(out) // 0: checked just above and again in toEngine
-      if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}`)
+      if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
     } catch (e) {
       const why = e instanceof Refused ? e.message : `unexpected error: ${(e as Error).message}`
       log(`${method}: rejected, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)

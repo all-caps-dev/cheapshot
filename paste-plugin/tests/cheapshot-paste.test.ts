@@ -870,32 +870,15 @@ describe('core', () => {
 
   // ---------- Ledger tag and the savings line the model repeats ----------
 
-  test('every OCR run tags its ledger line --via auto_ocr; an older binary that refuses it gets one run without', async () => {
-    const seen: string[][] = []
-    const h = harness(argv => {
-      const wrapped = [...argv]
-      seen.push(wrapped)
-      // A binary from before auto_ocr: a usage error (exit 2) with no output.
-      return wrapped.includes('--via') ? ok('', EX_USAGE) : ok(cheapshotJson(filesOf(argv)))
-    })
-    const b = bottom()
-    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
-    expect(seen).toHaveLength(2)
-    expect(seen[0]).toContain('auto_ocr')
-    expect(seen[1]).not.toContain('--via')
-    expect(b.entered).toHaveLength(0)
-    expect(r.drop).toContain('cheapshot read 1 image as text')
-    expect(h.submits[0]?.text).toContain('Error: build failed at step 3')
-  })
-
-  test('a usage error without --via too: held back, never sent as pixels', async () => {
+  test('exit 2 with no output holds the prompt after one run and names the required version', async () => {
     const h = harness(() => ok('', EX_USAGE))
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(2)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
     expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(0)
     expect(r.drop).toContain('prompt held back')
+    expect(r.drop).toContain('needs cheapshot 0.7.1 or newer')
   })
 
   test('savingsLine: the Read hook and cheapshot-mcp format, half-up rounding, both ends of the range', () => {
@@ -2435,7 +2418,7 @@ describe('review fixes', () => {
     }
   })
 
-  test('every level tags its first run auto_ocr (01 offers no masked copy); an older binary that refuses it gets one run without', async () => {
+  test('every level tags its first run auto_ocr (01 offers no masked copy)', async () => {
     expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
     for (const mode of ['none', '00', 'hardened']) {
       const o = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode })
@@ -2443,17 +2426,6 @@ describe('review fixes', () => {
       expect(o.runs.find(a => a[0] === BIN && a[1] === '--json')?.slice(2, 4)).toEqual(['--via', 'auto_ocr'])
       expect(o.runs.some(a => a.includes('prompt_hook'))).toBe(false)
     }
-    const seen: string[][] = []
-    const old = harness(argv => {
-      seen.push([...argv])
-      return argv.includes('--via') ? ok('', EX_USAGE) : ok(cheapshotJson(filesOf(argv)))
-    }, { text: 'ok' }, { mode: 'none' })
-    const b = bottom()
-    await createHandler(old.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(seen[0]).toContain('auto_ocr')
-    expect(seen[1]).not.toContain('--via')
-    expect(b.entered).toHaveLength(0)
-    expect(bodyOf(old.submits[0]?.text ?? '').endsWith(ASK_FIRST_NOTE)).toBe(true)
   })
 
   test('cheapshot output that says it did not redact: held back, never sent', async () => {
