@@ -102,14 +102,24 @@ jobs:
   # Linux and Windows and cannot call Vision, so no step here takes the Vision lock. The floors step
   # reads this job's own log ($RUNNER_TEMP is per job, so the two steps must stay together); every
   # redact-portable suite is in this target, and scripts/check-workflows.sh checks that. Same
-  # docs-only gate, runner choice and fork guard as test-core.
+  # docs-only gate, runner choice and fork guard as test-core. The same runner choice is on purpose
+  # for now: with MACOS_VISION_RUNNER set it keeps this job on the three cheapshot-vision runners
+  # although it makes no Vision call. Runner 4 (MACOS_RUNNER only) could take it, but whether that
+  # runner exists and is warm is not confirmed; moving the job there needs a second allowed runs-on
+  # in check-workflows.sh. The split also lets this CPU-heavy run (mostly CookieChainDifferentialTests)
+  # overlap test-core's locked step on one mini, which until now ran after it in one job. That tests
+  # the lock's assumption that the OCR flakes came from parallel Vision clients, not CPU load (see
+  # test-core): if CHE-730-style flakes come back, look at this overlap first.
   test-portable:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
-    # The Cookie differential fuzz has no measured time on the hosted Mac (1551 s on Linux).
+    # Measured on the mini (run 50401213932, #376): the Portable step took 18.7 minutes, 12.8 of them
+    # CookieChainDifferentialTests; the build was warm. Fork PRs run this job on macos-latest with a
+    # cold build, where the whole target has not been timed alone (the fuzz took 1551 s on Linux).
+    # 60, not test-core's 90: this job never waits for the Vision lock.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
