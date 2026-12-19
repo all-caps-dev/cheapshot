@@ -565,23 +565,38 @@ if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$
      END { exit !f }' "$allow" 2>/dev/null; then
   if mask_binary_ok; then mask_bin_ok=1; else mask_bin_ok=0; fi
 fi
+# CHE-876: the Read hook and Runner.clearStaleLockDir use the same rule for the allow lock
+# and its break lock. A stale directory can have a fresh owner: uutils mkdir 0.8.0 can return
+# success on an existing directory (uutils issue 13970), so another hook can claim an old,
+# ownerless directory between the age check and the removal. Only remove the owner file when
+# it is itself over 3 minutes old. A fresh claim makes rmdir fail and the lock stays busy.
+# As in the Read hook (PR #303), two clearers of a crashed breaker's stale break lock can
+# still race, since the age check and the removal are by path.
 # take_dir: mkdir plus the owner claim. The subshell keeps noclobber in, and a failed redirection on
-# ':' ends only the subshell. drop_dir: the owner file first, then the directory.
+# ':' ends only the subshell. When the claim fails with no owner file there (a full disk, a quota,
+# not "someone else claimed it"), the directory this call made is removed, as Runner.takeLockDir
+# does, so no ownerless lock keeps every allow busy until it goes stale (PR #319 pre-push review).
+# rmdir removes only an empty directory, so a holder's lock (it has its owner file) is never taken.
+# drop_dir: the owner file first, then the directory.
 take_dir() {
   mkdir "$1" 2>/dev/null || return 1
   ( set -C; : > "$1/owner" ) 2>/dev/null && return 0
-  # The mkdir was ours, so no owner file means the create failed (full disk, quota): remove the
-  # empty folder, as Runner's takeLockDir does, so it does not hold the lock for 3 minutes.
-  rmdir "$1" 2>/dev/null; return 1
+  [ -e "$1/owner" ] || rmdir "$1" 2>/dev/null
+  return 1
+}
+# clear_stale_dir: the directory $1, if it is a real directory over 3 minutes old; see CHE-876 above.
+clear_stale_dir() {
+  [ -n "$(find "$1" -prune -type d -mmin +3 2>/dev/null)" ] || return 0
+  [ -n "$(find "$1/owner" -prune -mmin +3 2>/dev/null)" ] && rm -f "$1/owner" 2>/dev/null
+  rmdir "$1" 2>/dev/null
+  return 0
 }
 if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
-  find "$grants" -maxdepth 1 -type d -name 'allow.lock.break' -mmin +3 \
-    -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
-  if [ -n "$(find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 2>/dev/null)" ] \
+  clear_stale_dir "$allow_lock.break"
+  if [ -n "$(find "$allow_lock" -prune -type d -mmin +3 2>/dev/null)" ] \
      && take_dir "$allow_lock.break"; then
-    find "$grants" -maxdepth 1 -type d -name 'allow.lock' -mmin +3 \
-      -exec sh -c 'rm -f "$1/owner"; rmdir "$1"' sh {} \; 2>/dev/null
+    clear_stale_dir "$allow_lock"
     drop_dir "$allow_lock.break"
   fi
   # Six tries, five 1 s sleeps between them: about 5 s.

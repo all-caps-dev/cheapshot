@@ -1,0 +1,12 @@
+{
+  "name": "cheapshot-agy-proxy",
+  "private": true,
+  "description": "Stdio pass-through for agy acp that turns image blocks into cheapshot's redacted OCR text.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "cheapshot-agy-proxy": "./src/proxy.ts" },
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/proxy.test.ts"
+  }
+}

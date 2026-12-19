@@ -661,7 +661,7 @@ grep -q "$TMPDIR/m.png" "$G/allow" && pass "lock held: entry not spent" || fail 
 lock_aged() {
   then_s=$(( $(date +%s) - $1 ))
   ts=$(date -u -r "$then_s" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$then_s" +%Y%m%d%H%M.%S)
-  mkdir "$G/allow.lock" && touch "$G/allow.lock/owner" && TZ=UTC touch -t "$ts" "$G/allow.lock"
+  mkdir "$G/allow.lock" && TZ=UTC touch -t "$ts" "$G/allow.lock/owner" "$G/allow.lock"
 }
 fresh
 printf 'masked pixels' > "$TMPDIR/m.png"
@@ -758,6 +758,23 @@ has_reason "fallback with image OCR status" "image-marker"
 run FAKE_EXIT=3
 fail_closed "binary exit 3" "could not read"
 
+# CHE-876: age only the directory to model a fresh claim made after the age check.
+fresh; mask_fixture
+mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
+touch -t 202001010000 "$G/allow.lock"
+run
+check_contract "CHE-876: fresh owner"; denied "CHE-876: fresh owner"
+[ -f "$G/allow.lock/owner" ] && pass "CHE-876: fresh owner preserved" || fail "CHE-876: live owner removed"
+grep -qF "$m" "$G/allow" && pass "CHE-876: entry kept" || fail "CHE-876: entry spent under another holder's lock"
+
+# A fresh owner in an old break lock leaves the stale lock to that breaker.
+fresh; mask_fixture
+mkdir "$G/allow.lock" "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
+touch -t 202001010000 "$G/allow.lock" "$G/allow.lock.break"
+run
+check_contract "CHE-876: fresh breaker"; denied "CHE-876: fresh breaker"
+[ -f "$G/allow.lock.break/owner" ] && [ -d "$G/allow.lock" ] && pass "CHE-876: fresh breaker preserved" || fail "CHE-876: break claim or lock removed"
+
 # Both readers share one owner claim, even with a mkdir that reports an existing
 # directory as success (the compatibility case covered by the Claude hook).
 liar="$ROOT/mkdir-compat"; mkdir "$liar"
@@ -768,8 +785,8 @@ for claim in lock breaker stale_breaker; do
   mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
   if [ "$claim" != lock ]; then
     mkdir "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
-    touch -t 202001010000 "$G/allow.lock"
-    [ "$claim" != stale_breaker ] || touch -t 202001010000 "$G/allow.lock.break"
+    touch -t 202001010000 "$G/allow.lock/owner" "$G/allow.lock"
+    [ "$claim" != stale_breaker ] || touch -t 202001010000 "$G/allow.lock.break/owner" "$G/allow.lock.break"
   fi
   run_path "$liar:$fake:$PATH"
   if [ "$claim" = stale_breaker ]; then
