@@ -844,7 +844,11 @@ export const LAYOUT_MAX_BLOCKS = 10
 /** How far a block's centre may sit from the image centre and still count as centred: this share of the width. */
 export const CENTRE_TOLERANCE = 0.02
 
-type Box = { minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string }
+type Box = {
+  minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string
+  /** How many lines joined, and the spread of their left and right edges (for alignmentOf). */
+  lines: number; leftLo: number; leftHi: number; rightLo: number; rightHi: number
+}
 
 /** Decodes the first `maxBytes` bytes of base64 text (enough for an image header). */
 export function decodeHead(base64: string, maxBytes = 65_536): Uint8Array {
@@ -934,18 +938,39 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
       prev.maxY = Math.max(prev.maxY, maxY)
       prev.first = Math.min(prev.first, n)
       prev.last = Math.max(prev.last, n)
+      prev.lines += 1
+      prev.leftLo = Math.min(prev.leftLo, minX)
+      prev.leftHi = Math.max(prev.leftHi, minX)
+      prev.rightLo = Math.min(prev.rightLo, maxX)
+      prev.rightHi = Math.max(prev.rightHi, maxX)
       return
     }
-    blocks.push({ minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim() })
+    blocks.push({
+      minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim(),
+      lines: 1, leftLo: minX, leftHi: minX, rightLo: maxX, rightHi: maxX,
+    })
     tops.push({ y: minY, x: minX })
   })
   return blocks
 }
 
-/** left, centred or right, from where the block's centre sits against the image centre. */
-export function alignmentOf(b: Pick<Box, 'minX' | 'maxX'>, width: number): 'left' | 'centred' | 'right' {
+/**
+ * left, centred or right, from where the block's centre sits against the image centre; a block
+ * of two or more lines with a shared left edge and a ragged right is left whatever its margins.
+ */
+export function alignmentOf(
+  b: Pick<Box, 'minX' | 'maxX'> & Partial<Pick<Box, 'lines' | 'leftLo' | 'leftHi' | 'rightLo' | 'rightHi'>>,
+  width: number,
+): 'left' | 'centred' | 'right' {
+  const tolerance = Math.max(4, width * CENTRE_TOLERANCE)
+  // Lines that share a left edge while their right edges vary are a left-aligned block (a
+  // bulleted list, a ragged-right paragraph), even when its margins happen to match (CHE-931).
+  if (
+    (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
+    b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance
+  ) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
-  if (Math.abs(offset) <= Math.max(4, width * CENTRE_TOLERANCE)) return 'centred'
+  if (Math.abs(offset) <= tolerance) return 'centred'
   return offset < 0 ? 'left' : 'right'
 }
 

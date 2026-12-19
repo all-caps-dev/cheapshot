@@ -2077,6 +2077,23 @@ describe('layout', () => {
     expect(alignmentOf({ minX: 48, maxX: 54 }, 100)).toBe('centred') // small image: at least 4 px of slack
   })
 
+  test('alignment: a shared left edge with a ragged right is left, even with equal margins (CHE-931)', () => {
+    // the real render: a bulleted list at x 502-923 in a 1440-wide image, margins L502 R517
+    const list = blocksOf([
+      { n: 1, text: '• one', bbox: [502, 300, 923, 320] },
+      { n: 2, text: '• two', bbox: [502, 326, 760, 346] },
+      { n: 3, text: '• three', bbox: [502, 352, 840, 372] },
+    ])
+    expect(list).toHaveLength(1)
+    expect(alignmentOf(list[0]!, 1440)).toBe('left')
+    // a truly centred block: both edges move, so it stays centred
+    const centred = blocksOf([
+      { n: 1, text: 'A centred headline line', bbox: [400, 100, 1040, 140] },
+      { n: 2, text: 'shorter second', bbox: [480, 146, 960, 186] },
+    ])
+    expect(alignmentOf(centred[0]!, 1440)).toBe('centred')
+  })
+
   test('blocks: lines of one paragraph join; a far line starts a new block', () => {
     const blocks = blocksOf([
       { n: 1, text: 'para one', bbox: [100, 100, 500, 120] },

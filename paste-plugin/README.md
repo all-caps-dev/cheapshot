@@ -192,7 +192,7 @@ columns: 1 (x 118-800)
 [end of Image #1 layout]
 ```
 
-The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else from `sips`. Lines within 1.5 line heights (above or below) whose x ranges overlap form a block, read top to bottom, then left to right; `centred` means the block's centre is within 2% of the width (at least 4 px) of the image centre. At most 10 blocks per image. A snippet is shown only when it also appears in the redacted OCR text.
+The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else from `sips`. Lines within 1.5 line heights (above or below) whose x ranges overlap form a block, read top to bottom, then left to right; `centred` means the block's centre is within 2% of the width (at least 4 px) of the image centre, except that a block of two or more lines with a shared left edge (within that same slack) and a ragged right is `left`. At most 10 blocks per image. A snippet is shown only when it also appears in the redacted OCR text.
 
 ## Limits and residual risk
 
