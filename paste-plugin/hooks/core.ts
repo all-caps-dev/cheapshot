@@ -955,20 +955,23 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
 }
 
 /**
- * left, centred or right, from where the block's centre sits against the image centre; a block
- * of two or more lines with a shared left edge and a ragged right is left whatever its margins.
+ * left, centred or right, from where the block's centre sits against the image centre. Text
+ * that shares a left edge with a ragged right is left whatever its margins: lines inside the
+ * block, or another block of the same image (`others`), such as the cells of a table column.
  */
 export function alignmentOf(
   b: Pick<Box, 'minX' | 'maxX'> & Partial<Pick<Box, 'lines' | 'leftLo' | 'leftHi' | 'rightLo' | 'rightHi'>>,
   width: number,
+  others: readonly Pick<Box, 'minX' | 'maxX'>[] = [],
 ): 'left' | 'centred' | 'right' {
   const tolerance = Math.max(4, width * CENTRE_TOLERANCE)
-  // Lines that share a left edge while their right edges vary are a left-aligned block (a
-  // bulleted list, a ragged-right paragraph), even when its margins happen to match (CHE-931).
+  // Lines that share a left edge while their right edges vary are left-aligned (a bulleted list,
+  // a ragged-right paragraph, a table column), even when the margins happen to match (CHE-931).
   if (
     (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
     b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance
   ) return 'left'
+  if (others.some(o => o !== b && Math.abs(o.minX - b.minX) <= tolerance && Math.abs(o.maxX - b.maxX) > tolerance)) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
   if (Math.abs(offset) <= tolerance) return 'centred'
   return offset < 0 ? 'left' : 'right'
@@ -1031,7 +1034,7 @@ export function layoutBlock(
     const offset = (b.minX + b.maxX) / 2 - width / 2
     out.push(
       `${i + 1}. ${which} "${snip}": x ${r(b.minX)}-${r(b.maxX)}, y ${r(b.minY)}-${r(b.maxY)}; ` +
-        `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width)}`,
+        `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width, blocks)}`,
     )
   })
   if (blocks.length > LAYOUT_MAX_BLOCKS) out.push(`... ${blocks.length - LAYOUT_MAX_BLOCKS} more blocks`)

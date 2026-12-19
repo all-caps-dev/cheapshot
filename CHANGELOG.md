@@ -32,7 +32,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 - paste-plugin: the OCR block header always carries the redaction count, `secrets redacted (0)` included (CHE-929). An image with no hits read `secrets redacted` with no count, so it did not match one with a hit.
 - paste-plugin: a wrapped headline's lines stay in one layout block, top line first (CHE-930). The binary's row sort can hand back the second line first when both fall in one row; the layout block then listed it as its own block, ahead of the first line. A line that overlaps the block above in x and sits within 1.5 line heights above or below it now joins it, and the block's box, line range and snippet read top to bottom, then left to right.
-- paste-plugin: a left-aligned list is labelled `left` even when its margins happen to match (CHE-931). A bulleted list at x 502-923 in a 1440-wide image (margins L502, R517) was labelled `centred`. A block of two or more lines whose left edges agree within the centring slack (2% of the width, at least 4 px) while their right edges vary by more is now `left`; a block whose edges both move stays `centred`.
+- paste-plugin: a left-aligned list is labelled `left` even when its margins happen to match (CHE-931). A bulleted list at x 502-923 in a 1440-wide image (margins L502, R517) was labelled `centred`. Table cells in one column (x 238-732 and 235-800 in an 870-wide image) were labelled `right`. Lines whose left edges agree within the centring slack (2% of the width, at least 4 px) while their right edges differ by more are now `left`, inside one block or across blocks of the same image; a block whose edges both move stays `centred`.
 
 ## 0.7.2 (unreleased)
 

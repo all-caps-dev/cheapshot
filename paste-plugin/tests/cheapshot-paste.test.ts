@@ -2086,12 +2086,20 @@ describe('layout', () => {
     ])
     expect(list).toHaveLength(1)
     expect(alignmentOf(list[0]!, 1440)).toBe('left')
+    // the real render: table cells in one column, each its own block, labelled right from margins
+    const cells = blocksOf([
+      { n: 1, text: 'Clean. One letter misread', bbox: [238, 100, 732, 118] },
+      { n: 2, text: 'Missing again: the header', bbox: [235, 200, 800, 218] },
+      { n: 3, text: 'second time.', bbox: [235, 300, 330, 318] },
+    ])
+    expect(cells).toHaveLength(3)
+    expect(cells.map(c => alignmentOf(c, 870, cells))).toEqual(['left', 'left', 'left'])
     // a truly centred block: both edges move, so it stays centred
     const centred = blocksOf([
       { n: 1, text: 'A centred headline line', bbox: [400, 100, 1040, 140] },
       { n: 2, text: 'shorter second', bbox: [480, 146, 960, 186] },
     ])
-    expect(alignmentOf(centred[0]!, 1440)).toBe('centred')
+    expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
   })
 
   test('blocks: lines of one paragraph join; a far line starts a new block', () => {
@@ -2109,12 +2117,12 @@ describe('layout', () => {
 
   test('blocks: a wrapped headline handed back second line first is one block, top line first (CHE-930)', () => {
     const blocks = blocksOf([
-      { n: 1, text: 'Longer?', bbox: [500, 145, 700, 185] },
+      { n: 1, text: 'Longer? A wider second line', bbox: [150, 145, 1050, 185] },
       { n: 2, text: 'Is Playing Tennis the Secret', bbox: [200, 100, 1000, 140] },
       { n: 3, text: 'far above', bbox: [200, 0, 400, 20] },
     ])
     expect(blocks.map(b => [b.first, b.last, b.minX, b.minY, b.maxX, b.maxY, b.snippet])).toEqual([
-      [1, 2, 200, 100, 1000, 185, 'Is Playing Tennis the Secret'],
+      [1, 2, 150, 100, 1050, 185, 'Is Playing Tennis the Secret'],
       [3, 3, 200, 0, 400, 20, 'far above'],
     ])
   })
