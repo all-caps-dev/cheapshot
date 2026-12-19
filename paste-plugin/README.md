@@ -66,7 +66,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
 4. Deletes the temp folder.
 5. Builds the new prompt: what you typed, then one block per image, then a layout block per image and one closing note by level:
    ```
-   [Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]
+   [Image #1 (shot.png), read on device by cheapshot: OCR text, 1 secret redacted]
    Error: build failed
    token=[AWS_KEY]
    [end of Image #1]
@@ -192,7 +192,7 @@ columns: 1 (x 118-800)
 [end of Image #1 layout]
 ```
 
-The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else from `sips`. Lines within 1.5 line heights whose x ranges overlap form a block; `centred` means the block's centre is within 2% of the width (at least 4 px) of the image centre. At most 10 blocks per image. A snippet is shown only when it also appears in the redacted OCR text.
+The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else from `sips`. Lines within 1.5 line heights (above or below) whose x ranges overlap form a block, read top to bottom, then left to right; `centred` means the block's centre is within 2% of the width (at least 4 px) of the image centre, except that text with a shared left edge (within that same slack) and a ragged right is `left`: lines inside one block, or separate blocks such as the cells of a table column. At most 10 blocks per image. A snippet is shown only when it also appears in the redacted OCR text.
 
 ## Limits and residual risk
 
@@ -217,7 +217,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
 - **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
-- **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). A binary older than 0.7.1 refuses the value; the run is repeated once without it, and its output, which has no `redacted` field, is then held back (above). The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
+- **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). If an older binary refuses the value, the plugin holds the prompt back immediately. The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
 
 ## Files it touches
 

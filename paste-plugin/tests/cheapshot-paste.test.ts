@@ -420,7 +420,7 @@ describe('core', () => {
     expect(h.submits[0]?.asUser).toBe(true)
     expect(h.submits[0]?.text).toBe(
       'why does this fail?\n\n' +
-        '[Image #1, read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+        '[Image #1, read on device by cheapshot: OCR text, 1 secret redacted]\n' +
         'Error: build failed at step 3\n' +
         '[end of Image #1]\n\n' +
         ASK_FIRST_NOTE + '\n\n' +
@@ -870,32 +870,15 @@ describe('core', () => {
 
   // ---------- Ledger tag and the savings line the model repeats ----------
 
-  test('every OCR run tags its ledger line --via auto_ocr; an older binary that refuses it gets one run without', async () => {
-    const seen: string[][] = []
-    const h = harness(argv => {
-      const wrapped = [...argv]
-      seen.push(wrapped)
-      // A binary from before auto_ocr: a usage error (exit 2) with no output.
-      return wrapped.includes('--via') ? ok('', EX_USAGE) : ok(cheapshotJson(filesOf(argv)))
-    })
-    const b = bottom()
-    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
-    expect(seen).toHaveLength(2)
-    expect(seen[0]).toContain('auto_ocr')
-    expect(seen[1]).not.toContain('--via')
-    expect(b.entered).toHaveLength(0)
-    expect(r.drop).toContain('cheapshot read 1 image as text')
-    expect(h.submits[0]?.text).toContain('Error: build failed at step 3')
-  })
-
-  test('a usage error without --via too: held back, never sent as pixels', async () => {
+  test('exit 2 with no output holds the prompt after one run and names the required version', async () => {
     const h = harness(() => ok('', EX_USAGE))
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(2)
+    expect(h.runs.filter(a => a[0] === BIN)).toHaveLength(1)
     expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(0)
     expect(r.drop).toContain('prompt held back')
+    expect(r.drop).toContain('needs cheapshot 0.7.1 or newer')
   })
 
   test('savingsLine: the Read hook and cheapshot-mcp format, half-up rounding, both ends of the range', () => {
@@ -1067,7 +1050,7 @@ describe('core', () => {
       'why?\ndef f():\n    if x:\n        return 1\na\t\tb',
     )
     expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 2, redactions: 0 }])).toBe(
-      '[Image #1, read on device by cheapshot: OCR text, secrets redacted]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
+      '[Image #1, read on device by cheapshot: OCR text, no secrets found]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
     )
     expect(buildText('hello', [])).toBe('hello')
   })
@@ -1406,7 +1389,7 @@ const linesJson = (files: string[], lines = SHIFTED_LINES) =>
   })
 
 const OCR_BLOCK =
-  '[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+  '[Image #1 (shot.png), read on device by cheapshot: OCR text, 1 secret redacted]\n' +
   'Error: build failed at step 3\n' +
   '[end of Image #1]'
 
@@ -1459,7 +1442,7 @@ describe('levels', () => {
       argv[0] === PERL ? (h.runs.push([...argv]), ok(linesJson(filesOf(argv)))) : run(argv, init))(h.deps.run)
     await createHandler(h.deps)(submitted({ text: 'check', attachments: [IMAGE] }), bottom().next)
     expect(text(h)).toBe(
-      'check\n\n[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted]\n' +
+      'check\n\n[Image #1 (shot.png), read on device by cheapshot: OCR text, no secrets found]\n' +
         'Centred Headline Here\nA shifted dek sits left\n[end of Image #1]\n' + SHIFTED_LAYOUT,
     )
     expect(masks(h)).toHaveLength(0)
@@ -2077,6 +2060,46 @@ describe('layout', () => {
     expect(alignmentOf({ minX: 48, maxX: 54 }, 100)).toBe('centred') // small image: at least 4 px of slack
   })
 
+  test('alignment: a shared left edge with a ragged right is left, even with equal margins (CHE-931)', () => {
+    // the real render: a bulleted list at x 502-923 in a 1440-wide image, margins L502 R517
+    const list = blocksOf([
+      { n: 1, text: '• one', bbox: [502, 300, 923, 320] },
+      { n: 2, text: '• two', bbox: [502, 326, 760, 346] },
+      { n: 3, text: '• three', bbox: [502, 352, 840, 372] },
+    ])
+    expect(list).toHaveLength(1)
+    expect(alignmentOf(list[0]!, 1440)).toBe('left')
+    // the real render: table cells in one column, each its own block, labelled right from margins
+    const cells = blocksOf([
+      { n: 1, text: 'Clean. One letter misread', bbox: [238, 100, 732, 118] },
+      { n: 2, text: 'Missing again: the header', bbox: [235, 200, 800, 218] },
+      { n: 3, text: 'second time.', bbox: [235, 300, 330, 318] },
+    ])
+    expect(cells).toHaveLength(3)
+    expect(cells.map(c => alignmentOf(c, 870, cells))).toEqual(['left', 'left', 'left'])
+    // truly centred blocks stay centred, even when a byline starts at their left edge
+    const centred = blocksOf([
+      { n: 1, text: 'A centred headline line', bbox: [400, 100, 1040, 140] },
+      { n: 2, text: 'shorter second', bbox: [480, 146, 960, 186] },
+      { n: 3, text: 'byline', bbox: [400, 300, 560, 320] },
+      { n: 4, text: 'A one-line centred title', bbox: [420, 500, 1020, 560] },
+    ])
+    // a centred two-line headline whose edges each move about the slack (left 25, right 30)
+    const headline = blocksOf([
+      { n: 1, text: 'Is Playing Tennis the Secret', bbox: [400, 100, 1040, 140] },
+      { n: 2, text: 'to a Much Longer Life?', bbox: [425, 146, 1010, 186] },
+    ])
+    expect(alignmentOf(headline[0]!, 1440, headline)).toBe('centred')
+    // a small image, where the slack is 8 px: centres drift 2.5 px (left 4, right 9)
+    const toast = blocksOf([
+      { n: 1, text: 'Saved to your library', bbox: [100, 10, 300, 30] },
+      { n: 2, text: 'Open it from the menu?', bbox: [104, 36, 291, 56] },
+    ])
+    expect(alignmentOf(toast[0]!, 400, toast)).toBe('centred')
+    expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
+    expect(alignmentOf(centred[2]!, 1440, centred)).toBe('centred')
+  })
+
   test('blocks: lines of one paragraph join; a far line starts a new block', () => {
     const blocks = blocksOf([
       { n: 1, text: 'para one', bbox: [100, 100, 500, 120] },
@@ -2087,6 +2110,18 @@ describe('layout', () => {
     expect(blocks.map(b => [b.first, b.last, b.minX, b.minY, b.maxX, b.maxY])).toEqual([
       [1, 2, 100, 100, 500, 144],
       [3, 3, 100, 300, 300, 320],
+    ])
+  })
+
+  test('blocks: a wrapped headline handed back second line first is one block, top line first (CHE-930)', () => {
+    const blocks = blocksOf([
+      { n: 1, text: 'Longer?', bbox: [150, 115, 400, 145] },
+      { n: 2, text: 'Is Playing Tennis the Secret', bbox: [200, 109, 1000, 139] },
+      { n: 3, text: 'far above', bbox: [200, 0, 400, 20] },
+    ])
+    expect(blocks.map(b => [b.first, b.last, b.minX, b.minY, b.maxX, b.maxY, b.snippet])).toEqual([
+      [1, 2, 150, 109, 1000, 145, 'Is Playing Tennis the Secret'],
+      [3, 3, 200, 0, 400, 20, 'far above'],
     ])
   })
 
@@ -2435,7 +2470,7 @@ describe('review fixes', () => {
     }
   })
 
-  test('every level tags its first run auto_ocr (01 offers no masked copy); an older binary that refuses it gets one run without', async () => {
+  test('every level tags its first run auto_ocr (01 offers no masked copy)', async () => {
     expect(VIA_ARGS).toEqual(['--via', 'auto_ocr'])
     for (const mode of ['none', '00', 'hardened']) {
       const o = harness(argv => ok(cheapshotJson(filesOf(argv))), { text: 'ok' }, { mode })
@@ -2443,17 +2478,6 @@ describe('review fixes', () => {
       expect(o.runs.find(a => a[0] === BIN && a[1] === '--json')?.slice(2, 4)).toEqual(['--via', 'auto_ocr'])
       expect(o.runs.some(a => a.includes('prompt_hook'))).toBe(false)
     }
-    const seen: string[][] = []
-    const old = harness(argv => {
-      seen.push([...argv])
-      return argv.includes('--via') ? ok('', EX_USAGE) : ok(cheapshotJson(filesOf(argv)))
-    }, { text: 'ok' }, { mode: 'none' })
-    const b = bottom()
-    await createHandler(old.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(seen[0]).toContain('auto_ocr')
-    expect(seen[1]).not.toContain('--via')
-    expect(b.entered).toHaveLength(0)
-    expect(bodyOf(old.submits[0]?.text ?? '').endsWith(ASK_FIRST_NOTE)).toBe(true)
   })
 
   test('cheapshot output that says it did not redact: held back, never sent', async () => {

@@ -17,6 +17,21 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
   Install this folder, `./agy-plugin`, only.
 - **T3 Code's agy reads a different config folder** (`agy acp --gemini-dir ...`), so a plugin
   installed for the agy CLI does not load in T3 threads.
+- **The read hook is unverified in the Antigravity IDE.** Google's hooks page lists plugin-level
+  hooks for the App and the CLI only (`tests/SOURCE.md`, "Web docs"), so an image read in the IDE
+  may reach the model as pixels. See the IDE row in
+  [docs/multi-host-install.md](../docs/multi-host-install.md). In the IDE, check that the
+  cheapshot MCP server is on before the first image prompt (next bullet).
+- **The MCP tools can be missing at startup, sometimes until turned on by hand.** agy 1.5.30 does
+  not wait for plugin MCP servers before the first model call. In two CLI runs, a prompt sent
+  within about 2 s of launch found no `cheapshot_ocr`, `cheapshot_video` or `cheapshot_ledger`:
+  once the server came up a second later, once only when turned on by hand. agy logged no MCP
+  start, stop or toggle line in either run (`tests/SOURCE.md`, CHE-885). Where the read hook loads
+  (the CLI, and the App per Google's docs), it runs the binary itself, not the MCP server, so an
+  image read through `read_file` should still come back as text (from the hook's design; not
+  observed in those runs). In the IDE, where the hook is unverified, that read may send pixels.
+  Before the first image prompt, check the cheapshot MCP server is on; if the tools are missing,
+  turn it on and resend.
 - The hook fails closed: when cheapshot cannot read an image (no binary, no `jq`, a failure, a
   timeout, no text), the read is denied, not passed through. A video, or a PDF over 20 pages, is
   denied with a pointer to the right MCP tool.

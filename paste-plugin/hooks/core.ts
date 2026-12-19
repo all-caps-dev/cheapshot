@@ -112,13 +112,13 @@ export const LOCK_WAIT_S = 80
 export const EX_TEMPFAIL = 75
 /** cheapshot's exit code for a usage error, such as a --via value an older binary does not know. */
 export const EX_USAGE = 2
+const REDACTION_UNKNOWN = 'cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)'
 
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
  * the tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
  * the line as a real saving. Every level uses it: no level offers the model a masked copy (see
- * the level list above). A binary that refuses the value with a usage error is
- * asked once more without the tag, and the line is written untagged (counted as real).
+ * the level list above).
  * The warm-up and the empty-read retry write no line (`--no-ledger`): the first run already
  * counted that image. Not covered: when every image in a paste is a photo and goes as pixels
  * (00 only), the first run's line still counts a saving that did not happen.
@@ -358,7 +358,7 @@ export const REPEAT_LINE_REQUEST = 'Put this line near the end of your reply to 
  * The "Prompt dropped by a hook:" prefix is the engine's and cannot be changed from a mod.
  */
 export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
-  const secrets = redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  const secrets = secretsLong(redactions)
   const what = `cheapshot read ${n} image${n === 1 ? '' : 's'} as text`
   if (imageTokens <= 0) return `${textTokens} tokens of text, ${secrets}. ${what}`
   const diff = imageTokens - textTokens
@@ -380,6 +380,11 @@ export const NOTICE_SEEN_DIR = '.config/cheapshot/notice-seen'
 export function parseNotice(text: string | undefined): NoticeMode | undefined {
   const t = text?.trim().toLowerCase()
   return t === 'short' || t === 'full' || t === 'off' ? t : undefined
+}
+
+/** The redaction phrase of the saved line and the OCR block header: never says redacted at 0. */
+export function secretsLong(redactions: number): string {
+  return redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
 }
 
 function secretsShort(redactions: number): string {
@@ -844,7 +849,11 @@ export const LAYOUT_MAX_BLOCKS = 10
 /** How far a block's centre may sit from the image centre and still count as centred: this share of the width. */
 export const CENTRE_TOLERANCE = 0.02
 
-type Box = { minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string }
+type Box = {
+  minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string
+  /** How many lines joined, and the spread of their left edges, right edges and centres (for alignmentOf). */
+  lines: number; leftLo: number; leftHi: number; rightLo: number; rightHi: number; centreLo: number; centreHi: number
+}
 
 /** Decodes the first `maxBytes` bytes of base64 text (enough for an image header). */
 export function decodeHead(base64: string, maxBytes = 65_536): Uint8Array {
@@ -903,12 +912,17 @@ export function imageSize(b: Uint8Array): { width: number; height: number } | un
 }
 
 /**
- * Groups OCR lines into blocks: a line joins the block above when it starts
- * within 1.5 line heights of it and their x ranges overlap. Lines come in
- * reading order from cheapshot.
+ * Groups OCR lines into blocks: a line joins the block above when their x
+ * ranges overlap and it sits within 1.5 line heights below or above it. Lines
+ * come in reading order from cheapshot, but its row sort can hand back the
+ * second line of a wrapped headline first (CHE-930), so a line just above the
+ * block still joins it; the block's box, line range and snippet then read top
+ * to bottom, then left to right.
  */
 export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
   const blocks: Box[] = []
+  // Where each block's topmost (then leftmost) line starts, to pick its snippet.
+  const tops: { y: number; x: number }[] = []
   lines.forEach((line, i) => {
     const bb = line.bbox
     if (!bb || bb.length !== 4 || bb.some(v => typeof v !== 'number' || !Number.isFinite(v))) return
@@ -916,22 +930,69 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
     const n = line.n ?? i + 1
     const h = Math.max(1, maxY - minY)
     const prev = blocks.at(-1)
-    if (prev && minY - prev.maxY <= 1.5 * h && minY >= prev.minY && minX <= prev.maxX && maxX >= prev.minX) {
+    const top = tops.at(-1)
+    if (prev && top && minY - prev.maxY <= 1.5 * h && prev.minY - maxY <= 1.5 * h && minX <= prev.maxX && maxX >= prev.minX) {
+      if (minY < top.y || (minY === top.y && minX < top.x)) {
+        top.y = minY
+        top.x = minX
+        prev.snippet = (line.text ?? '').trim()
+      }
       prev.minX = Math.min(prev.minX, minX)
+      prev.minY = Math.min(prev.minY, minY)
       prev.maxX = Math.max(prev.maxX, maxX)
       prev.maxY = Math.max(prev.maxY, maxY)
-      prev.last = n
+      prev.first = Math.min(prev.first, n)
+      prev.last = Math.max(prev.last, n)
+      prev.lines += 1
+      prev.leftLo = Math.min(prev.leftLo, minX)
+      prev.leftHi = Math.max(prev.leftHi, minX)
+      prev.rightLo = Math.min(prev.rightLo, maxX)
+      prev.rightHi = Math.max(prev.rightHi, maxX)
+      prev.centreLo = Math.min(prev.centreLo, (minX + maxX) / 2)
+      prev.centreHi = Math.max(prev.centreHi, (minX + maxX) / 2)
       return
     }
-    blocks.push({ minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim() })
+    blocks.push({
+      minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim(),
+      lines: 1, leftLo: minX, leftHi: minX, rightLo: maxX, rightHi: maxX,
+      centreLo: (minX + maxX) / 2, centreHi: (minX + maxX) / 2,
+    })
+    tops.push({ y: minY, x: minX })
   })
   return blocks
 }
 
-/** left, centred or right, from where the block's centre sits against the image centre. */
-export function alignmentOf(b: Pick<Box, 'minX' | 'maxX'>, width: number): 'left' | 'centred' | 'right' {
+/**
+ * left, centred or right, from where the block's centre sits against the image centre. Text
+ * that shares a left edge with a ragged right is left whatever its margins: lines inside the
+ * block, or another block of the same image (`others`), such as the cells of a table column.
+ */
+export function alignmentOf(
+  b: Pick<Box, 'minX' | 'maxX'> & Partial<Pick<Box, 'lines' | 'leftLo' | 'leftHi' | 'rightLo' | 'rightHi' | 'centreLo' | 'centreHi'>>,
+  width: number,
+  others: readonly Pick<Box, 'minX' | 'maxX'>[] = [],
+): 'left' | 'centred' | 'right' {
+  const tolerance = Math.max(4, width * CENTRE_TOLERANCE)
+  // Lines that share a left edge while their right edges vary are left-aligned (a bulleted list,
+  // a ragged-right paragraph, a table column), even when the margins happen to match (CHE-931).
+  if (
+    (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
+    b.rightHi !== undefined && b.centreLo !== undefined && b.centreHi !== undefined &&
+    b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance &&
+    // The left edges agree better than the line centres do. Centred lines keep their centres
+    // together while both edges move, so box jitter cannot tip them over at any image size.
+    b.leftHi - b.leftLo < b.centreHi - b.centreLo
+  ) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
-  if (Math.abs(offset) <= Math.max(4, width * CENTRE_TOLERANCE)) return 'centred'
+  // Another block's left edge counts only for a block its own margins do not centre, and whose
+  // own left edges agree: a centred headline stays centred when a byline or a nav link happens
+  // to start at its left edge.
+  const ownLeftAgrees = b.leftLo === undefined || b.leftHi === undefined || b.leftHi - b.leftLo <= tolerance
+  if (
+    Math.abs(offset) > tolerance && ownLeftAgrees &&
+    others.some(o => o !== b && Math.abs(o.minX - b.minX) <= tolerance && Math.abs(o.maxX - b.maxX) > tolerance)
+  ) return 'left'
+  if (Math.abs(offset) <= tolerance) return 'centred'
   return offset < 0 ? 'left' : 'right'
 }
 
@@ -992,7 +1053,7 @@ export function layoutBlock(
     const offset = (b.minX + b.maxX) / 2 - width / 2
     out.push(
       `${i + 1}. ${which} "${snip}": x ${r(b.minX)}-${r(b.maxX)}, y ${r(b.minY)}-${r(b.maxY)}; ` +
-        `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width)}`,
+        `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width, blocks)}`,
     )
   })
   if (blocks.length > LAYOUT_MAX_BLOCKS) out.push(`... ${blocks.length - LAYOUT_MAX_BLOCKS} more blocks`)
@@ -1155,10 +1216,11 @@ export function createHandler(deps: Deps) {
       throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
     }
 
-    // A usage error with no output: most likely an older binary refusing the --via value
-    // (the wrapper drops stderr). Once more without it; any other usage error fails again
-    // and is held back below.
-    if (tag.includes('--via') && ran.exitCode === EX_USAGE && ran.stdout.trim() === '') return runCheapshot(bin, dir, files, [])
+    // Exit 2 with no output: most often an older binary refusing --via auto_ocr, but also a
+    // rules file that is not valid or any other uncaught error. The wrapper drops stderr.
+    if (ran.exitCode === EX_USAGE && ran.stdout.trim() === '') {
+      throw new PassThrough('cheapshot refused its arguments (exit 2): needs cheapshot 0.7.1 or newer; on a newer binary, run `cheapshot --rules ~/.config/cheapshot/redaction-rules.json <image>` in a terminal to see why (for example a rules file that is not valid)')
+    }
 
     // cheapshot exits non-zero when any file failed (its JSON then has a per-file error).
     if (ran.exitCode !== 0) {
@@ -1178,7 +1240,7 @@ export function createHandler(deps: Deps) {
     }
     // cheapshot 0.7.1+ says whether it redacted. Only true is sent: false, and a payload
     // without the key (an older binary, so unknown), fail closed.
-    if (parsed.redacted === undefined) throw new PassThrough('cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)')
+    if (parsed.redacted === undefined) throw new PassThrough(REDACTION_UNKNOWN)
     if (parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
     return parsed.results ?? []
   }
@@ -1675,8 +1737,8 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   const blocks = images.map(img => {
     if (img.pending) return pendingNotice(img.label)
     if (img.empty) return emptyNotice(img.label)
-    const redacted =
-      img.redactions > 0 ? `secrets redacted (${img.redactions})` : 'secrets redacted'
+    // The count every time, in the saved line's words: an image with no hits never says redacted.
+    const redacted = secretsLong(img.redactions)
     const ocrBlock = `[${img.label}, read on device by cheapshot: OCR text, ${redacted}]\n${neutralise(img.text)}\n[end of ${img.label.split(' (')[0]}]`
     return img.layout ? `${ocrBlock}\n${img.layout}` : ocrBlock
   })
