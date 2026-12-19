@@ -54,6 +54,8 @@ final class RedactLargePageTests: XCTestCase {
         let pages = allPages
         #endif
         for (name, w, rows, body, head, row, every, font) in pages {
+            // Named before the work starts too, so a job cancelled mid-page still shows which page.
+            print("RedactLargePageTests: \(name) started")
             let started = Date()
             defer { print(String(format: "RedactLargePageTests: %@ took %.1f s", name, Date().timeIntervalSince(started))) }
             let (img, ink) = try T.page(w: w, rows: rows, bodyPx: body, headPx: head, rowPx: row, every: every, font: font)

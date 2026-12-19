@@ -235,7 +235,7 @@ final class OCRBandingTests: XCTestCase {
     /// True only on the iOS Simulator and only for the 1440x9640 page (CHE-393). There the hosted
     /// Simulator's Vision reads that page about 30 times slower than macOS and differently: each run
     /// ends out of budget, with rows y=7604 and y=9264 unread (runs 47222298421, 50336977090), or
-    /// passes, and the pair costs 13 to 24 minutes of the job's 60. macOS runs both tests on every
+    /// passes, and the pair costs up to 24 minutes of the job's 60. macOS runs both tests on every
     /// PR and keeps the coverage check; every other fixture keeps it on the Simulator too.
     static func simulatorSkips(_ spec: BandingFixtures.Spec) -> Bool {
         #if targetEnvironment(simulator)
