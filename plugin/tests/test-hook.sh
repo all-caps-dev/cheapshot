@@ -3356,6 +3356,7 @@ mkdir -p "$TMPDIR/cheapshot-masked"
 m="$TMPDIR/cheapshot-masked/aba.png"; printf evil > "$m"; printf 's1\n' > "$m.session"
 o=$(input "$m" | PATH="$abasw:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
 denied "CHE-916: an A-B-A swap around the redeem"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"changed after cheapshot made it"*) pass "CHE-916: the user is told the copy changed";; *) fail "CHE-916: swap: no note: $o";; esac
 # (2) An older binary that does not know --sha256 (exit 2): no view, the ticket is kept, and the
 # user is told to update.
 fresh

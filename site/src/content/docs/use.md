@@ -301,7 +301,9 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including why an un
 redacted or low-confidence line painted black and prints its path. The default folder
 is `cheapshot-masked/` in the cheapshot folder (`$CHEAPSHOT_HOME`, else
 `~/Library/Application Support/cheapshot`); before CHE-916 it was
-`$TMPDIR/cheapshot-masked/`. Mask always runs every built-in rule, whatever
+`$TMPDIR/cheapshot-masked/`. An agent shell whose sandbox may write only
+`$TMPDIR` can no longer run `cheapshot mask` without `--out`: run it in your own
+terminal. Mask always runs every built-in rule, whatever
 the rules file's preset or switches say. It does not take PDFs; use
 [`cheapshot redact`](#redacted-copies) for those.
 

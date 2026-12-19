@@ -1459,6 +1459,9 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
         printf '%s\n' "$reply"
         exit 0
       fi
+      if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ -n "$r_hash" ] && [ "$got" != "$r_hash" ]; then
+        mask_note="(The masked copy changed after cheapshot made it, so it was not shown and its one view is used up. Type #pixels again for a new copy.)"
+      fi
     fi
     rm -rf "${rd:?}"
     if [ "$rc" = 2 ]; then
