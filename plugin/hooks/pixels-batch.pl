@@ -166,8 +166,9 @@ if ($action eq 'offer') {
         do { read($r, my $b, 2) == 2 or die; $n = unpack('n', $b) } while $n >= 60000;
         close $r;
         $code = sprintf('%04d', $n % 10000);
-        # Only a digest is kept: the state file is readable by anything that
-        # can Read the cheapshot home, and the code must stay with the person.
+        # Only a digest is kept, so a Read of this file does not show the code.
+        # It is not a secret against a shell that can read it: 10,000 codes
+        # are searched in under a second (docs: claude-code.md, Originals).
         $batch->{offer} = {code_sha => sha256_hex("$sid $code"), at => time, files => \@files};
     }
     save_batch($batch);
