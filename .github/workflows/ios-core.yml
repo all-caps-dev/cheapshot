@@ -32,6 +32,9 @@ permissions:
 # and ios-portable runs CheapshotPortableTests (the golden cases, CookieChainDifferentialTests).
 # In one job they passed the 60-minute limit: in run 50336977090 Core took 27 minutes on the
 # hosted Simulator, and Portable was cancelled after 29.5 more with about 420 tests still to run.
+# Split, in run 50454347170 (2026-12-19): ios-core 30 minutes, ios-portable 52.5 (48.5 of tests,
+# 1079 executed), so ios-portable has about 7 minutes of room; CookieChainDifferentialTests,
+# which has swung by 8 minutes between runs, is most of it.
 # scripts/check-workflows.sh requires the ios-portable job and its one step.
 #
 # Like ios-core, the ios-portable and ios-slow-* jobs run daily and by hand. ci.yml runs the same

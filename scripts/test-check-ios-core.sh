@@ -180,8 +180,8 @@ case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "
 ARGS="--portable"
 # A real -only-testing:CheapshotPortableTests log names its bundle as it starts (PR #387 review).
 portable_ok="Test Suite 'CheapshotPortableTests.xctest' started at 2026-12-18 16:57:33.000.
-$(printf '%s\n' "$one_bundle" | sed 's/Executed 609 tests/Executed 700 tests/')"
-case_ "--portable passes with the golden line and enough tests" 0 true "$runtimes_17_18" "$devices_17_18" "$portable_ok" 0 "ok: 700 CheapshotPortableTests tests pass"
+$(printf '%s\n' "$one_bundle" | sed 's/Executed 609 tests/Executed 1077 tests/')"
+case_ "--portable passes with the golden line and enough tests" 0 true "$runtimes_17_18" "$devices_17_18" "$portable_ok" 0 "ok: 1077 CheapshotPortableTests tests pass"
 if grep -q -- "-only-testing:CheapshotPortableTests" "$LAST_DIR/test-args"; then
   pass=$((pass+1)); echo "ok    --portable passes the bundle to xcodebuild as -only-testing"
 else fail=$((fail+1)); echo "FAIL  --portable test args were: $(cat "$LAST_DIR/test-args")"; fi

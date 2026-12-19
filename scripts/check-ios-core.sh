@@ -18,6 +18,7 @@
 # suites pushed the job past its timeout. Since CHE-919 the two test bundles run in separate jobs
 # too: in run 50336977090 Core took 27 minutes on the hosted Simulator, and Portable was
 # cancelled at the 60-minute limit after 29.5 more, with about 420 of its tests still to run.
+# Split, in run 50454347170: ios-core 30 minutes, ios-portable 52.5 (48.5 of them tests).
 # Usage:
 #   scripts/check-ios-core.sh [--skip <Suite>]...   every CheapshotCoreTests test but those suites,
 #                                                   against the Core floor below
@@ -68,13 +69,11 @@ scheme=CheapshotCore-iOS
 # each bundle has its own floor. Core: the scheduled run 50336977090 (2026-12-18) ran 1022 with
 # the slow suites skipped, 3 of them skipped tests, and PR #383 skips 2 more Simulator-only tests,
 # so about 1017 run; 1005 leaves room for a test removed on purpose and still fails on a missing
-# suite of 13 or more. Portable, provisional: no run has finished the bundle since 2026-12-05
-# (609 less 1 skipped then), and it has grown since: 655 tests had finished in 50336977090 when
-# it was cancelled, about 1079 are in the source. 645 holds until the first finished ios-portable
-# run gives the real count. Raise each when tests are added. MIN_TESTS overrides the floor of
-# the mode that runs.
+# suite of 13 or more. Portable: the first ios-portable run, 50454347170 (2026-12-19), executed
+# 1079 with 2 skipped, so 1077 ran; 1067 sits 10 under it. Raise each when tests are added.
+# MIN_TESTS overrides the floor of the mode that runs.
 if [ -n "$portable" ]; then
-  min_tests="${MIN_TESTS:-645}"; bundle=CheapshotPortableTests
+  min_tests="${MIN_TESTS:-1067}"; bundle=CheapshotPortableTests
 else
   min_tests="${MIN_TESTS:-1005}"; bundle=CheapshotCoreTests
 fi
