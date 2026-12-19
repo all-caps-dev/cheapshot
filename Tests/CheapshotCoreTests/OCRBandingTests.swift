@@ -184,6 +184,7 @@ final class OCRBandingTests: XCTestCase {
     }
 
     func check(_ spec: BandingFixtures.Spec) throws {
+        if Self.simulatorSkips(spec) { throw XCTSkip(Self.simulatorSkipReason) }
         let fx = BandingFixtures.make(spec)
         let r: Read
         do {
@@ -231,6 +232,22 @@ final class OCRBandingTests: XCTestCase {
         #endif
     }
 
+    /// True only on the iOS Simulator and only for the 1440x9640 page (CHE-393). There the hosted
+    /// Simulator's Vision reads that page about 30 times slower than macOS and differently: each run
+    /// ends out of budget, with rows y=7604 and y=9264 unread (runs 47222298421, 50336977090), or
+    /// passes, and the pair costs up to 24 minutes of the job's 60. macOS runs both tests on every
+    /// PR and keeps the coverage check; every other fixture keeps it on the Simulator too.
+    static func simulatorSkips(_ spec: BandingFixtures.Spec) -> Bool {
+        #if targetEnvironment(simulator)
+        spec.name == "page-1440x9640"
+        #else
+        false
+        #endif
+    }
+
+    static let simulatorSkipReason = "CHE-393: the 1440x9640 page is not checked on the iOS Simulator, whose Vision runs out "
+        + "of time or leaves rows y=7604 and y=9264 unread (runs 47222298421, 50336977090); macOS checks it on every PR"
+
     func testRetina2880x5800() throws { try check(BandingFixtures.specs[0]) }
     func testPage1440x4840() throws { try check(BandingFixtures.specs[1]) }
     func testPage1440x9640() throws { try check(BandingFixtures.specs[2]) }
@@ -255,6 +272,7 @@ final class OCRBandingTests: XCTestCase {
     /// Mask paints over every planted token's row (at least half the row under paint) and the copy
     /// is not refused. Paint is what `Masker.paint` blacks out: each box padded by `Masker.pad`.
     func maskCheck(_ spec: BandingFixtures.Spec) throws {
+        if Self.simulatorSkips(spec) { throw XCTSkip(Self.simulatorSkipReason) }
         let fx = BandingFixtures.make(spec)
         _ = try OCR.recognize(image: fx.image, minConfidence: Self.floor, banded: false, budget: Self.budget())   // warm
         let t0 = Date()
