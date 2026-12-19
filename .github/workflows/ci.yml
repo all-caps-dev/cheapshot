@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 90
     # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's runners
     # ran this job and the test-slow jobs at once, and Vision under that load failed OCR reads in
-    # tests the diff never touched. The swift test step here and run-slow-suite.sh in the test-slow
+    # tests the diff never touched. The locked swift test step here and run-slow-suite.sh in the test-slow
     # jobs run under scripts/vision-lock.sh, which takes the lock file that CHEAPSHOT_VISION_LOCK names
     # in those steps' env (step level: the runner context is not allowed in job env). Empty on
     # GitHub's hosted runners (one job per machine), so the lock does nothing there. Builds stay
@@ -81,19 +81,26 @@ jobs:
       # and hold the lock only while tests run; the swift test that follows reuses the build.
       - name: Build tests
         run: swift build --build-tests
-      # Every test except the suites the test-slow jobs run; scripts/check-workflows.sh keeps this
-      # skip list and those jobs the same, so no suite drops out of CI or runs twice. The log feeds
-      # the floors step below. shell: bash runs with pipefail, so a failing swift test still fails
-      # the step through tee.
-      - name: Tests
+      # The portable tests, outside the Vision lock: CheapshotPortableTests depends on
+      # CheapshotPortable alone (Package.swift), which builds on Linux and Windows and cannot call
+      # Vision. They were about 17 of this job's 23 locked minutes, so the other Mac jobs now take
+      # the lock while these run. The log feeds the floors step below (every redact-portable suite is
+      # in this target; scripts/check-workflows.sh checks that). shell: bash runs with pipefail, so a
+      # failing swift test still fails the step through tee.
+      - name: Portable tests (no Vision lock)
         shell: bash
+        run: swift test --filter 'CheapshotPortableTests\.' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      # Every other test except the suites the test-slow jobs run, under the Vision lock;
+      # scripts/check-workflows.sh keeps this skip list, the portable filter above and those jobs the
+      # same, so no suite drops out of CI or runs twice.
+      - name: Tests (Vision lock)
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
           CHEAPSHOT_VISION_LOCK_WAIT: '4200'
-        run: scripts/vision-lock.sh swift test --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+        run: scripts/vision-lock.sh swift test --skip 'CheapshotPortableTests\.' --skip 'CheapshotCoreTests\.(OCRBandingTests|MaskDifferentialTests|RedactLargePageTests)/'
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
-      # green when a redact suite is deleted or renamed; this step does not. It reads the Tests
-      # step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
+      # green when a redact suite is deleted or renamed; this step does not. It reads the Portable
+      # tests step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
       - name: Redact engine portable tests (per-suite floors)
         run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       - name: Universal release build and gate
@@ -166,9 +173,10 @@ jobs:
       # Outside the Vision lock, as in test-core (CHE-730).
       - name: Build tests
         run: swift build --build-tests
+      # No Vision lock: every mask run in this suite reads through a scripted OCR source that
+      # answers by pixel, never OCRSource.vision, so it makes no Vision call. With
+      # CHEAPSHOT_VISION_LOCK unset, vision-lock.sh just runs swift test.
       - name: MaskDifferentialTests
-        env:
-          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
         run: scripts/run-slow-suite.sh MaskDifferentialTests
 
   # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
@@ -246,9 +254,10 @@ jobs:
       - name: Redact engine portable tests (per-suite floors)
         run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
       # The Windows gate's script: golden cases, redactor, validators, rule files, ledger, each at
-      # its floor from scripts/test-floors/redaction/. It runs those suites a second time, in batches.
+      # its floor from scripts/test-floors/redaction/. --log reads the Portable tests step's log, so
+      # those suites run once here, not twice (the second pass took about 12 minutes).
       - name: Redaction and ledger tests (golden cases, redactor, validators, rule files, ledger)
-        run: scripts/check-redaction-tests.sh
+        run: scripts/check-redaction-tests.sh --log "$RUNNER_TEMP/swift-test.log"
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
   # test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
