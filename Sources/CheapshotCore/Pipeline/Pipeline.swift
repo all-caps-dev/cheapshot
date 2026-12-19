@@ -463,7 +463,9 @@ public enum Pipeline {
     /// The reorder can make two lines adjacent that were not adjacent in main's order, so a rule
     /// that spans a line break (a custom `API key:\n(\S+)`) could match there and not in main's
     /// order. The shown text is redacted once more, and when that changes anything main's page is
-    /// returned instead (PR #384 bot review).
+    /// returned instead (PR #384 bot review). That includes a placeholder the rules match again
+    /// even with no new adjacency (golden case 65's cookie does): such a page keeps main's order.
+    /// That fails safe and costs only the display order.
     static func shownPage(_ lines: [RenderedLine], text: String, redaction: Redaction) -> (text: String, lines: [RenderedLine]) {
         guard Layout.text(lines) == text else { return (text, lines) }
         let shown = Layout.shown(lines)
