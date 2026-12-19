@@ -851,8 +851,8 @@ export const CENTRE_TOLERANCE = 0.02
 
 type Box = {
   minX: number; minY: number; maxX: number; maxY: number; first: number; last: number; snippet: string
-  /** How many lines joined, and the spread of their left and right edges (for alignmentOf). */
-  lines: number; leftLo: number; leftHi: number; rightLo: number; rightHi: number
+  /** How many lines joined, and the spread of their left edges, right edges and centres (for alignmentOf). */
+  lines: number; leftLo: number; leftHi: number; rightLo: number; rightHi: number; centreLo: number; centreHi: number
 }
 
 /** Decodes the first `maxBytes` bytes of base64 text (enough for an image header). */
@@ -948,11 +948,14 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
       prev.leftHi = Math.max(prev.leftHi, minX)
       prev.rightLo = Math.min(prev.rightLo, maxX)
       prev.rightHi = Math.max(prev.rightHi, maxX)
+      prev.centreLo = Math.min(prev.centreLo, (minX + maxX) / 2)
+      prev.centreHi = Math.max(prev.centreHi, (minX + maxX) / 2)
       return
     }
     blocks.push({
       minX, minY, maxX, maxY, first: n, last: n, snippet: (line.text ?? '').trim(),
       lines: 1, leftLo: minX, leftHi: minX, rightLo: maxX, rightHi: maxX,
+      centreLo: (minX + maxX) / 2, centreHi: (minX + maxX) / 2,
     })
     tops.push({ y: minY, x: minX })
   })
@@ -965,7 +968,7 @@ export function blocksOf(lines: NonNullable<CheapshotResult['lines']>): Box[] {
  * block, or another block of the same image (`others`), such as the cells of a table column.
  */
 export function alignmentOf(
-  b: Pick<Box, 'minX' | 'maxX'> & Partial<Pick<Box, 'lines' | 'leftLo' | 'leftHi' | 'rightLo' | 'rightHi'>>,
+  b: Pick<Box, 'minX' | 'maxX'> & Partial<Pick<Box, 'lines' | 'leftLo' | 'leftHi' | 'rightLo' | 'rightHi' | 'centreLo' | 'centreHi'>>,
   width: number,
   others: readonly Pick<Box, 'minX' | 'maxX'>[] = [],
 ): 'left' | 'centred' | 'right' {
@@ -974,10 +977,11 @@ export function alignmentOf(
   // a ragged-right paragraph, a table column), even when the margins happen to match (CHE-931).
   if (
     (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
-    b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance &&
-    // Clearly more ragged on the right than the left: centred lines move both edges about
-    // equally, so box jitter near the slack cannot tip them over.
-    b.rightHi - b.rightLo > Math.max(tolerance, 2 * (b.leftHi - b.leftLo))
+    b.rightHi !== undefined && b.centreLo !== undefined && b.centreHi !== undefined &&
+    b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance &&
+    // The left edges agree better than the line centres do. Centred lines keep their centres
+    // together while both edges move, so box jitter cannot tip them over at any image size.
+    b.leftHi - b.leftLo < b.centreHi - b.centreLo
   ) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
   // Another block's left edge counts only for a block its own margins do not centre, and whose

@@ -2107,6 +2107,12 @@ describe('layout', () => {
       { n: 2, text: 'to a Much Longer Life?', bbox: [425, 146, 1010, 186] },
     ])
     expect(alignmentOf(headline[0]!, 1440, headline)).toBe('centred')
+    // a small image, where the slack is 8 px: centres drift 2.5 px (left 4, right 9)
+    const toast = blocksOf([
+      { n: 1, text: 'Saved to your library', bbox: [100, 10, 300, 30] },
+      { n: 2, text: 'Open it from the menu?', bbox: [104, 36, 291, 56] },
+    ])
+    expect(alignmentOf(toast[0]!, 400, toast)).toBe('centred')
     expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
     expect(alignmentOf(centred[2]!, 1440, centred)).toBe('centred')
   })
