@@ -33,7 +33,7 @@ The user can turn that off for a session with `CHEAPSHOT_PASSTHROUGH=1`.
 cheapshot --all-rules shot.png                  # redacted text of one image
 cheapshot --all-rules --json --stats shot.png   # text, lines with boxes, redaction counts; savings on stderr
 cheapshot --all-rules --newest ~/Desktop 2      # newest two images or PDFs in a folder
-cheapshot --all-rules --pages 3-5 report.pdf    # a page range; the hook hints one on a PDF over 20 pages, or denies it in strict mode
+cheapshot --all-rules --pages 3-5 report.pdf    # use a range for redacted text from a PDF over 20 pages
 cheapshot --all-rules --video screen.mp4        # timestamped transcript of a screen recording
 cheapshot --all-rules --text notes.txt          # redact text with no OCR ("-" reads stdin)
 cheapshot --all-rules --clipboard               # redacted text of the copied file or clipboard image
@@ -61,10 +61,11 @@ the read (exit 1), and exits 3 when OCR cannot prove the masked copy.
 hook and the MCP server pass both; the warm-up run writes no ledger line. Neither flag combines
 with `--ledger`, which only reads lines. `--no-ledger` skips the line a run would write.
 
-On a PDF over 20 pages the Claude Code hook treats the two modes differently: without
-`CHEAPSHOT_STRICT=1` it reads the file as-is, records the pass and hints a page range; with it, it
-denies the Read and you read it again with `pages` (for example `pages: "1-5"`). A PDF over 20
-pages behind an image-named link is denied in either mode. From Bash, `cheapshot --all-rules report.pdf` reads
+For a PDF over 20 pages without a range, or if the binary fails to read a PDF, the
+Claude Code hook normally asks before sending it as-is with embedded images unredacted.
+With `CHEAPSHOT_STRICT=1` it denies the Read. For redacted text, Read again with a range
+such as `pages: "1-5"`. A PDF over 20 pages behind an image-named link is denied in either
+mode. From Bash, `cheapshot --all-rules report.pdf` reads
 every page.
 
 Always pass `--all-rules` when you run cheapshot from Bash for yourself: it ignores any preset
@@ -78,7 +79,7 @@ Settings the user controls (never set or unset them yourself):
 | Variable | Effect |
 |---|---|
 | `CHEAPSHOT_PASSTHROUGH=1` | The Read hook steps aside for the session. |
-| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range) instead of passing the pixels through. A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
+| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range). A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
 | `CHEAPSHOT_NO_PIXELS=1` | Disable masked tickets and views. |
 | `CHEAPSHOT_NO_WARM=1` | The plugin stops reading its small warm-up image in the background at session start and on prompts. The first image read after a pause can then be slow, or refused as out of time. |
 | `CHEAPSHOT_ALLOW_RAW=1` | The MCP tools accept `raw: true` (cheapshot-mcp 0.1.3 or later). |

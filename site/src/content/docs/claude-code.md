@@ -177,10 +177,11 @@ Then ask Claude to Read the file again within five minutes. It works once.
 
 For a long PDF, tell Claude which pages you want.
 
-The hook passes the Read tool's `pages` argument through as `--pages`. A `.pdf`
-name over 20 pages with no `pages` argument is read as-is outside strict mode,
-with a hint to pass a range, so a whole manual is never dumped into context by
-accident. In strict mode the same read is denied, and the reason asks the agent
+The hook passes the Read tool's `pages` argument through as `--pages`. For a
+`.pdf` file over 20 pages with no range, the hook asks before sending the PDF
+as-is, including unredacted embedded images. For redacted text, have Claude
+Read again with a range such as `pages: "1-5"`. In strict mode the hook denies
+the same Read and asks the agent
 for a `pages` range (see [Strict mode](#strict-mode)). An image name that links to a PDF over 20
 pages is denied in every mode: the hook does not offer the page-range ask there,
 and passing the Read would send the whole target to the agent, so the message
@@ -287,11 +288,6 @@ the ledger, and `cheapshot --ledger` counts them:
 - The path is in [the grants file](#the-grants-file), put there by
   `cheapshot allow`.
 - The Read hook redeems a ticket for the masked copy. The ledger counts it as `masked` with zero savings.
-- A `.pdf` name over 20 pages with no `pages` argument, outside strict mode
-  (see [PDFs](#pdfs)).
-- The binary fails on a PDF. The hook says so in a system message and lets the
-  pixels through rather than blocking the agent. A read that runs out of time is
-  the exception: you are asked first (see [Slow reads](#slow-reads)).
 - OCR finds no text in a photo or a small image (`ocr_status` `"empty"` with no
   retry), or in a PDF. There is nothing to redact, so the pixels are the content.
   For an image this pass needs one of the ten older names, png, jpg, jpeg, webp,
@@ -348,6 +344,11 @@ Do not add the `tickets` or `grants` folders to the sandbox's writable paths:
 that would let an agent forge its own tickets or grants.
 
 ### Failed reads
+
+If the binary fails to read a PDF or returns unreadable output, the hook
+normally asks before sending the PDF as-is, including unredacted embedded
+images. As with [long PDFs](#pdfs) and [slow reads](#slow-reads), the question
+does not count as a pass-through in the ledger. Strict mode denies the Read.
 
 A failed OCR run on an image is denied in every mode: `jq` or `cheapshot`
 missing from `PATH`, the binary exiting with an error, and output that is empty,
@@ -562,7 +563,7 @@ under both.
 
 Set `CHEAPSHOT_STRICT=1` and every failure above on a PDF (missing `jq`, a PDF
 over 20 pages with no range, a missing binary, a binary error or unreadable
-output) denies the Read instead of passing the pixels through. On an image every
+output) denies the Read. On an image every
 failure is denied in both modes (above). A read that runs out of time is denied
 too, in place of the question, and the system message says to run cheapshot
 directly.
