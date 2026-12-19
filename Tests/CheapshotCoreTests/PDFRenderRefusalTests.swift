@@ -42,6 +42,9 @@ final class PDFRenderRefusalTests: XCTestCase {
     /// G11: an empty crop box has no raster. The page is otherwise ordinary, so a non-nil result
     /// would be a bitmap of nothing rather than a refusal.
     func testRenderCropBoxRefusesAnEmptyCropBox() throws {
+        #if !os(macOS)
+        throw XCTSkip("iOS PDFKit swaps an empty crop box for the media box, so no page here has one (CHE-497)")
+        #endif
         let (doc, page) = try makePage(crop: .zero, name: "crop-empty.pdf")
         withExtendedLifetime(doc) {
             let kept = page.bounds(for: .cropBox)
@@ -81,6 +84,10 @@ final class PDFRenderRefusalTests: XCTestCase {
             (CGRect(x: 0, y: 0, width: 100, height: 0.4), "crop-100x0.4.pdf"),
         ]
         for (crop, name) in cases {
+            #if !os(macOS)
+            // iOS PDFKit swaps a zero-area crop box for the media box; the 0.4 pt cases still run (CHE-497).
+            if crop.width == 0 || crop.height == 0 { continue }
+            #endif
             let (doc, page) = try makePage(crop: crop, name: name)
             withExtendedLifetime(doc) {
                 let kept = page.bounds(for: .cropBox)

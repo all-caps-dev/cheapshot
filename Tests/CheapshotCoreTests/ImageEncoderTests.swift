@@ -415,6 +415,16 @@ final class ImageEncoderTests: XCTestCase {
         if Self.isMac {   // the shape this fixture is meant to have, as observed on macOS
             XCTAssertTrue(rawLayout.contains("DQT x2") && rawLayout.contains("DHT x4") && rawLayout.contains("DRI"), "\(rawLayout)")
         }
+        guard Self.isMac else {
+            // On iOS this raw file reads back with top-level DPIWidth and DPIHeight, which are off
+            // the allowlist, so the exit refuses it, failing closed. encode never sends it such a
+            // file: it redraws onto the sRGB canvas first (CHE-497).
+            assertMetadataCheck(["property"], .jpeg, "heic-decoded raw on iOS") {
+                try ImageEncoder.scrubAndCheck(raw, as: .jpeg, width: decoded.width, height: decoded.height)
+            }
+            XCTAssertFalse(Self.jpegLayout(try MetadataScrubJPEG.strip(raw)).contains("APP1"))
+            return
+        }
         let scrubbed = try ImageEncoder.scrubAndCheck(raw, as: .jpeg, width: decoded.width, height: decoded.height)
         print("layout jpeg from heic-decoded image, scrubbed: \(Self.jpegLayout(scrubbed))")
         XCTAssertFalse(Self.jpegLayout(scrubbed).contains("APP1"))
