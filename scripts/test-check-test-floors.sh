@@ -180,7 +180,7 @@ make_log redact-portable "RedactOutcomeTests.testOther" none; expect fail "the t
 make_log redact-portable "$gate" BlankCheckTests:skip
 expect fail "a skipped test counted toward a floor" $p
 
-# --log (macOS test-core): the same checks against a saved swift test log, with no swift test of
+# --log (macOS test-portable): the same checks against a saved swift test log, with no swift test of
 # its own. The stub swift exits 1 here, so a run that called it would fail every case.
 expect_log() {
   if STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $p --log "$3" >"$stub/out" 2>&1; then got=pass; else got=fail; fi
