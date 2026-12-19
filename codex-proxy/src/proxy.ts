@@ -36,7 +36,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Added to every `model/list` result; a launcher checks for it. */
@@ -177,7 +177,9 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
     let text: string
     if (item.type === 'localImage') {
       if (typeof item.path !== 'string' || item.path === '') throw new Refused(`image ${n} has no path`)
-      text = await ocr(item.path, signal)
+      // A relative path gets "./" so one like `--clipboard` reaches cheapshot as a file, never a
+      // flag. No normalizing: `..` is left for the OS to follow through symlinks.
+      text = await ocr(isAbsolute(item.path) ? item.path : `./${item.path}`, signal)
     } else if (typeof item.url === 'string' && item.url.startsWith('data:')) {
       text = await ocrDataUrl(item.url, ocr, signal)
     } else {

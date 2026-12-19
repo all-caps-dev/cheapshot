@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-import { PROXY_MARKER } from '../src/proxy.ts'
+import { PROXY_MARKER, convertInput } from '../src/proxy.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const PROXY = join(here, '..', 'src', 'proxy.ts')
@@ -95,4 +95,22 @@ test('when OCR fails the whole turn is rejected and nothing is forwarded', async
   // would already be in the engine's log if it had been forwarded.
   await p.request(3, 'model/list', {})
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
+})
+
+/** An Ocr that records the file it was handed, standing in for the cheapshot call. */
+function recordingOcr() {
+  const files: string[] = []
+  return { files, ocr: async (file: string) => { files.push(file); return 'text' } }
+}
+
+test('a localImage path is handed to cheapshot as that file', async () => {
+  const r = recordingOcr()
+  await convertInput([{ type: 'localImage', path: '/tmp/shot.png' }], r.ocr)
+  assert.deepEqual(r.files, ['/tmp/shot.png'])
+})
+
+test('a localImage path named like a flag is read as a file, not a flag', async () => {
+  const r = recordingOcr()
+  await convertInput([{ type: 'localImage', path: '--clipboard' }], r.ocr)
+  assert.deepEqual(r.files, ['./--clipboard'])
 })
