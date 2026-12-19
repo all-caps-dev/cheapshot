@@ -217,7 +217,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
 - **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
-- **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). A binary older than 0.7.1 refuses the value; the run is repeated once without it, and its output, which has no `redacted` field, is then held back (above). The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
+- **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). If an older binary refuses the value, the plugin holds the prompt back immediately. The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
 
 ## Files it touches
 
