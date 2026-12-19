@@ -133,7 +133,9 @@ jobs:
         run: swift test --filter 'CheapshotPortableTests\.' 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       # Per-suite floors for the redact engine's portable tests (CHE-136): plain `swift test` stays
       # green when a redact suite is deleted or renamed; this step does not. It reads the Portable
-      # tests step's log instead of running the 11 suites a second time (about 16 minutes on macos-latest).
+      # tests step's log instead of running the 11 suites a second time (that second run alone cost
+      # about 16 minutes on macos-latest, when test-core ran there; the whole Portable step took 18.7
+      # minutes on the mini).
       - name: Redact engine portable tests (per-suite floors)
         run: scripts/check-redact-portable-tests.sh --log "$RUNNER_TEMP/swift-test.log"
 
