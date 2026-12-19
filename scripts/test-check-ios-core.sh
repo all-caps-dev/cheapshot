@@ -169,6 +169,9 @@ ARGS="--skip OCRBandingTests"
 parallel_out="Test suite 'MaskSpanTests' started on 'Clone 1 of iPhone 16 Pro'
 $(printf '%s\n' "$ok_out" | sed 1d)"
 case_ "--skip fails when the log has no Test Suite lines in the expected form" 1 true "$runtimes_17_18" "$devices_17_18" "$parallel_out" 0 "cannot check --skip"
+portable_too="Test Suite 'CheapshotPortableTests.xctest' started at 2026-12-18 16:57:33.000.
+$ok_out"
+case_ "default mode fails when the Portable bundle ran too" 1 true "$runtimes_17_18" "$devices_17_18" "$portable_too" 0 "a bundle other than CheapshotCoreTests ran here"
 ARGS="--skip Bad.Name"
 case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "usage"
 
