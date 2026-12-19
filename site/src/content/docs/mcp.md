@@ -21,7 +21,7 @@ brew install all-caps-dev/tap/cheapshot
 ```
 
 Then one entry in the host's MCP config. Every host runs the same
-`npx -y cheapshot-mcp@0.1.7` command; only the file and the key differ.
+`npx -y cheapshot-mcp@0.1.8` command; only the file and the key differ.
 
 ### Cursor and Claude Desktop
 
@@ -35,7 +35,7 @@ instead. This entry is for its chat, and for Cursor.
   "mcpServers": {
     "cheapshot": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.7"]
+      "args": ["-y", "cheapshot-mcp@0.1.8"]
     }
   }
 }
@@ -46,13 +46,13 @@ instead. This entry is for its chat, and for Cursor.
 The [plugin](/cheapshot/claude-code/) already carries this entry. Without the plugin:
 
 ```sh
-claude mcp add cheapshot -- npx -y cheapshot-mcp@0.1.7
+claude mcp add cheapshot -- npx -y cheapshot-mcp@0.1.8
 ```
 
 ### Cline
 
 ```sh
-cline mcp add cheapshot --yes -- npx -y cheapshot-mcp@0.1.7
+cline mcp add cheapshot --yes -- npx -y cheapshot-mcp@0.1.8
 ```
 
 Or the Configure tab in the extension. The file is the Cursor shape plus two keys:
@@ -62,7 +62,7 @@ Or the Configure tab in the extension. The file is the Cursor shape plus two key
   "mcpServers": {
     "cheapshot": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.7"],
+      "args": ["-y", "cheapshot-mcp@0.1.8"],
       "disabled": false,
       "autoApprove": []
     }
@@ -77,7 +77,7 @@ Or the Configure tab in the extension. The file is the Cursor shape plus two key
 ```toml
 [mcp_servers.cheapshot]
 command = "npx"
-args = ["-y", "cheapshot-mcp@0.1.7"]
+args = ["-y", "cheapshot-mcp@0.1.8"]
 startup_timeout_sec = 20
 tool_timeout_sec = 300
 
@@ -99,7 +99,7 @@ needs, and the limits it does not cover.
   "mcp": {
     "cheapshot": {
       "type": "local",
-      "command": ["npx", "-y", "cheapshot-mcp@0.1.7"],
+      "command": ["npx", "-y", "cheapshot-mcp@0.1.8"],
       "enabled": true
     }
   }
@@ -109,7 +109,7 @@ needs, and the limits it does not cover.
 ### pi
 
 ```sh
-pi mcp add cheapshot -- npx -y cheapshot-mcp@0.1.7
+pi mcp add cheapshot -- npx -y cheapshot-mcp@0.1.8
 ```
 
 Or the Cursor shape in `~/.pi/agent/mcp.json`. pi gives MCP tools codemode
