@@ -66,7 +66,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
 4. Deletes the temp folder.
 5. Builds the new prompt: what you typed, then one block per image, then a layout block per image and one closing note by level:
    ```
-   [Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]
+   [Image #1 (shot.png), read on device by cheapshot: OCR text, 1 secret redacted]
    Error: build failed
    token=[AWS_KEY]
    [end of Image #1]

@@ -420,7 +420,7 @@ describe('core', () => {
     expect(h.submits[0]?.asUser).toBe(true)
     expect(h.submits[0]?.text).toBe(
       'why does this fail?\n\n' +
-        '[Image #1, read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+        '[Image #1, read on device by cheapshot: OCR text, 1 secret redacted]\n' +
         'Error: build failed at step 3\n' +
         '[end of Image #1]\n\n' +
         ASK_FIRST_NOTE + '\n\n' +
@@ -1067,7 +1067,7 @@ describe('core', () => {
       'why?\ndef f():\n    if x:\n        return 1\na\t\tb',
     )
     expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 2, redactions: 0 }])).toBe(
-      '[Image #1, read on device by cheapshot: OCR text, secrets redacted (0)]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
+      '[Image #1, read on device by cheapshot: OCR text, no secrets found]\nt\n[end of Image #1]\n\n' + ASK_FIRST_NOTE,
     )
     expect(buildText('hello', [])).toBe('hello')
   })
@@ -1406,7 +1406,7 @@ const linesJson = (files: string[], lines = SHIFTED_LINES) =>
   })
 
 const OCR_BLOCK =
-  '[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (1)]\n' +
+  '[Image #1 (shot.png), read on device by cheapshot: OCR text, 1 secret redacted]\n' +
   'Error: build failed at step 3\n' +
   '[end of Image #1]'
 
@@ -1459,7 +1459,7 @@ describe('levels', () => {
       argv[0] === PERL ? (h.runs.push([...argv]), ok(linesJson(filesOf(argv)))) : run(argv, init))(h.deps.run)
     await createHandler(h.deps)(submitted({ text: 'check', attachments: [IMAGE] }), bottom().next)
     expect(text(h)).toBe(
-      'check\n\n[Image #1 (shot.png), read on device by cheapshot: OCR text, secrets redacted (0)]\n' +
+      'check\n\n[Image #1 (shot.png), read on device by cheapshot: OCR text, no secrets found]\n' +
         'Centred Headline Here\nA shifted dek sits left\n[end of Image #1]\n' + SHIFTED_LAYOUT,
     )
     expect(masks(h)).toHaveLength(0)
@@ -2094,10 +2094,11 @@ describe('layout', () => {
     ])
     expect(cells).toHaveLength(3)
     expect(cells.map(c => alignmentOf(c, 870, cells))).toEqual(['left', 'left', 'left'])
-    // a truly centred block: both edges move, so it stays centred
+    // a truly centred block: both edges move, so it stays centred, even with a byline at its left edge
     const centred = blocksOf([
       { n: 1, text: 'A centred headline line', bbox: [400, 100, 1040, 140] },
       { n: 2, text: 'shorter second', bbox: [480, 146, 960, 186] },
+      { n: 3, text: 'byline', bbox: [400, 300, 560, 320] },
     ])
     expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
   })
@@ -2117,12 +2118,12 @@ describe('layout', () => {
 
   test('blocks: a wrapped headline handed back second line first is one block, top line first (CHE-930)', () => {
     const blocks = blocksOf([
-      { n: 1, text: 'Longer? A wider second line', bbox: [150, 145, 1050, 185] },
-      { n: 2, text: 'Is Playing Tennis the Secret', bbox: [200, 100, 1000, 140] },
+      { n: 1, text: 'Longer?', bbox: [150, 115, 400, 145] },
+      { n: 2, text: 'Is Playing Tennis the Secret', bbox: [200, 109, 1000, 139] },
       { n: 3, text: 'far above', bbox: [200, 0, 400, 20] },
     ])
     expect(blocks.map(b => [b.first, b.last, b.minX, b.minY, b.maxX, b.maxY, b.snippet])).toEqual([
-      [1, 2, 150, 100, 1050, 185, 'Is Playing Tennis the Secret'],
+      [1, 2, 150, 109, 1000, 145, 'Is Playing Tennis the Secret'],
       [3, 3, 200, 0, 400, 20, 'far above'],
     ])
   })

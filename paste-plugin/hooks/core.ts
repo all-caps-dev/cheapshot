@@ -358,7 +358,7 @@ export const REPEAT_LINE_REQUEST = 'Put this line near the end of your reply to 
  * The "Prompt dropped by a hook:" prefix is the engine's and cannot be changed from a mod.
  */
 export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
-  const secrets = redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  const secrets = secretsLong(redactions)
   const what = `cheapshot read ${n} image${n === 1 ? '' : 's'} as text`
   if (imageTokens <= 0) return `${textTokens} tokens of text, ${secrets}. ${what}`
   const diff = imageTokens - textTokens
@@ -380,6 +380,11 @@ export const NOTICE_SEEN_DIR = '.config/cheapshot/notice-seen'
 export function parseNotice(text: string | undefined): NoticeMode | undefined {
   const t = text?.trim().toLowerCase()
   return t === 'short' || t === 'full' || t === 'off' ? t : undefined
+}
+
+/** The redaction phrase of the saved line and the OCR block header: never says redacted at 0. */
+export function secretsLong(redactions: number): string {
+  return redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
 }
 
 function secretsShort(redactions: number): string {
@@ -971,7 +976,13 @@ export function alignmentOf(
     (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
     b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance
   ) return 'left'
-  if (others.some(o => o !== b && Math.abs(o.minX - b.minX) <= tolerance && Math.abs(o.maxX - b.maxX) > tolerance)) return 'left'
+  // Another block only counts when this block's own left edges agree: a centred block whose
+  // lines move on both sides stays centred even when a byline starts at its left edge.
+  const ownLeftAgrees = b.leftLo === undefined || b.leftHi === undefined || b.leftHi - b.leftLo <= tolerance
+  if (
+    ownLeftAgrees &&
+    others.some(o => o !== b && Math.abs(o.minX - b.minX) <= tolerance && Math.abs(o.maxX - b.maxX) > tolerance)
+  ) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
   if (Math.abs(offset) <= tolerance) return 'centred'
   return offset < 0 ? 'left' : 'right'
@@ -1717,8 +1728,8 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   const blocks = images.map(img => {
     if (img.pending) return pendingNotice(img.label)
     if (img.empty) return emptyNotice(img.label)
-    // Always the count, (0) included, so a clean image reads the same way as one with a hit.
-    const redacted = `secrets redacted (${img.redactions})`
+    // The count every time, in the saved line's words: an image with no hits never says redacted.
+    const redacted = secretsLong(img.redactions)
     const ocrBlock = `[${img.label}, read on device by cheapshot: OCR text, ${redacted}]\n${neutralise(img.text)}\n[end of ${img.label.split(' (')[0]}]`
     return img.layout ? `${ocrBlock}\n${img.layout}` : ocrBlock
   })
