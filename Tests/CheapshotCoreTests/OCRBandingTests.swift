@@ -239,7 +239,7 @@ final class OCRBandingTests: XCTestCase {
     /// PR and keeps the coverage check; every other fixture keeps it on the Simulator too.
     static func simulatorSkips(_ spec: BandingFixtures.Spec) -> Bool {
         #if targetEnvironment(simulator)
-        spec.name == BandingFixtures.specs[2].name
+        spec.name == "page-1440x9640"
         #else
         false
         #endif

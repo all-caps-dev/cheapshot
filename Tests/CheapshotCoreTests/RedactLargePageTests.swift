@@ -50,6 +50,7 @@ final class RedactLargePageTests: XCTestCase {
         // and with it this test ran past the ios-slow-redact job's 60 minutes in 5 of 7 runs.
         // macOS keeps all 8 pages on every PR.
         let pages = allPages.filter { $0.0 != "1x full page 1440x9640" }
+        XCTAssertEqual(pages.count, allPages.count - 1, "the Simulator filter must drop the 1440x9640 page; was it renamed?")
         #else
         let pages = allPages
         #endif
