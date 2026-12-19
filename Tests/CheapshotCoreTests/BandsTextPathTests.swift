@@ -222,7 +222,7 @@ final class BandsTextPathTests: XCTestCase {
         let text = Pipeline.redactRowsReadings(rendered, with: redaction).crossed.text
         XCTAssertFalse(text.contains(value), "precondition: main's order redacts the value: \(text)")
         let lines = Pipeline.redactLines(rendered, matching: text, with: redaction)
-        let page = Pipeline.shownPage(lines, text: text)
+        let page = Pipeline.shownPage(lines, text: text, redaction: redaction)
         XCTAssertFalse(page.text.contains(value), page.text)
         XCTAssertEqual(page.text, Layout.text(page.lines))
         XCTAssertEqual(page.lines.map(\.text).sorted(), lines.map(\.text).sorted(), "a line was lost or repeated")
@@ -233,8 +233,26 @@ final class BandsTextPathTests: XCTestCase {
     /// Lines that do not rebuild the redacted text (a withheld page) keep main's page unchanged.
     func testShownPageKeepsMainsPageWhenWithheld() {
         let rendered = Layout.render([box("a", x: 0, y: 0, w: 50), box("b", x: 0, y: 20, w: 50)])
-        let page = Pipeline.shownPage(rendered, text: "[withheld]")
+        let page = Pipeline.shownPage(rendered, text: "[withheld]", redaction: .raw)
         XCTAssertEqual(page.text, "[withheld]")
+        XCTAssertEqual(page.lines, rendered)
+    }
+
+    /// A rule that spans a line break and matches only in the shown order (its cue and value are
+    /// adjacent there, not in main's order) keeps main's page (PR #384 bot review).
+    func testShownPageKeepsMainsPageWhenTheReorderMakesANewMatch() {
+        let value = "k3y" + "V4lue"
+        let header = box("Account settings for this device", x: 0, y: 0, w: 400)
+        let left = ["API key:", value, "note"].enumerated().map { box($1, x: 40, y: 40 + CGFloat($0) * 20, w: 100) }
+        let right = ["alpha", "beta", "gamma"].enumerated().map { box($1, x: 180, y: 40 + CGFloat($0) * 20, w: 120) }
+        let rendered = Layout.render([header] + left + right)
+        let redaction = Pipeline.Redaction.redact(Redactor(rules: [Rule(name: "APIKEY", pattern: #"API key:\n[0-9A-Za-z]{8}"#, options: [])]))
+        let text = Pipeline.redact(Layout.text(rendered), with: redaction).text
+        XCTAssertEqual(text, Layout.text(rendered), "precondition: main's order does not match the rule")
+        XCTAssertTrue(Layout.text(Layout.shown(rendered)).contains("API key:\n" + value),
+                      "precondition: the shown order puts the cue above its value")
+        let page = Pipeline.shownPage(rendered, text: text, redaction: redaction)
+        XCTAssertEqual(page.text, text)
         XCTAssertEqual(page.lines, rendered)
     }
 }

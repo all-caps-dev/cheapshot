@@ -443,7 +443,7 @@ public enum Pipeline {
         }
         let size = pixelSize ?? (image.width, image.height)
         // Redaction is done, in main's order. Only now are the lines put in display order.
-        let page = shownPage(redactLines(rendered, matching: text, with: redaction), text: text)
+        let page = shownPage(redactLines(rendered, matching: text, with: redaction), text: text, redaction: redaction)
         return ImageRead(text: page.text, report: report, lines: page.lines,
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
@@ -459,10 +459,17 @@ public enum Pipeline {
     /// order, so this only moves lines that are already redacted. When the lines do not rebuild
     /// `text` exactly (a withheld page, or a rule that rewrote a fence line), main's page is
     /// returned unchanged, so nothing is shown that `text` did not already show.
-    static func shownPage(_ lines: [RenderedLine], text: String) -> (text: String, lines: [RenderedLine]) {
+    ///
+    /// The reorder can make two lines adjacent that were not adjacent in main's order, so a rule
+    /// that spans a line break (a custom `API key:\n(\S+)`) could match there and not in main's
+    /// order. The shown text is redacted once more, and when that changes anything main's page is
+    /// returned instead (PR #384 bot review).
+    static func shownPage(_ lines: [RenderedLine], text: String, redaction: Redaction) -> (text: String, lines: [RenderedLine]) {
         guard Layout.text(lines) == text else { return (text, lines) }
         let shown = Layout.shown(lines)
-        return (Layout.text(shown), shown)
+        let shownText = Layout.text(shown)
+        guard redact(shownText, with: redaction).text == shownText else { return (text, lines) }
+        return (shownText, shown)
     }
 
     /// True when main's page must be emitted; in doubt it is. The string checks below first, then
