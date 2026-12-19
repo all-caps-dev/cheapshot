@@ -958,7 +958,7 @@ public enum MarkupDecode {
     /// within `limit` characters (counting the braces). A backslash takes the character after it,
     /// so `\{` and `\}` do not count. The scan stops at the limit (CHE-289), so a file of
     /// unclosed groups is not scanned to the end once per `{`.
-    private static func groupEnd(_ u: [Unicode.Scalar], from i: Int, within limit: Int) -> Int? {
+    static func groupEnd(_ u: [Unicode.Scalar], from i: Int, within limit: Int) -> Int? {
         var depth = 0, j = i
         let stop = min(u.count, i + limit)
         while j < stop {

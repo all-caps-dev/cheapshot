@@ -31,7 +31,7 @@ public struct Redactor {
         /// Every name a pass of this call counted.
         var placed: Set<String> = []
         private let input: String
-        private let format: MarkupDecode.Format
+        let format: MarkupDecode.Format
         /// RTF only: false for the old reading (CHE-498), so its typed counts read Word's variant
         /// words as plain groups, as that reading's own views do.
         private let variants: Bool
@@ -200,8 +200,7 @@ public struct Redactor {
             var lateNow: [NSRange] = []
             if let late = c.rule.lateMatcher {
                 let plainNow = Set(plainHits.map { NSRange($0, in: text) })
-                lateNow = late(text)
-                if c.rule.absorbsPlaceholder { lateNow = droppingTypedKeyTails(lateNow, in: text, input: input, report: report) }
+                lateNow = lateHits(of: c, late, in: text, input: input, report: report)
                 let extra = lateNow.filter { $0.length > 0 }
                     .compactMap { Self.characterAligned($0, in: text).map { NSRange($0, in: text) } }
                     .filter { !plainNow.contains($0) }
@@ -256,8 +255,7 @@ public struct Redactor {
                     var found = hits(of: c, in: view).map { NSRange($0, in: view) }
                     if let late = c.rule.lateMatcher {
                         let own = Set(lateNow)
-                        var more = late(view)
-                        if c.rule.absorbsPlaceholder { more = droppingTypedKeyTails(more, in: view, input: input, report: report) }
+                        let more = lateHits(of: c, late, in: view, input: input, report: report)
                         found += more.filter { $0.length > 0 && !own.contains($0) }
                     }
                     for h in found {
@@ -614,6 +612,24 @@ public struct Redactor {
     /// OCR'd fence line the same way.
     public static func isCodeFenceLine(_ line: String) -> Bool {
         FenceFreeView.isFence(ArraySlice(Array(line.utf16)))
+    }
+
+    /// A rule's late hits on `text`, with a placed key's typed tail dropped when the rule absorbs
+    /// placeholders. CHE-666: in markup, the BEARER and BASIC_AUTH rules also read a copy of
+    /// `text` with its encoded `=` padding (`&#61;`, `&amp;#x3D;`, RTF `\'3d` and `\u61`) as
+    /// plain `=` of the same length (``BearerTail/encodedPaddingView(_:format:)``), so the tail
+    /// after it goes with the credential before the source pass's placeholder hides the cue.
+    private func lateHits(of c: Compiled, _ late: (String) -> [NSRange], in text: String, input: String,
+                          report: RedactionReport) -> [NSRange] {
+        var out = late(text)
+        if c.rule.absorbsPlaceholder { out = droppingTypedKeyTails(out, in: text, input: input, report: report) }
+        guard let format = ledger?.format, !c.readsPastFences,
+              c.rule.name == "BEARER" || c.rule.name == "BASIC_AUTH",
+              let view = BearerTail.encodedPaddingView(text, format: format) else { return out }
+        var more = late(view)
+        if c.rule.absorbsPlaceholder { more = droppingTypedKeyTails(more, in: view, input: input, report: report) }
+        let existing = Set(out)
+        return out + more.filter { !existing.contains($0) }
     }
 
     /// Swift (Fable review of the CHE-624 branch, F-3; pre-push review of cada361c): `hits`
