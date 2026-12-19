@@ -1,23 +1,29 @@
 #!/bin/sh
 # CheapshotCore on iOS (native app plan, step 1): build Core and its tests for the iOS Simulator
-# and for a device, then run the Core tests (the 66 golden redaction cases among them) on an
-# iPhone Simulator. Since the Windows split the golden cases sit in CheapshotPortableTests,
-# which the scheme runs too. NSRegularExpression comes from the OS, so redaction on iOS is
-# measured here, not assumed.
+# and for a device, then run the CheapshotCoreTests bundle on an iPhone Simulator. The 66 golden
+# redaction cases are not in that bundle: since the Windows split they sit in
+# CheapshotPortableTests, and since CHE-919 only --portable (below) runs that bundle.
+# NSRegularExpression comes from the OS, so redaction on iOS is measured here, not assumed.
 #
 # The Simulator is chosen on purpose and printed: the newest available iOS runtime that is 17 or
 # later (Core's iOS floor), and the first iPhone on it. The test run must report at least
 # MIN_TESTS tests run (executed less skipped), so a run that builds but runs nothing (a scheme or filter mistake)
 # fails instead of passing quietly. All golden cases run inside one method,
-# GoldenTests.testGoldenCases, which no count can see, so the log must also show it passed.
+# GoldenTests.testGoldenCases, which no count can see, so the --portable log must also show it passed.
 #
 # CI (CI=true) fails when no iOS 17+ iPhone Simulator is available. Locally, with none
 # installed, it builds everything and says the tests were not run, then exits 0.
 #
 # The run is split (CHE-182), like ci.yml's test-slow jobs on macOS (CHE-226): in one run the slow
-# suites pushed the job past its timeout. Usage:
-#   scripts/check-ios-core.sh [--skip <Suite>]...   every test but those suites; the floor and the
-#                                                   golden check below apply
+# suites pushed the job past its timeout. Since CHE-919 the two test bundles run in separate jobs
+# too: in run 50336977090 Core took 27 minutes on the hosted Simulator, and Portable was
+# cancelled at the 60-minute limit after 29.5 more, with about 420 of its tests still to run.
+# Usage:
+#   scripts/check-ios-core.sh [--skip <Suite>]...   every CheapshotCoreTests test but those suites,
+#                                                   against the Core floor below
+#   scripts/check-ios-core.sh --portable            only CheapshotPortableTests, Simulator build
+#                                                   only, against the Portable floor; the golden
+#                                                   cases must pass by name
 #   scripts/check-ios-core.sh --suite <Suite> [floor]   only that suite, Simulator build only;
 #                                                   fails unless at least <floor> of its tests ran,
 #                                                   skipped tests not counted. With no floor, it is
@@ -28,11 +34,12 @@
 #
 # scripts/test-check-ios-core.sh tests this script with fake xcodebuild and xcrun.
 set -e
-usage() { echo "usage: $0 [--skip <Suite>]... | --suite <Suite> [floor from 1]"; exit 2; }
+usage() { echo "usage: $0 [--skip <Suite>]... | --suite <Suite> [floor from 1] | --portable"; exit 2; }
 valid_suite() { case "$1" in ''|*[!A-Za-z0-9_]*) usage ;; esac; }
-suite=""; floor=""; skips=""; skip_names=""
+suite=""; floor=""; skips=""; skip_names=""; portable=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --portable) [ -z "$portable" ] || usage; portable=1; shift ;;
     --skip) [ $# -ge 2 ] || usage; valid_suite "$2"; skips="$skips -skip-testing:CheapshotCoreTests/$2"; skip_names="$skip_names $2"; shift 2 ;;
     --suite)
       [ $# -ge 2 ] && [ -z "$suite" ] || usage
@@ -46,6 +53,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$suite" ] || [ -z "$skips" ] || usage
+[ -z "$portable" ] || { [ -z "$suite" ] && [ -z "$skips" ]; } || usage
 cd "$(dirname "$0")/.."
 if [ -n "$suite" ] && [ -z "$floor" ]; then
   . scripts/lib-test-floors.sh
@@ -56,21 +64,29 @@ sh scripts/check-no-canimport-appkit.sh
 dd="${DERIVED_DATA:-.build/xcode-ios}"
 scheme=CheapshotCore-iOS
 # The scheme runs two bundles, CheapshotCoreTests and CheapshotPortableTests (macOS-only Core
-# tests such as ffmpeg and the AppKit NSImage comparisons do not build for iOS). The scheduled
-# ios-core run 47555975885 on main's 170ab690 ran 1176 (Core 571 less 3 skipped + Portable 609
-# less 1); 187, set at 190 on PR #23, had fallen far behind (CHE-247). 1166 leaves room for a
-# test removed on purpose, while still failing on a run that left out, or skipped all of, a whole
-# bundle or any suite of 11 or more. Raise it when tests are added.
-min_tests="${MIN_TESTS:-1166}"
+# tests such as ffmpeg and the AppKit NSImage comparisons do not build for iOS). Since CHE-919
+# each bundle has its own floor. Core: the scheduled run 50336977090 (2026-12-18) ran 1022 with
+# the slow suites skipped, 3 of them skipped tests, and PR #383 skips 2 more Simulator-only tests,
+# so about 1017 run; 1005 leaves room for a test removed on purpose and still fails on a missing
+# suite of 13 or more. Portable, provisional: no run has finished the bundle since 2026-12-05
+# (609 less 1 skipped then), and it has grown since: 655 tests had finished in 50336977090 when
+# it was cancelled, about 1079 are in the source. 645 holds until the first finished ios-portable
+# run gives the real count. Raise each when tests are added. MIN_TESTS overrides the floor of
+# the mode that runs.
+if [ -n "$portable" ]; then
+  min_tests="${MIN_TESTS:-645}"; bundle=CheapshotPortableTests
+else
+  min_tests="${MIN_TESTS:-1005}"; bundle=CheapshotCoreTests
+fi
 
-# The main run proves the device build; a --suite job only needs the Simulator one.
-if [ -z "$suite" ]; then
+# The main run proves the device build; a --suite or --portable job only needs the Simulator one.
+if [ -z "$suite" ] && [ -z "$portable" ]; then
   echo "== build: CheapshotCore for an iOS device"
   xcodebuild build -quiet -scheme "$scheme" -destination 'generic/platform=iOS' \
     -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO
 fi
 
-echo "== build: CheapshotCore and CheapshotCoreTests for the iOS Simulator"
+echo "== build: CheapshotCore and its test bundles for the iOS Simulator"
 xcodebuild build-for-testing -quiet -scheme "$scheme" -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO
 
@@ -102,16 +118,20 @@ udid="$(xcrun simctl list devices available 2>/dev/null | awk -v head="-- iOS $r
 if [ -n "$suite" ]; then
   echo "== test: $suite on iOS $runtime, iPhone Simulator $udid (need at least $floor tests)"
   filter="-only-testing:CheapshotCoreTests/$suite"
+elif [ -n "$portable" ]; then
+  echo "== test: CheapshotPortableTests on iOS $runtime, iPhone Simulator $udid (need at least $min_tests tests)"
+  filter="-only-testing:CheapshotPortableTests"
 else
   echo "== test: CheapshotCoreTests on iOS $runtime, iPhone Simulator $udid (need at least $min_tests tests)"
-  filter="$skips"
+  # CheapshotPortableTests runs in the ios-portable job (--portable), not here (CHE-919).
+  filter="-skip-testing:CheapshotPortableTests$skips"
 fi
 log="$dd/ios-core-test.log"
 mkdir -p "$dd"
 # The output streams to the job log as the tests run, through tee (PR #113, run 47122863634):
 # writing to a file and printing it at the end showed nothing when the job hit its time limit, so
 # the log could not name the slow suite. POSIX sh has no pipefail, so xcodebuild's own exit code
-# goes through a file. $filter is unquoted on purpose: it holds zero or more
+# goes through a file. $filter is unquoted on purpose: it holds one or more
 # -skip-testing/-only-testing words, checked above to have no spaces or glob characters.
 rcfile="$dd/ios-core-test.rc"
 rm -f "$rcfile"
@@ -143,9 +163,11 @@ fi
 # run the slow suite here too (PR #113 review). The floor cannot see that (it only raises the
 # count), so each skipped suite must not have started.
 # Positive control (PR #113 second review): with parallel testing XCTest prints "Test suite 'X'
-# started on 'Clone ...'", so first require GoldenTests' line in the form the check expects.
+# started on 'Clone ...'", so first require a suite's line in the form the check expects.
+# MaskSpanTests, a pure CheapshotCoreTests suite that never goes to --skip; it was GoldenTests
+# until that bundle moved to --portable (CHE-919).
 if [ -n "$skip_names" ]; then
-  grep -q "Test Suite 'GoldenTests' started" "$log" || { echo "no Test Suite lines in the expected form; cannot check --skip"; exit 1; }
+  grep -q "Test Suite 'MaskSpanTests' started" "$log" || { echo "no Test Suite lines in the expected form; cannot check --skip"; exit 1; }
 fi
 for n in $skip_names; do
   if grep -q "Test Suite '$n' started" "$log"; then echo "$n ran although it was passed to --skip"; exit 1; fi
@@ -165,7 +187,11 @@ ran="$(awk '
   want && /Executed [0-9]+ tests?,/ { sum += n; seen = 1; want = 0 }
   END { if (seen) print sum; else if (any) print best }' "$log")"
 ran="${ran:-0}"
-[ "$ran" -ge "$min_tests" ] || { echo "ran $ran tests on iOS $runtime, expected at least $min_tests"; exit 1; }
-# The golden redaction cases, by name: the whole point of this run (PR #22 review).
-grep -q "GoldenTests testGoldenCases\]' passed" "$log" || { echo "golden redaction cases did not run on iOS $runtime"; exit 1; }
+[ "$ran" -ge "$min_tests" ] || { echo "ran $ran tests of $bundle on iOS $runtime, expected at least $min_tests"; exit 1; }
+if [ -n "$portable" ]; then
+  # The golden redaction cases, by name: the whole point of this run (PR #22 review).
+  grep -q "GoldenTests testGoldenCases\]' passed" "$log" || { echo "golden redaction cases did not run on iOS $runtime"; exit 1; }
+  echo "ok: $ran CheapshotPortableTests tests pass on iOS $runtime, golden cases among them"
+  exit 0
+fi
 echo "ok: CheapshotCore builds for iOS and $ran Core tests pass on iOS $runtime"

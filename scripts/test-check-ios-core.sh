@@ -60,7 +60,7 @@ devices_17_18="== Devices ==
 -- watchOS 11.2 --
     Apple Watch Series 10 (46mm) (55555555-5555-5555-5555-555555555555) (Shutdown) "
 golden_line='Test Case '"'"'-[CheapshotPortableTests.GoldenTests testGoldenCases]'"'"' passed (0.412 seconds).'
-ok_out="Test Suite 'GoldenTests' started at 2026-11-25 15:59:59.000.
+ok_out="Test Suite 'MaskSpanTests' started at 2026-11-25 15:59:59.000.
 $golden_line"'
 Test Suite '"'"'All tests'"'"' passed at 2026-11-25 16:00:00.000.
 	 Executed 1180 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
@@ -112,10 +112,6 @@ case_ "too few tests fails" 1 true "$runtimes_17_18" "$devices_17_18" \
 case_ "xcodebuild failure fails even with a big count" 1 true "$runtimes_17_18" "$devices_17_18" \
   "	 Executed 1180 tests, with 2 failures (0 unexpected) in 3.1 (3.2) seconds
 ** TEST EXECUTE FAILED **" 65 "exit 65"
-# PR #22 review: a high count is not enough; the golden cases must be seen passing by name.
-case_ "high count but no golden line fails" 1 true "$runtimes_17_18" "$devices_17_18" \
-  "	 Executed 1180 tests, with 0 failures (0 unexpected) in 3.1 (3.2) seconds
-** TEST EXECUTE SUCCEEDED **" 0 "golden redaction cases did not run"
 # CHE-247: the floor was 187 while about 1180 tests ran, so a mid-sized suite could drop out.
 case_ "the old floor of 187 now fails" 1 true "$runtimes_17_18" "$devices_17_18" \
   "$golden_line
@@ -139,11 +135,11 @@ case_ "two bundles with no whole-run line are added up" 0 true "$runtimes_17_18"
 # (3 skipped) = 1176 that ran.
 skip_bundles=$(printf '%s\n' "$two_bundles" | sed 's/Executed 609 tests, with 0 failures/Executed 609 tests, with 1 test skipped and 0 failures/; s/Executed 571 tests, with 0 failures/Executed 571 tests, with 3 tests skipped and 0 failures/')
 case_ "skipped tests are left out of the bundle sum" 0 true "$runtimes_17_18" "$devices_17_18" "$skip_bundles" 0 "1176 Core tests pass"
-many_skips=$(printf '%s\n' "$two_bundles" | sed 's/Executed 571 tests, with 0 failures/Executed 571 tests, with 20 tests skipped and 0 failures/')
-case_ "a run whose skips take it under the floor fails" 1 true "$runtimes_17_18" "$devices_17_18" "$many_skips" 0 "ran 1160 tests"
+many_skips=$(printf '%s\n' "$two_bundles" | sed 's/Executed 571 tests, with 0 failures/Executed 571 tests, with 200 tests skipped and 0 failures/')
+case_ "a run whose skips take it under the floor fails" 1 true "$runtimes_17_18" "$devices_17_18" "$many_skips" 0 "ran 980 tests"
 whole_skips="$golden_line
-	 Executed 1180 tests, with 20 tests skipped and 0 failures (0 unexpected) in 3.1 (3.2) seconds"
-case_ "with no bundle lines, skips are left out too" 1 true "$runtimes_17_18" "$devices_17_18" "$whole_skips" 0 "ran 1160 tests"
+	 Executed 1180 tests, with 200 tests skipped and 0 failures (0 unexpected) in 3.1 (3.2) seconds"
+case_ "with no bundle lines, skips are left out too" 1 true "$runtimes_17_18" "$devices_17_18" "$whole_skips" 0 "ran 980 tests"
 case_ "one bundle alone is too few" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 609 tests"
 
 # The canImport(AppKit) guard (PR #51) fails closed: only grep's "no match" (1) passes.
@@ -158,22 +154,34 @@ unset FAKE_GREP_RC
 # CHE-182: the split run. --skip leaves slow suites to their own jobs; --suite runs one of them
 # against a floor, skipped tests not counted, like scripts/run-slow-suite.sh on macOS.
 ARGS="--skip OCRBandingTests --skip MaskDifferentialTests"
-case_ "--skip still needs the golden cases and the floor" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
-if grep -q -- "-skip-testing:CheapshotCoreTests/OCRBandingTests -skip-testing:CheapshotCoreTests/MaskDifferentialTests" "$LAST_DIR/test-args"; then
-  pass=$((pass+1)); echo "ok    --skip passes each suite to xcodebuild as -skip-testing"
+case_ "--skip still needs the floor" 0 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "ok: CheapshotCore builds for iOS"
+if grep -q -- "-skip-testing:CheapshotPortableTests -skip-testing:CheapshotCoreTests/OCRBandingTests -skip-testing:CheapshotCoreTests/MaskDifferentialTests" "$LAST_DIR/test-args"; then
+  pass=$((pass+1)); echo "ok    --skip passes the Portable bundle and each suite to xcodebuild as -skip-testing"
 else fail=$((fail+1)); echo "FAIL  --skip test args were: $(cat "$LAST_DIR/test-args")"; fi
-case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "$one_bundle" 0 "ran 609 tests"
+case_ "--skip with too few tests still fails" 1 true "$runtimes_17_18" "$devices_17_18" "Test Suite 'MaskSpanTests' started at 2026-11-27 15:59:58.000.
+$one_bundle" 0 "ran 609 tests"
 ran_anyway="Test Suite 'OCRBandingTests' started at 2026-12-02 23:00:00.000.
 $ok_out"
 case_ "--skip fails when a skipped suite ran anyway" 1 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "OCRBandingTests ran although it was passed to --skip"
 ARGS="--skip MaskDifferentialTests"
 case_ "--skip passes when another suite ran" 0 true "$runtimes_17_18" "$devices_17_18" "$ran_anyway" 0 "ok: CheapshotCore builds for iOS"
 ARGS="--skip OCRBandingTests"
-parallel_out="Test suite 'GoldenTests' started on 'Clone 1 of iPhone 16 Pro'
+parallel_out="Test suite 'MaskSpanTests' started on 'Clone 1 of iPhone 16 Pro'
 $(printf '%s\n' "$ok_out" | sed 1d)"
 case_ "--skip fails when the log has no Test Suite lines in the expected form" 1 true "$runtimes_17_18" "$devices_17_18" "$parallel_out" 0 "cannot check --skip"
 ARGS="--skip Bad.Name"
 case_ "--skip with a bad suite name is a usage error" 1 true "$runtimes_17_18" "$devices_17_18" "$ok_out" 0 "usage"
+
+# CHE-919: --portable runs only CheapshotPortableTests against its own floor, and the golden cases
+# must still pass by name (PR #22 review: a high count is not enough).
+ARGS="--portable"
+portable_ok=$(printf '%s\n' "$one_bundle" | sed 's/Executed 609 tests/Executed 700 tests/')
+case_ "--portable passes with the golden line and enough tests" 0 true "$runtimes_17_18" "$devices_17_18" "$portable_ok" 0 "ok: 700 CheapshotPortableTests tests pass"
+if grep -q -- "-only-testing:CheapshotPortableTests" "$LAST_DIR/test-args"; then
+  pass=$((pass+1)); echo "ok    --portable passes the bundle to xcodebuild as -only-testing"
+else fail=$((fail+1)); echo "FAIL  --portable test args were: $(cat "$LAST_DIR/test-args")"; fi
+no_golden=$(printf '%s\n' "$portable_ok" | grep -v 'testGoldenCases')
+case_ "--portable without the golden line fails" 1 true "$runtimes_17_18" "$devices_17_18" "$no_golden" 0 "golden redaction cases did not run"
 
 suite_out="Test Case '-[CheapshotCoreTests.OCRBandingTests testMenlo1920x1080]' passed (40.1 seconds).
 Test Suite 'OCRBandingTests' passed at 2026-12-02 23:30:00.000.

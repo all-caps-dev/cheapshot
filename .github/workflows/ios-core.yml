@@ -22,14 +22,20 @@ permissions:
 
 # The test run is split (CHE-182), like ci.yml's test-slow jobs (CHE-226). With the banded OCR
 # arms (CHE-133) in it, one run needed more than 35 minutes, and every run from c890474 on was
-# cancelled by the timeout before printing a result. ios-core runs every test except the slow
+# cancelled by the timeout before printing a result. ios-core runs every Core test except the slow
 # suites; each ios-slow-* job runs one of them against the same floor as its macOS job, read from
 # scripts/test-floors/slow/<Suite> (CHE-389).
 # scripts/check-workflows.sh keeps the --skip list, the ios-slow-* suites and ci.yml's test-slow
 # suites the same.
 #
-# Like ios-core, the ios-slow-* jobs run daily and by hand. ci.yml runs the same suites on macOS
-# on every pull request, so an iOS-only break in them shows up within a day.
+# The scheme's two test bundles run in separate jobs (CHE-919): ios-core runs CheapshotCoreTests
+# and ios-portable runs CheapshotPortableTests (the golden cases, CookieChainDifferentialTests).
+# In one job they passed the 60-minute limit: in run 50336977090 Core took 27 minutes on the
+# hosted Simulator, and Portable was cancelled after 29.5 more with about 420 tests still to run.
+# scripts/check-workflows.sh requires the ios-portable job and its one step.
+#
+# Like ios-core, the ios-portable and ios-slow-* jobs run daily and by hand. ci.yml runs the same
+# suites on macOS on every pull request, so an iOS-only break in them shows up within a day.
 jobs:
   ios-core:
     runs-on: macos-latest
@@ -39,9 +45,8 @@ jobs:
     # 60, the most scripts/check-workflows.sh allows (CHE-863): the redact suites from #185 took
     # the run to 49 minutes (47687205363), and every run from 2026-12-07 to 12-13 was cancelled
     # at 50. From their logs those runs needed about 51 to 59 minutes, most of it in
-    # CookieChainDifferentialTests (14 to 22 minutes) and RedactImageTests (10 to 15). Tests
-    # added since 12-13 are not measured on iOS yet, so a run can still pass 60: the next step
-    # is an iOS-only slow job, which needs a check-workflows.sh rule change.
+    # CookieChainDifferentialTests (14 to 22 minutes) and RedactImageTests (10 to 15). Since
+    # CHE-919 the Portable bundle, CookieChainDifferentialTests among it, runs in ios-portable.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +56,16 @@ jobs:
         run: sh scripts/test-check-ios-core.sh
       - name: Core on iOS
         run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests --skip RedactLargePageTests
+
+  ios-portable:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: CheapshotPortableTests on iOS
+        run: scripts/check-ios-core.sh --portable
 
   ios-slow-banding:
     runs-on: macos-latest
