@@ -17,8 +17,9 @@ final class LedgerMaskedSummaryTests: XCTestCase {
 
     func testMaskedIsAKnownReason() {
         XCTAssertTrue(LedgerEntry.passthroughReasons.contains("masked"))
-        // Appended at the end, so the refusal message keeps its old prefix (as viaValues does).
-        XCTAssertEqual(LedgerEntry.passthroughReasons.last, "masked")
+        // Appended after no_text, so the refusal message keeps its old prefix (as viaValues does).
+        // CHE-903 added "originals" after it.
+        XCTAssertEqual(LedgerEntry.passthroughReasons.firstIndex(of: "masked"), 5)
     }
 
     /// The on-disk form of a masked line with both tags: zero tokens, a reason, no path.

@@ -337,6 +337,25 @@ fi
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
+# CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer, which holds
+# a digest of the code) is never handed to the model. With 10,000 codes the digest is no secret,
+# so a Read of it would let an agent find the code and approve images itself. The folder is
+# compared by name and, when it exists, by its physical path, so a link or a /private spelling
+# does not get past. Sandboxed Bash needs the folder in sandbox.filesystem.denyRead too (docs).
+if [ -n "$grants" ]; then
+  o_state="${grants%/grants}/recent"
+  o_dir="${rpath%/*}"
+  o_phys=$(cd "$o_dir" 2>/dev/null && pwd -P) || o_phys=""
+  o_state_phys=$(cd "$o_state" 2>/dev/null && pwd -P) || o_state_phys=""
+  case "$rpath/" in "$o_state"/*) o_deny=1 ;; *) o_deny=0 ;; esac
+  if [ -n "$o_state_phys" ] && [ -n "$o_phys" ]; then
+    case "$o_phys/" in "$o_state_phys"/*) o_deny=1 ;; esac
+  fi
+  if [ "$o_deny" = 1 ]; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: this is cheapshot'"'"'s private state, which is never shown to the agent."}}'
+    exit 0
+  fi
+fi
 # The Read goes by the name it was given, so the name decides whether the hook runs and which
 # policy applies: $ext is always the name's type. The extension is taken from the last path
 # component only, so a dotted folder (my.project/blob) is not mistaken for one.

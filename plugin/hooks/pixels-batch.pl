@@ -166,9 +166,10 @@ if ($action eq 'offer') {
         do { read($r, my $b, 2) == 2 or die; $n = unpack('n', $b) } while $n >= 60000;
         close $r;
         $code = sprintf('%04d', $n % 10000);
-        # Only a digest is kept, so a Read of this file does not show the code.
-        # It is not a secret against a shell that can read it: 10,000 codes
-        # are searched in under a second (docs: claude-code.md, Originals).
+        # Only a digest is kept, and it is no secret: 10,000 codes are searched
+        # in under a second. What keeps it from the agent is that it never
+        # sees this file: the Read hook denies Reads under recent/, and
+        # sandboxed Bash needs recent/ in denyRead (docs: claude-code.md).
         $batch->{offer} = {code_sha => sha256_hex("$sid $code"), at => time, files => \@files};
     }
     save_batch($batch);

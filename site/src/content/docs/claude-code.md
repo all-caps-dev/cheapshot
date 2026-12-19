@@ -139,13 +139,14 @@ The code is there because a hook cannot tell a prompt you typed from one Claude
 scheduled or another session sent. Claude does not see the code until you type it,
 and by then it is spent. Limits, in plain words:
 
-- The code stops a prompt replayed blind. It does not stop an agent that can read
-  the cheapshot folder. cheapshot keeps only a digest of the code in
-  `recent/batch.<session>` there, but with 10,000 codes any shell, sandboxed or not,
-  can work the code out from it in under a second, then send it from a scheduled
-  prompt or another session. To close that, add the folder to Claude Code's
-  `sandbox.filesystem.denyRead` list (`~/Library/Application Support/cheapshot/recent`,
-  or `$CHEAPSHOT_HOME/recent`). An unsandboxed shell can read the image itself anyway.
+- The code stops a prompt replayed blind. It holds only while the agent cannot read
+  cheapshot's state folder (`recent/` in the cheapshot folder), which keeps a digest of
+  the code: with 10,000 codes, anything that reads the digest can work the code out in
+  under a second and send it from a scheduled prompt or another session. The plugin's
+  Read hook denies every Read in that folder. Bash is not covered by the hook: with
+  Claude Code's sandbox, add the folder to `sandbox.filesystem.denyRead`
+  (`~/Library/Application Support/cheapshot/recent`, or `$CHEAPSHOT_HOME/recent`). An
+  unsandboxed shell can read the image itself anyway.
 - The code may also sit in Claude Code's local session transcript, which cheapshot
   does not cover.
 

@@ -64,7 +64,9 @@ check "$out" '.reason | contains("shot.png: [AWS_KEY] [IPV4] x3 [LOW_CONFIDENCE]
 code=$(code_of "$out")
 case "$code" in [0-9][0-9][0-9][0-9]) ;; *) echo "FAIL no code: $out"; exit 1 ;; esac
 if grep -q "$code" "$CHEAPSHOT_HOME/recent/batch.s1"; then echo "FAIL the code is readable in the state file"; exit 1; fi
-echo 'ok  step 1 blocks the prompt and shows only the person the list and a code (the state file keeps only its digest)'
+check "$(read_img "$CHEAPSHOT_HOME/recent/batch.s1")" '.hookSpecificOutput.permissionDecision == "deny"'
+check "$(read_img "$CHEAPSHOT_HOME/recent/../recent/batch.s1")" '.hookSpecificOutput.permissionDecision == "deny"'
+echo 'ok  step 1 blocks the prompt and shows only the person the list and a code; the state file holds a digest and a Read of it is denied'
 
 # Wrong code burns the offer; the right code then fails too.
 wrong=$(printf '%04d' $(( (1$code + 1) % 10000 )))
