@@ -9,13 +9,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-import { PROXY_MARKER } from '../src/proxy.ts'
+import { PROXY_MARKER, cheapshotOcr } from '../src/proxy.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const PROXY = join(here, '..', 'src', 'proxy.ts')
@@ -81,7 +81,7 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
   assert.match(sent.params.input[1].text, /key \[AWS_KEY\]/)
   assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0; tokens saved: 1488\n/)
   // The read is tagged so `cheapshot --ledger --by-session` shows a codex-proxy row.
-  assert.equal(readFileSync(p.argsLog, 'utf8'), `--json --session codex-proxy ${p.image}\n`)
+  assert.equal(readFileSync(p.argsLog, 'utf8'), `--json --session codex-proxy -- ${p.image}\n`)
 })
 
 test('when OCR fails the whole turn is rejected and nothing is forwarded', async t => {
@@ -99,4 +99,28 @@ test('when OCR fails the whole turn is rejected and nothing is forwarded', async
   // would already be in the engine's log if it had been forwarded.
   await p.request(3, 'model/list', {})
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
+})
+
+/** Runs the real cheapshotOcr against a fake cheapshot that records its arguments, one per line. */
+async function argvFor(file: string): Promise<string[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-proxy-argv-'))
+  const bin = join(dir, 'cheapshot')
+  const args = join(dir, 'args')
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\necho '{"redacted":true,"results":[{"text":"t"}]}'\n`)
+  chmodSync(bin, 0o755)
+  const saved = process.env.CHEAPSHOT_BIN
+  process.env.CHEAPSHOT_BIN = bin
+  try { await cheapshotOcr(file) } finally {
+    if (saved === undefined) delete process.env.CHEAPSHOT_BIN
+    else process.env.CHEAPSHOT_BIN = saved
+  }
+  return readFileSync(args, 'utf8').trimEnd().split('\n')
+}
+
+test('a localImage path is handed to cheapshot as that file', async () => {
+  assert.deepEqual((await argvFor('/tmp/shot.png')).slice(-2), ['--', '/tmp/shot.png'])
+})
+
+test('a path named like a flag comes after "--", so cheapshot reads it as a file', async () => {
+  assert.deepEqual((await argvFor('--clipboard')).slice(-2), ['--', '--clipboard'])
 })

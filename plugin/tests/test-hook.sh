@@ -5,7 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/../hooks/cheapshot-read.sh"
 fake="$here/fake-bin"
 fails=0
-ROOT=$(mktemp -d)
+# CHE-920: the hook refuses a cheapshot home under /tmp, and the homes live in this root, so it is
+# made in /var/tmp rather than mktemp's default (/tmp on Linux).
+ROOT=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "$ROOT"' EXIT
 pass() { echo "ok  $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -1013,7 +1015,7 @@ pdf_ask "empty PDF without pages" "$o"
 # With no temp file the binary's stderr is unseen, so a failed read with pages cannot be told
 # apart from a range past the end: it is denied too, not passed as pixels.
 fresh
-o=$(input /tmp/report.pdf 2-9999 | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 2-9999 | CHEAPSHOT_HOME=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
 denied "pages past the end, no temp file"
 # A different error with pages gets the normal PDF question.
 fresh
@@ -1040,14 +1042,14 @@ fail_closed "broken rules and pages past the end" "CHEAPSHOT_RULES"
 # The exit-0 exception: no temp file, pages set, unreadable output from a run that exited 0 is not
 # a range past the end (that always fails), so the hook asks.
 fresh
-o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | TMPDIR=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=/nonexistent/cheapshot-test FAKE_RAW='not json' run_hook 2>/dev/null)
 pdf_ask "pages, no temp file, unreadable exit-0 output" "$o" 1-2
 # ed_none left in the environment does not turn the no-temp-file deny into a pass.
 fresh
-o=$(input /tmp/report.pdf 2-9999 | ed_none=1 TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 2-9999 | ed_none=1 CHEAPSHOT_HOME=/nonexistent/cheapshot-test FAKE_EXIT=1 FAKE_STDERR="$past" run_hook 2>/dev/null)
 denied "pages past the end, no temp file, ed_none=1 in the environment"
 fresh
-o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | CHEAPSHOT_HOME=/nonexistent/cheapshot-test FAKE_EXIT=1 run_hook 2>/dev/null)
 pdf_ask "no pages, no temp file, failed PDF read" "$o"
 
 # 8. PDF without pages: a small one returns text, a large one asks.
@@ -1948,19 +1950,21 @@ o=$(input /tmp/shot.png | FAKE_EXIT=2 run_hook 2>/dev/null); denied "other exit 
 o=$(input /tmp/report.pdf 1-2 | FAKE_EXIT=2 run_hook 2>/dev/null)
 pdf_ask "other exit 2 on a PDF" "$o" 1-2
 
-# 14b. CHE-134: with no temp file (mktemp fails) the hook cannot read the binary's stderr, so it
+# 14b. CHE-134: with no temp file the hook cannot read the binary's stderr, so it
 # cannot tell a broken rules file from any other failure. With CHEAPSHOT_RULES set, a failed PDF
 # read is denied in default mode too. Without it, or with a temp file, the PDF default is unchanged.
 rules_err='cheapshot: rules file: unknown preset "nope"'
+# CHE-915: the temp file lives in "<home>/read-copies", so "no temp file" is a home that does not
+# exist (every "no temp file" case in this file sets CHEAPSHOT_HOME to this).
 notmp=/nonexistent/cheapshot-test
 fresh
-o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
 fail_closed "no temp file, broken rules, PDF probe" "CHEAPSHOT_RULES"
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
 fail_closed "no temp file, broken rules, PDF with pages" "CHEAPSHOT_RULES"
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1 FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_OLD=1 FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null)
 fail_closed "no temp file, broken rules, old binary retry" "CHEAPSHOT_RULES"
 grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" && grep -qx -- '--via read_hook --session s1 --json --stats --pages 1-2 /tmp/report.pdf' "$FAKE_LOG" \
   && pass "no temp file, broken rules, old binary: tried with the flag, then without" || fail "no temp file old binary argv: $(cat "$FAKE_LOG")"
@@ -1968,26 +1972,26 @@ grep -qx -- '--via read_hook --all-rules --session s1 --json --stats --pages 1-2
 # leave CHEAPSHOT_RULES out read with no pages: a failed read with pages and no temp file is denied
 # anyway since CHE-822 (7b).
 fresh
-o=$(input /tmp/report.pdf | TMPDIR=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES= FAKE_EXIT=1 run_hook 2>/dev/null)
 pdf_ask "no temp file, no CHEAPSHOT_RULES" "$o"
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 run_hook 2>/dev/null)
 pdf_ask "temp file, CHEAPSHOT_RULES set, other failure" "$o" 1-2
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "no temp file, CHEAPSHOT_RULES set, good run: redacted text";; *) fail "no temp file good run: $o";; esac
 fresh
-o=$(input /tmp/shot.png | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, image"
+o=$(input /tmp/shot.png | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, image"
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_STRICT=1 CHEAPSHOT_RULES=/x.json FAKE_EXIT=2 FAKE_STDERR="$rules_err" run_hook 2>/dev/null); denied "no temp file, broken rules, strict PDF"
 # The variable unset (not just empty): the PDF default is unchanged and the hook still exits 0.
 fresh
-o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | TMPDIR=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 pdf_ask "no temp file, CHEAPSHOT_RULES unset" "$o"
 [ "$code" = 0 ] && pass "no temp file, CHEAPSHOT_RULES unset: exit 0" || fail "no temp file, rules var unset: code $code $o"
 # The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.
 fresh
-o=$(input /tmp/report.pdf 1-2 | TMPDIR=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
 fail_closed "no temp file, CHEAPSHOT_RULES set, unreadable PDF output" "CHEAPSHOT_RULES"
 
 # 15. CS-03: the result shape, not the file name, decides PDF. A PDF result carries
@@ -2197,11 +2201,11 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason /
 # #42 bot review: with no temp file for stderr (mktemp fails), the retry still runs, so an old
 # binary's PDF read is still redacted text, not pixels.
 fresh
-o=$(input /tmp/report.pdf | TMPDIR=/nonexistent/cheapshot-test FAKE_OLD=1 run_hook 2>/dev/null)
+o=$(input /tmp/report.pdf | CHEAPSHOT_HOME=/nonexistent/cheapshot-test FAKE_OLD=1 run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"contact [EMAIL]"*) pass "old binary, no temp file, PDF: redacted text, not pixels";; *) fail "old binary no temp file PDF: $o";; esac
 grep -qx -- '--via read_hook --session s1 --json --stats /tmp/report.pdf' "$FAKE_LOG" && pass "old binary, no temp file: retried without --all-rules" || fail "old binary no temp file argv: $(cat "$FAKE_LOG")"
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | CHEAPSHOT_HOME=/nonexistent/cheapshot-test run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"key [AWS_KEY]"*) pass "new binary, no temp file, image: redacted text";; *) fail "new binary no temp file image: $o";; esac
 fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_OLD=1 run_hook 2>/dev/null)
@@ -2320,7 +2324,7 @@ slow_image "slow old-binary retry" /tmp/shot.png
 grep -qx -- '--via read_hook --session s1 --json --stats /tmp/shot.png' "$FAKE_LOG" && pass "slow old-binary retry: the retry ran and was stopped" || fail "slow retry argv: $(cat "$FAKE_LOG")"
 # No temp file (CHE-134 path): output is caught without one, and the timeout still denies.
 fresh
-t0=$(date +%s); o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
+t0=$(date +%s); o=$(input /tmp/shot.png | CHEAPSHOT_HOME=/nonexistent/cheapshot-test CHEAPSHOT_TEST_HOOK_BUDGET=$budget run_hook 2>/dev/null); el=$(($(date +%s) - t0))
 slow_image "slow image, no temp file" /tmp/shot.png
 # The budget covers every run together: a 3 s probe plus a 3 s read do not fit in 5 s.
 fresh
@@ -2377,7 +2381,7 @@ fresh
 o=$(input /tmp/shot.heic | FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.heic: vision: no answer after 50 s, so the read was stopped (the request did not stop when cancelled)' run_hook 2>/dev/null)
 fail_closed "binary's Vision deadline, HEIC" "cheapshot allow '/tmp/shot.heic'"
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | CHEAPSHOT_HOME=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
 fail_closed "binary's spent budget, image, no temp file" "cheapshot allow '/tmp/shot.png'"
 fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null); el=0
@@ -2465,7 +2469,7 @@ done
 # The no-temp-file case with CHEAPSHOT_RULES set is still denied, now with the timeout remedy
 # (a timeout line says what went wrong, so a broken rules file is not the only possibility left).
 fresh
-o=$(input /tmp/shot.png | TMPDIR=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
+o=$(input /tmp/shot.png | CHEAPSHOT_HOME=/nonexistent/cheapshot-test CHEAPSHOT_RULES=/x.json FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: the read used up its 25 s budget, so it was stopped: the image took too long to read; retry, or crop it' run_hook 2>/dev/null)
 timeout_remedy "binary timeout, image, no temp file, CHEAPSHOT_RULES set" "/tmp/shot.png"
 # A broken rules file still wins over the timeout: the rules-file check comes first, even when the
 # binary's stderr carries both a rules error and a timeout line.
@@ -2599,9 +2603,10 @@ done
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR='cheapshot: cannot read /tmp/shot.png' run_hook 2>/dev/null)
 tf=$(sed -n 's/.*--text \(.*\)$/\1/p' "$FAKE_LOG" | head -n 1)
-case "$tf" in "$TMPDIR"/cheapshot-read.*/*) pass "error line: held in a private cheapshot-read folder";; *) fail "error line: temp file path $tf";; esac
-left=$(ls -A "$TMPDIR" | grep -v '^argv\.log$')
-[ -z "$left" ] && pass "error line: no temp file left after the run" || fail "error line: left in TMPDIR: $left"
+# CHE-915: that folder is in the private read-copies folder, not $TMPDIR.
+case "$tf" in "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.*/*) pass "error line: held in a private cheapshot-read folder";; *) fail "error line: temp file path $tf";; esac
+left=$(ls -A "$TMPDIR" "$CHEAPSHOT_HOME/read-copies" | grep -v -e '^argv\.log$' -e '^cheapshot-sweep\.' -e ':$' -e '^$')
+[ -z "$left" ] && pass "error line: no temp file left after the run" || fail "error line: left behind: $left"
 # CHE-331: deny() falls back to a fixed deny when jq fails, as ask() does: an empty reply would
 # let the Read through unredacted. The jq here fails only for the deny filter.
 jqbad=$(mktemp -d "$ROOT/jqbad.XXXXXX")
@@ -3341,7 +3346,7 @@ for kind in missing nohome; do
   mkdir -p "$TMPDIR/cheapshot-masked"
   m="$TMPDIR/cheapshot-masked/nohome.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
   if [ "$kind" = missing ]; then
-    o=$( (CHEAPSHOT_HOME="$T/no/such/home"; export CHEAPSHOT_HOME; input "$m" | run_hook 2>/dev/null) ); want="could not be made"
+    o=$( (CHEAPSHOT_HOME=/nonexistent/cheapshot-home; export CHEAPSHOT_HOME; input "$m" | run_hook 2>/dev/null) ); want="could not be made"
   else
     o=$( (unset CHEAPSHOT_HOME; HOME=""; export HOME; input "$m" | run_hook 2>/dev/null) ); want="CHEAPSHOT_HOME to an absolute path"
   fi
@@ -3350,5 +3355,81 @@ for kind in missing nohome; do
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"$want"*) pass "CHE-847 $kind home: the user is told";; *) fail "CHE-847 $kind home: note: $o";; esac
 done
 
+# CHE-915: no file the hook shell opens itself sits in $TMPDIR, where a same-uid agent could swap
+# it for a FIFO that blocks the open until Claude Code's 120 s timeout runs the Read raw.
+# (1) The binary's stderr file and the CHE-331 error line live in read-copies: with $TMPDIR
+# read-only, a failed read still quotes its redacted error line, fast, and $TMPDIR stays empty.
+# Root writes a mode 500 folder, so the case is skipped as root.
+if [ "$(id -u)" != 0 ]; then
+  fresh
+  ro="$T/ro"; mkdir -m 500 "$ro"
+  TMPDIR=$ro FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: decode failed'; export TMPDIR FAKE_EXIT FAKE_STDERR
+  guarded 15 "$(input /tmp/shot.png)"
+  TMPDIR=$T; unset FAKE_EXIT FAKE_STDERR
+  [ "$el" -le 3 ] && pass "CHE-915: a read-only \$TMPDIR does not slow a failed read (${el}s)" || fail "CHE-915: read-only TMPDIR took ${el}s"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"Its error: cheapshot: /tmp/shot.png: decode failed."*) pass "CHE-915: the error line is caught and quoted without \$TMPDIR";; *) fail "CHE-915: error line with read-only TMPDIR: $o";; esac
+  [ -z "$(ls -A "$ro")" ] && pass "CHE-915: nothing is made in \$TMPDIR" || fail "CHE-915: made in TMPDIR: $(ls -A "$ro")"
+  chmod 700 "$ro"
+fi
+# (2) The extensionless sniff: an agent flips the name between a text file and a FIFO, so the
+# FIFO can land between the [ -f ] and head's open. Each run must still end in seconds (the 2 s
+# sniff cut), never at the guard.
+fresh
+ne="$TMPDIR/flip"; mkfifo "$TMPDIR/fifo"; printf 'plain text\n' > "$TMPDIR/plain"
+( while :; do
+    ln -s "$TMPDIR/plain" "$TMPDIR/l1" 2>/dev/null; mv -f "$TMPDIR/l1" "$ne"
+    ln -s "$TMPDIR/fifo" "$TMPDIR/l2" 2>/dev/null; mv -f "$TMPDIR/l2" "$ne"
+  done ) </dev/null >/dev/null 2>&1 &
+flip=$!
+worst=0; i=0
+while [ "$i" -lt 8 ]; do guarded 15 "$(input "$ne")"; [ "$el" -gt "$worst" ] && worst=$el; i=$((i + 1)); done
+kill "$flip" 2>/dev/null; wait "$flip" 2>/dev/null
+[ "$worst" -le 4 ] && pass "CHE-915: a FIFO swapped in under the sniff does not hold the Read (worst ${worst}s)" || fail "CHE-915: sniff held the Read ${worst}s"
+
+# CHE-920: one sweep walker per folder at a time, however many Reads start while one runs. The
+# stalled sweep is the CHE-855 stand-in (a find that sleeps when it sweeps, logging its folder).
+# An agent's folder planted at $TMPDIR's lock name is not a lock this hook took, so it never
+# sweeps there; read-copies gets one walker for three Reads, not one per Read.
+fresh
+mkdir -m 700 "$CHEAPSHOT_HOME/read-copies"
+mkdir "$TMPDIR/cheapshot-sweep.$(id -u)"; : > "$TMPDIR/cheapshot-sweep.$(id -u)/planted"
+sf="$T/slowfind"; mkdir "$sf"
+real_find=$(command -v find)
+cat > "$sf/find" <<EOF
+#!/bin/sh
+case "\$*" in *"-name cheapshot-read."*) echo "\$\$ \$1" >> "$T/slowfind.pids"; exec sleep 30 ;; esac
+exec "$real_find" "\$@"
+EOF
+chmod +x "$sf/find"
+for i in 1 2 3; do guarded 15 "$(input /tmp/shot.png)" "$sf:$fake:$PATH"; done
+sleep 1
+n=$(wc -l < "$T/slowfind.pids" 2>/dev/null | tr -d ' ')
+[ "$n" = 1 ] && grep -q "read-copies\$" "$T/slowfind.pids" && pass "CHE-920: three Reads start one sweep per folder, none through a planted lock folder" || fail "CHE-920: sweep walkers for three Reads: $(cat "$T/slowfind.pids" 2>/dev/null)"
+[ -s "$T/slowfind.pids" ] && kill $(cut -d' ' -f1 "$T/slowfind.pids") 2>/dev/null
+# CHE-920: a read-copies inside $TMPDIR (a cheapshot home there) is refused like an unsafe one: the
+# allow entry is kept, nothing is copied there, and the user is told why.
+fresh
+now=$(date +%s)
+CHEAPSHOT_HOME="$TMPDIR/home"; export CHEAPSHOT_HOME; G="$CHEAPSHOT_HOME/grants"; mkdir -p -m 700 "$CHEAPSHOT_HOME" "$G"
+orig="$ROOT/IMG_tmp.jpg"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_tmp-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+o=$(input "$orig" | run_hook 2>/dev/null)
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && grep -q "$orig" "$G/allow" && pass "CHE-920: a read-copies inside \$TMPDIR is not used, the entry kept" || fail "CHE-920: read-copies in TMPDIR used: $o"
+[ ! -e "$CHEAPSHOT_HOME/read-copies" ] && pass "CHE-920: no read-copies is made inside \$TMPDIR" || fail "CHE-920: read-copies made in TMPDIR"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *'inside $TMPDIR'*) pass "CHE-920: the user is told the folder is inside \$TMPDIR";; *) fail "CHE-920: note: $o";; esac
+
+# CHE-920 (PR review): the same through a link. A home outside $TMPDIR by name that is a symlink to
+# a folder inside it is refused too: the check resolves both paths.
+fresh
+now=$(date +%s)
+mkdir -p -m 700 "$TMPDIR/realhome/grants"; ln -s "$TMPDIR/realhome" "$T.link"
+CHEAPSHOT_HOME="$T.link"; export CHEAPSHOT_HOME; G="$CHEAPSHOT_HOME/grants"
+orig="$ROOT/IMG_link.jpg"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_link-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+o=$(input "$orig" | run_hook 2>/dev/null)
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && grep -q "$orig" "$G/allow" && [ ! -e "$TMPDIR/realhome/read-copies" ] && pass "CHE-920: a home linked into \$TMPDIR is not used, nothing made there" || fail "CHE-920: linked home used: $o"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *'inside $TMPDIR'*) pass "CHE-920: the user is told the linked home is inside \$TMPDIR";; *) fail "CHE-920: linked home note: $o";; esac
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

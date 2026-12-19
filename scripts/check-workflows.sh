@@ -88,7 +88,8 @@ if grep -q 'NODE_AUTH_TOKEN\|NPM_TOKEN' $n; then echo "npm-publish.yml must not 
 # windows-core job in windows-weekly.yml (gating too, both in the `gating` list below). A step with
 # continue-on-error, an if: (on the step or the job) or extra shell around the script does not gate. CHE-135: the test-core job has a time limit, so a hung
 # test cannot hold the runner for the 6-hour default. test-core runs the script with --log on its
-# Tests step's output, after that step, so the 11 suites run once on macOS, not twice; windows-core
+# Portable tests step's output (its first swift test step), after that step, so the 11 suites run
+# once on macOS, not twice; windows-core
 # runs it bare. --log counts each suite by class name across the whole run, so no other test target
 # may declare a class with a redact-portable floor file's name.
 ruby -ryaml -e '
@@ -209,17 +210,34 @@ ruby -ryaml -e '
   end
   fs = (y.dig("jobs", "test-core", "steps") || []).select { |st| st["run"].to_s.include?("scripts/check-formula.sh") }
   bad << "test-core: the scripts/check-formula.sh step must set CHEAPSHOT_BREW_STYLE_OPTIONAL: #{opt}" unless fs.size == 1 && fs[0].dig("env", "CHEAPSHOT_BREW_STYLE_OPTIONAL") == opt
-  # CHE-730: test-core\x27s swift test step and each test-slow run-slow-suite.sh step name the Vision
-  # lock for scripts/vision-lock.sh in step env (the runner context is not allowed in job env), set
-  # only on a self-hosted runner, so those steps run one at a time on the mini. run-slow-suite.sh
+  # CHE-730: test-core\x27s locked swift test step and each test-slow run-slow-suite.sh step name the
+  # Vision lock for scripts/vision-lock.sh in step env (the runner context is not allowed in job env),
+  # set only on a self-hosted runner, so those steps run one at a time on the mini. run-slow-suite.sh
   # takes it for the test-slow jobs; the skip check below wants test-core\x27s vision-lock.sh prefix.
+  # Suites in lockfree make no Vision call (MaskDifferentialTests reads through a scripted OCR
+  # source only), so their step must not name the lock: holding it there only made the other
+  # jobs wait.
   vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
+  lockfree = %w[MaskDifferentialTests]
+  # The claim, checked in the source (bot review on #376): with comments dropped, a lock-free suite
+  # never names OCRSource.vision or OCR.recognize*, and every mask, scan or findBoxes call passes
+  # ocr: inside its own parentheses (without it, Masker.mask, scan and findBoxes default to .vision).
+  lockfree.each do |f|
+    src = File.readlines("Tests/CheapshotCoreTests/#{f}.swift").map { |l| l.sub(%r{//.*}, "") }.join
+    bad << "#{f}: names OCRSource.vision or OCR.recognize, so it may call Vision outside the lock" if src.match?(/\.vision\b|OCR\.recognize/)
+    src.scan(/(?:\.mask|\bscan|findBoxes)(?<args>\((?:[^()]|\g<args>)*\))/) { bad << "#{f}: a mask, scan or findBoxes call without ocr:, which defaults to Vision" unless $~[:args].include?("ocr:") }
+  end
   (["test-core"] + jobs.keys).each do |name|
     j = y.dig("jobs", name) || {}
     bad << "#{name}: CHEAPSHOT_VISION_LOCK: set it on steps only, not job-wide (runner context)" if (j["env"] || {}).key?("CHEAPSHOT_VISION_LOCK")
-    want = name == "test-core" ? "swift test" : "run-slow-suite.sh"
+    want = name == "test-core" ? "scripts/vision-lock.sh swift test" : "run-slow-suite.sh"
     st = (j["steps"] || []).select { |s| s["run"].to_s.include?(want) }
-    bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
+    free = name != "test-core" && st.size == 1 && lockfree.any? { |f| st[0]["run"].to_s.strip == "scripts/run-slow-suite.sh #{f}" }
+    if free
+      bad << "#{name}: the #{want} step must not set CHEAPSHOT_VISION_LOCK (its suite makes no Vision call)" if (st[0]["env"] || {}).key?("CHEAPSHOT_VISION_LOCK")
+    else
+      bad << "#{name}: the #{want} step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless st.size == 1 && st[0].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
+    end
   end
   # Comment lines do not count, and the wrapper must stay executable: the steps run it by path.
   rs = File.readlines("scripts/run-slow-suite.sh").reject { |l| l.lstrip.start_with?("#") }.join
@@ -231,14 +249,22 @@ ruby -ryaml -e '
   files = Dir.glob("scripts/test-floors/slow/*").map { |f| File.basename(f) }
   bad << "test-slow-*: no job for floor files #{(files - suites).sort.join(", ")} in scripts/test-floors/slow" unless (files - suites).empty?
   unless suites.empty?
-    # The same set in any order: the skip alternation need not follow the job order.
-    # The tee saves the log check-redact-portable-tests.sh --log reads; shell: bash adds pipefail,
-    # without which the exit status of tee would hide a failing swift test.
-    skip = "scripts/vision-lock.sh swift test --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\""
+    # Two swift test steps, which together run every test once: the portable target outside the
+    # lock (first; the tee saves the log check-redact-portable-tests.sh --log reads, and shell: bash
+    # adds pipefail, without which the exit status of tee would hide a failing swift test), then
+    # everything else but the test-slow suites under the lock. The skip alternation is the same set
+    # in any order: it need not follow the job order.
+    port = "swift test --filter \x27CheapshotPortableTests\\.\x27 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\""
+    skip = "scripts/vision-lock.sh swift test --skip \x27CheapshotPortableTests\\.\x27 --skip \x27CheapshotCoreTests\\.(#{suites.join("|")})/\x27"
     tr = (y.dig("jobs", "test-core", "steps") || []).select { |s| s["run"].to_s.include?("swift test") }
-    sm = tr.size == 1 && tr[0]["run"].to_s.strip.match(/\Ascripts\/vision-lock\.sh swift test --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27 2>&1 \| tee "\$RUNNER_TEMP\/swift-test\.log"\z/)
-    bad << "test-core: needs exactly one swift test step, and it must skip the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
-    bad << "test-core: the swift test step needs shell: bash (pipefail through tee)" unless tr.size == 1 && tr[0]["shell"] == "bash"
+    bad << "test-core: needs exactly two swift test steps: #{port}, then #{skip}" unless tr.size == 2
+    bad << "test-core: the first swift test step must run exactly #{port}" unless tr.size == 2 && tr[0]["run"].to_s.strip == port
+    bad << "test-core: the portable swift test step needs shell: bash (pipefail through tee)" unless tr.size == 2 && tr[0]["shell"] == "bash"
+    sm = tr.size == 2 && tr[1]["run"].to_s.strip.match(/\Ascripts\/vision-lock\.sh swift test --skip \x27CheapshotPortableTests\\\.\x27 --skip \x27CheapshotCoreTests\\\.\(([A-Za-z0-9_|]+)\)\/\x27\z/)
+    bad << "test-core: the second swift test step must skip the portable target and the test-slow suites: #{skip}" unless sm && sm[1].split("|").sort == suites.sort
+    tr.each do |s|
+      bad << "test-core: a swift test step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false)
+    end
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
@@ -310,7 +336,8 @@ ruby -ryaml -e '
 # Off-mini plan, move 4: linux-portable builds and tests CheapshotPortable on Linux on every PR.
 # It must keep the docs-only gate, run in the swift image pinned by digest, pin its actions to a
 # commit SHA like windows-core, run swift test under shell: bash (a container step defaults to
-# sh -e, with no pipefail, so tee would hide a failing swift test), then both floor scripts.
+# sh -e, with no pipefail, so tee would hide a failing swift test), then both floor scripts with
+# --log on that step's log, so the redaction suites run once there, not twice.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -337,8 +364,8 @@ ruby -ryaml -e '
     runs = st.map { |s| s["run"].to_s.strip }
     ti = runs.index("swift test --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
     fi = runs.index("scripts/check-redact-portable-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
-    ri = runs.index("scripts/check-redaction-tests.sh")
-    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh" unless ti && fi && ri && ti < fi && fi < ri
+    ri = runs.index("scripts/check-redaction-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
+    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh --log on it" unless ti && fi && ri && ti < fi && fi < ri
     bad << "linux-portable: the swift test step needs shell: bash (pipefail through tee)" unless ti && st[ti]["shell"] == "bash"
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?

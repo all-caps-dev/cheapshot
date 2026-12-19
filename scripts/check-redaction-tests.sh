@@ -14,13 +14,27 @@
 # cannot take them all on one command line.
 #
 # Usage: scripts/check-redaction-tests.sh [filter]
+#        scripts/check-redaction-tests.sh --log <file>
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 # It runs as one batch, with no swift test list.
+# --log runs no tests: it checks the floors and the golden cases against <file>, the saved output
+# of a swift test run that already ran these suites. linux-portable passes the log of its Portable
+# tests step, so the suites run once there, not twice (the second pass cost about 12 minutes). A
+# missing or empty log fails, and so does a failure line in it, as in check-redact-portable-tests.sh.
+# A relative --log path is the caller's, so resolve it before the cd below.
+case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
 cd "$(dirname "$0")/.." || exit 1
+from_log=
+if [ "${1:-}" = --log ]; then
+  from_log="${2:-}"
+  [ -n "$from_log" ] || { echo "usage: $0 --log <file>"; exit 2; }
+  [ -s "$from_log" ] || { echo "FAIL: no swift test log at $from_log"; exit 1; }
+fi
 . scripts/lib-test-floors.sh
 floors=$(floors_list scripts/test-floors/redaction) || exit 1
-log="${TMPDIR:-/tmp}/cheapshot-redaction-tests.$$.log"
-trap 'rm -f "${log:?}" "$log.list" "$log.plan" "$log.batch"' EXIT
+tmp="${TMPDIR:-/tmp}/cheapshot-redaction-tests.$$.log"
+trap 'rm -f "${tmp:?}" "$tmp.list" "$tmp.plan" "$tmp.batch"' EXIT
+log="$tmp"
 
 # On Windows, SwiftPM turns --filter into every matched test name and passes them all on one
 # command line, which Windows caps at 32,767 characters (error 206, "The file name is invalid").
@@ -31,7 +45,15 @@ trap 'rm -f "${log:?}" "$log.list" "$log.plan" "$log.batch"' EXIT
 # overrides it, for scripts/test-check-test-floors.sh.
 budget="${CHEAPSHOT_REDACTION_BATCH_CHARS:-16000}"
 case "$budget" in ''|0*|*[!0-9]*) echo "FAIL: CHEAPSHOT_REDACTION_BATCH_CHARS must be a whole number from 1, is '$budget'"; exit 1 ;; esac
-if [ -n "${1:-}" ]; then
+if [ -n "$from_log" ]; then
+  # The step that wrote the log already failed on a nonzero swift test exit; the same failure
+  # lines check-redact-portable-tests.sh --log reads still fail here. The largest "Executed N
+  # tests" line is the whole run's total.
+  log="$from_log"; status=0
+  if grep -Eq "Test (Case|Suite) '.*' failed|\([1-9][0-9]* unexpected\)|Exited with .*signal code" "$log"; then status=1; fi
+  executed=$(sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\},.*/\1/p' "$log" | sort -n | tail -n 1)
+  executed=${executed:-0}
+elif [ -n "${1:-}" ]; then
   printf '%s\n' "$1" >"$log.plan"
 else
   swift test list >"$log.list" 2>&1
@@ -58,6 +80,7 @@ else
   done
 fi
 
+if [ -z "$from_log" ]; then
 status=0; executed=0
 : >"$log"
 while read -r filter; do
@@ -77,6 +100,7 @@ while read -r filter; do
   executed=$((executed + ${e:-0}))
   cat "$log.batch" >>"$log"
 done <"$log.plan"
+fi
 
 # XCTest names the case "-[Module.GoldenTests testGoldenCases]" on macOS and
 # "GoldenTests.testGoldenCases" on Windows and Linux; accept both.
@@ -90,4 +114,8 @@ echo "== redaction tests: exit $status, executed $executed, testGoldenCases pass
 [ "$executed" -gt 0 ] || { echo "FAIL: no tests ran"; exit 1; }
 [ -z "$short" ] || { echo "FAIL: suites under their floor:$short"; exit 1; }
 [ "$golden" = yes ] || { echo "FAIL: testGoldenCases did not pass"; exit 1; }
-echo "ok: ${executed} redaction tests ran and passed, every suite at its floor, golden cases among them"
+if [ -n "$from_log" ]; then
+  echo "ok: every redaction suite in $from_log at its floor, golden cases among them"
+else
+  echo "ok: ${executed} redaction tests ran and passed, every suite at its floor, golden cases among them"
+fi
