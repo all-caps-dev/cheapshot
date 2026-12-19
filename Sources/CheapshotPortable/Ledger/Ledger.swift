@@ -39,9 +39,10 @@ public struct LedgerEntry: Codable, Equatable {
     /// is CHEAPSHOT_PASSTHROUGH=1. The current hook uses "error" only when it lets Read report a
     /// missing image. Only older hooks wrote "over_cap" for a PDF over the page cap.
     /// "no_text" is an image with nothing recognised, "masked" a masked copy (`#pixels`)
-    /// whose pixels reached the model. New reasons go at the end, so the "--note-passthrough takes
+    /// whose pixels reached the model, "originals" an unredacted copy a person approved with
+    /// `#originals` (CHE-903). New reasons go at the end, so the "--note-passthrough takes
     /// one of: ..." message keeps its old prefix.
-    public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked"]
+    public static let passthroughReasons = ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked", "originals"]
 
     /// The ways a run can be asked for, recorded as `via` on a ledger line (CS-89). `auto_ocr` is
     /// a prompt hook that read a file the prompt names by path, so the file's pixels never went to

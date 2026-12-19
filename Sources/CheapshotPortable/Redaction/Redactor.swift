@@ -21,6 +21,10 @@ public struct Redactor {
     /// is main's arithmetic, and the text is the same either way, since the correction runs after
     /// every read of the counts that decides what is masked.
     var correctsDeferredCounts = true
+    /// CHE-903: when set, every name a ``redact(_:)`` call counts is added here, before the
+    /// deferred count corrections (so a name a correction takes back is still named). Nil by
+    /// default, which changes nothing.
+    public var tally: RuleTally?
 
     /// Swift: the placeholders of one ``redactMarkup(_:format:)`` call. Each markup view runs a
     /// `redact` of its own over text an earlier pass already masked (`Bearer [GITHUB_PAT]==<tail>`
@@ -339,6 +343,7 @@ public struct Redactor {
         }
         track.apply(to: &text, report: &report)
         ledger?.placed.formUnion(report.counts.keys)
+        tally?.add(report.counts.keys)
         // CHE-623: the counts of tokens the end step took in, inside a token it took in whole,
         // go back only now. Every read of the counts that decides what is masked (the ledger
         // line above, ``droppingTypedKeyTails(_:in:input:report:)`` and the take-backs in the

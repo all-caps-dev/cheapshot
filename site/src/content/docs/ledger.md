@@ -56,11 +56,12 @@ the pixels through, with `mode` set to `passthrough` and a reason, never a path:
 ```
 
 `passthrough_reason` is one of `allow`, `passthrough_env`, `error`, `over_cap`,
-`no_text` or `masked`. Only older hooks wrote `over_cap` for a PDF over the page
+`no_text`, `masked` or `originals`. Only older hooks wrote `over_cap` for a PDF over the page
 limit. The current hook writes `error` only when an image is missing and it lets
 Read report the missing file. `masked` means the model was shown a masked copy of an
 image (`#pixels`): the pixels it saw are that copy's, with risky text painted
-over, not the original's. These lines stay out of the savings and the
+over, not the original's. `originals` means the model was shown an unredacted
+copy a person approved with `#originals` and its code, one line per image shown. These lines stay out of the savings and the
 `--by-mode` and `--by-session` splits.
 `--ledger` counts them as `passthroughs`, counts raw runs as `raw runs`, and
 prints both when either is not zero; `--json` always carries `raw_runs` and

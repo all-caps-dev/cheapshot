@@ -51,7 +51,7 @@ final class LedgerEntryCodingTests: XCTestCase {
     }
 
     func testPassthroughReasonsArePinned() {
-        XCTAssertEqual(LedgerEntry.passthroughReasons, ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked"])
+        XCTAssertEqual(LedgerEntry.passthroughReasons, ["allow", "passthrough_env", "error", "over_cap", "no_text", "masked", "originals"])
     }
 
     func testPassthroughEntryCarriesNoTokensAndItsReason() {
