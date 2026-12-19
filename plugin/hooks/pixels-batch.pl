@@ -58,6 +58,61 @@ if ($action eq 'begin') {
     print $batch->{generation};
     exit;
 }
+# CHE-903 #originals. The offer (step 1) and the grants (step 2) live in this
+# file, so the reset any other prompt runs cancels both. Names and hashes only.
+sub clean_path {
+    # Lexical cleanup, and a leading /private ignored, so /private/tmp/a.png and
+    # /tmp/./a.png name one grant. Never touches the disk.
+    my ($p) = @_;
+    my @out;
+    for my $part (split m{/}, $p) {
+        next if $part eq '' || $part eq '.';
+        if ($part eq '..') { pop @out; next }
+        push @out, $part;
+    }
+    shift @out if @out && $out[0] eq 'private';
+    return '/' . join('/', @out);
+}
+if ($action eq 'approve' || $action eq 'redeem' || $action eq 'revoke') {
+    if (!$batch) {
+        print '{"status":"none"}' if $action eq 'approve';
+        exit($action eq 'redeem' ? 1 : 0);
+    }
+    if ($action eq 'revoke') {
+        delete @$batch{qw(offer grants)};
+        save_batch($batch);
+        exit;
+    }
+    if ($action eq 'approve') {
+        my ($code) = @ARGV;
+        my $offer = delete $batch->{offer};
+        my $status = !$offer ? 'none'
+            : time - $offer->{at} >= 300 || $offer->{at} > time ? 'expired'
+            : !defined $code || $code !~ /\A[0-9]{4}\z/ || $code ne $offer->{code} ? 'wrong'
+            : 'ok';
+        if ($status ne 'ok') {
+            # One try per code: anything but a match deletes the offer.
+            save_batch($batch) if $offer;
+            print $json->encode({status => $status});
+            exit;
+        }
+        my %granted = map { $_->{path} => 1 } @{$offer->{files}};
+        $batch->{grants} = [map { {path => $_->{path}, hash => $_->{hash}, at => time} } @{$offer->{files}}];
+        $batch->{items} = [grep { !$granted{$_->{path}} } @{$batch->{items}}];
+        save_batch($batch);
+        print $json->encode({status => 'ok', paths => [map { $_->{path} } @{$offer->{files}}]});
+        exit;
+    }
+    # redeem: one grant, under 300 s old, for this path.
+    my $want = clean_path(decode_utf8($ARGV[0] // '', FB_CROAK));
+    my $grants = $batch->{grants} || [];
+    my ($hit) = grep { time - $_->{at} < 300 && $_->{at} <= time && clean_path($_->{path}) eq $want } @$grants;
+    exit 1 unless $hit;
+    $batch->{grants} = [grep { $_ != $hit } @$grants];
+    save_batch($batch);
+    print $hit->{hash};
+    exit;
+}
 die unless $batch;
 my $items = $batch->{items};
 @$items = grep { $_->{at} <= time && time - $_->{at} < 300 } @$items;
@@ -85,6 +140,35 @@ if ($action eq 'save') {
         print encode_utf8(join(", ", @names));
         print " +" . (@$items - 2) if @$items > 2;
     }
+    exit;
+}
+
+if ($action eq 'offer') {
+    # stdin {generation, files:[{path,hash}]}. Only files whose hash is still
+    # the one their queue item holds are offered; the rest are printed as
+    # changed. Replaces any earlier offer. Prints {"code","changed":[...]}.
+    local $/;
+    my $req = $json->decode(<STDIN>);
+    die unless ($req->{generation} // '') eq ($batch->{generation} // '');
+    my %queued = map { $_->{path} => $_->{hash} } @$items;
+    my (@files, @changed);
+    for my $f (@{$req->{files}}) {
+        if (defined $queued{$f->{path}} && $queued{$f->{path}} eq $f->{hash}) { push @files, {path => $f->{path}, hash => $f->{hash}} }
+        else { push @changed, $f->{path} }
+    }
+    delete $batch->{offer};
+    my $code = '';
+    if (@files) {
+        # Four digits from /dev/urandom, rejection-sampled so each is equally likely.
+        open(my $r, '<:raw', '/dev/urandom') or die $!;
+        my $n;
+        do { read($r, my $b, 2) == 2 or die; $n = unpack('n', $b) } while $n >= 60000;
+        close $r;
+        $code = sprintf('%04d', $n % 10000);
+        $batch->{offer} = {code => $code, at => time, files => \@files};
+    }
+    save_batch($batch);
+    print $json->encode({code => $code, changed => \@changed});
     exit;
 }
 
@@ -155,6 +239,7 @@ save_batch($current);
 print $json->encode({
     generation => $current->{generation}, started => $started,
     paths => [map { $_->{path} } @selected], times => [map { $_->{at} } @selected],
+    hashes => [map { $_->{hash} } @selected],
     remaining => $action eq 'raw' ? 0 : scalar(@valid) - scalar(@selected),
     raw => $action eq 'raw' ? 1 : 0,
 });

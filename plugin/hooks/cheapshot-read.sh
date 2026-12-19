@@ -1332,6 +1332,33 @@ if [ -z "$mask_note" ] && [ -n "$(find "$tmp/cheapshot-allow" -prune -type f -mm
   mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
 fi
 
+# CHE-903 #originals: a person approved one unredacted view of this image with
+# the code the prompt hook showed only to them. Spend that approval (one per
+# image, this session, under 5 minutes) and point the Read at a fresh copy the
+# binary made from bytes that still hash to what the person saw listed. Any
+# failure spends the approval anyway and falls through to the normal text read.
+if [ "$masked_path" = 0 ] && [ -z "$pdf_name" ] && [ "${CHEAPSHOT_STRICT:-0}" != 1 ] &&
+   [ "${CHEAPSHOT_NO_ORIGINALS:-0}" != 1 ] && [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] &&
+   [ -n "$grants" ] && pixel_session && o_batch="${grants%/grants}/recent/batch.$raw_sid" &&
+   [ -f "$o_batch" ] && [ ! -L "$o_batch" ] && grep -q '"grants"' "$o_batch" 2>/dev/null &&
+   o_hash=$(perl "$batch_helper" redeem "${grants%/grants}/recent" "$raw_sid" "$rpath" 2>/dev/null) &&
+   [ -n "$o_hash" ]; then
+  if read_copies && rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
+    if bounded cheapshot prompt-originals --copy "$rpath" --sha256 "$o_hash" --out "$rd/original.png" >/dev/null 2>&1 &&
+       reply=$(printf '%s' "$input" | jq -ce --arg f "$rd/original.png" '
+         {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+           permissionDecisionReason: "cheapshot: one unredacted view the person approved with #originals",
+           updatedInput: (.tool_input | .file_path = $f)},
+          systemMessage: "cheapshot: showing one original, as approved with #originals."}' 2>/dev/null) && [ -n "$reply" ]; then
+      printf '%s\n' "$reply"
+      note originals
+      exit 0
+    fi
+    rm -rf "${rd:?}"
+  fi
+  mask_note="(The approval for this image was not used: it changed or could not be copied. Type #originals again.)"
+fi
+
 # Redeem only the requested copy. The binary verifies both hashes and logs
 # masked itself. A refused, disabled or spent copy must never take the
 # ordinary blank-photo pass-through, even when OCR finds no readable text.
@@ -1712,7 +1739,9 @@ if [ "$is_pdf" = img ]; then
 fi
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
-# CHE-899. Store only a reference, never image bytes or an approval. Keep it
+# CHE-899. Store only a reference and its hash, never image bytes. CHE-903 keeps
+# #originals approvals in the same per-session batch file, so any other prompt
+# cancels them (pixels-batch.pl approve/redeem). Keep it
 # outside the sandbox-writable temp folder.
 # Keep explicit prompts within PixelsPrompt.kind and avoid a lexical ".."
 # resolving across a symlink to a different file.

@@ -9,13 +9,33 @@ home=${CHEAPSHOT_HOME:-${HOME:-}/Library/Application Support/cheapshot}
 recent="${home%/}/recent"
 batch() {
   case "$home" in /*) ;; *) return 1 ;; esac
-  [ -d "$recent" ] && perl "${0%/*}/pixels-batch.pl" "$1" "$recent" "$sid" 2>/dev/null
+  [ -d "$recent" ] && perl "${0%/*}/pixels-batch.pl" "$1" "$recent" "$sid" ${2+"$2"} 2>/dev/null
 }
 keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
   select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
   if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) || keyword=""
+# CHE-903 #originals: the whole prompt, matched before the reset so it never
+# cancels its own batch. "list" for step 1, the 4 digits for step 2.
+originals=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
+  select(test("\\A[ \\t\\r\\n]*#originals([ \\t]+[0-9]{4})?[ \\t\\r\\n]*\\z")) |
+  (capture("(?<c>[0-9]{4})") | .c) // "list"' 2>/dev/null) || originals=""
+if [ -n "$originals" ] && { [ "${CHEAPSHOT_NO_ORIGINALS:-0}" = 1 ] || [ "${CHEAPSHOT_NO_PIXELS:-0}" = 1 ]; }; then
+  originals=""
+fi
+if [ -n "$originals" ]; then
+  . "${0%/*}/cheapshot-originals.sh"
+  exit 0
+fi
+# A prompt that starts with #originals but is more than the keyword is an
+# ordinary prompt; the person is told why nothing was listed or sent.
+near=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
+  select(test("\\A[ \\t\\r\\n]*#originals"))' 2>/dev/null) || near=""
 # Reset even if masking is temporarily disabled or the marker is gone.
 [ -n "$keyword" ] || batch reset
+if [ -n "$near" ] && [ -z "$keyword" ] && [ "${CHEAPSHOT_NO_ORIGINALS:-0}" != 1 ] && [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ]; then
+  printf '%s\n' '{"systemMessage":"cheapshot: #originals must be the whole message, so nothing was listed or sent."}'
+  exit 0
+fi
 [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 0
 [ "${CHEAPSHOT_PASSTHROUGH:-0}" != 1 ] || exit 0
 command -v cheapshot >/dev/null 2>&1 || exit 0

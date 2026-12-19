@@ -37,6 +37,7 @@ test -x plugin/tests/fake-bin/cheapshot || { echo "fake binary is not executable
 cmp plugin/tests/fake-bin/cheapshot mcp/test/fake-bin/cheapshot || { echo "the two fake binaries drifted apart: copy plugin/tests/fake-bin/cheapshot over mcp/test/fake-bin/cheapshot"; exit 1; }
 sh plugin/tests/test-hook.sh
 sh plugin/tests/test-pixels.sh
+sh plugin/tests/test-originals.sh
 # The warm-up hook (SessionStart and UserPromptSubmit) and the image it reads ship with the plugin.
 test -x plugin/hooks/cheapshot-warm.sh || { echo "warm-up hook is not executable"; exit 1; }
 test -f plugin/hooks/warm-up.png || { echo "plugin/hooks/warm-up.png missing"; exit 1; }
