@@ -19,7 +19,7 @@ Use this launcher for **local Codex threads** in the ChatGPT desktop app. It sta
    Use an absolute path to the real executable if `codex` is an alias or wrapper. The app defaults to `/Applications/ChatGPT.app/Contents/MacOS/ChatGPT`. For a different installation, set `CHEAPSHOT_DESKTOP_BIN` to the absolute path of the executable inside the bundle.
 2. Open a new **local** Codex thread within 60 seconds. Wait for the terminal to print `Verified cheapshot-codex-proxy/1 on model/list.` It also prints the private log path for this run. Open that file in a text viewer.
 3. Copy the synthetic image itself and paste it with Command-V. Ask the model to quote the text and send. Repeat in a new local thread by dragging the PNG from Finder.
-4. For **each** send, require both an answer containing `[AWS_KEY]` and a new log line containing `1 image item(s) sent as redacted text; image items forwarded: 0`. A rejection or a missing log line fails the check even if the answer looks right.
+4. For **each** send, require both an answer containing `[AWS_KEY]` and a new log line containing `1 image item(s) sent as redacted text; image items forwarded: 0; tokens saved:`. A rejection or a missing log line fails the check even if the answer looks right.
 
 The launcher checks the proxy and real CLI before starting the app. It sets `CODEX_CLI_PATH` to the proxy and adds the current Node executable's directory to the app's PATH. After writing a marked `model/list` reply to the app, the proxy records its marker and process ID in a fresh private temporary directory. The launcher checks that process is still running. No separate probe engine is started.
 
