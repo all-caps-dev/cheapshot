@@ -415,6 +415,8 @@ final class ImageEncoderTests: XCTestCase {
         if Self.isMac {   // the shape this fixture is meant to have, as observed on macOS
             XCTAssertTrue(rawLayout.contains("DQT x2") && rawLayout.contains("DHT x4") && rawLayout.contains("DRI"), "\(rawLayout)")
         }
+        print("keyset jpeg from heic-decoded image, raw: \(try Self.keySet(raw))")
+        print("keyset jpeg from heic-decoded image, stripped: \(try Self.keySet(try MetadataScrubJPEG.strip(raw)))")
         let scrubbed = try ImageEncoder.scrubAndCheck(raw, as: .jpeg, width: decoded.width, height: decoded.height)
         print("layout jpeg from heic-decoded image, scrubbed: \(Self.jpegLayout(scrubbed))")
         XCTAssertFalse(Self.jpegLayout(scrubbed).contains("APP1"))
