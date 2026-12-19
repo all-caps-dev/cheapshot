@@ -3,14 +3,14 @@
 //
 // prompt-pixels reads one prompt on stdin. When the prompt carries `#pixels`, it masks each image
 // the prompt names (at most 4, inside one 40 s budget) with the masking `cheapshot mask` uses,
-// writes each copy to $TMPDIR/cheapshot-masked/, and writes one ticket per copy
+// writes each copy to <home>/cheapshot-masked/ (CHE-916; it was $TMPDIR), and writes one ticket per copy
 // (PixelsTicketStore). It prints one JSON object: what it did per image, a `context` sentence for
 // the model and a `notice` for the person. It never writes the allow file, never runs allow and
 // never sets CHEAPSHOT_PASSTHROUGH: a ticket is the only thing it leaves behind that opens
 // anything, and a ticket opens only the masked copy, once, for 5 minutes.
 //
 // mask --redeem opens one ticket (by the original's path or the copy's), prints the copy's path
-// and writes one `masked` ledger line, the same line `--note-passthrough masked` writes. A view
+// (and with --sha256 the ticket's hash of it on a second line, CHE-916) and writes one `masked` ledger line, the same line `--note-passthrough masked` writes. A view
 // hook calls it once per image; any failure prints one stderr line and exits 1.
 import Foundation
 import Dispatch
@@ -325,6 +325,10 @@ enum PromptPixels {
             return 1
         }
         io.out(ticket.copyPath + "\n")
+        // CHE-916: the hash the ticket was written with, which the redeem just checked the copy
+        // against. The Read hook compares its own private copy with this, so a copy swapped
+        // before or after this check never reaches the Read.
+        if opts.redeemSHA256 { io.out(ticket.copySHA256 + "\n") }
         // CHE-821: a copy masked while the default rules file had an ignored key says so on its
         // line, as a read run's line does (RulesMark.stamp). A count only, never the keys.
         var entry = LedgerEntry.passthrough(reason: "masked")
