@@ -1,83 +1,46 @@
 name: iOS core
 
-# CheapshotCore on iOS: build for device and Simulator, run the Core tests on a Simulator.
-# Moved out of ci.yml and off pull requests (CHE-182). Since CHE-496 it runs once a day and by
-# hand only, not on every push to main: each push run held a hosted macOS runner for about 35
-# minutes (358 runner-minutes on 2026-12-05 alone) that pull request CI needed, and the job gates
-# nothing. A failed scheduled run tests only the tip of main, so it does not name the commit
-# that broke it. To bisect, push a temporary branch at each candidate commit and dispatch on it
-# (workflow_dispatch takes a branch or tag, not a SHA). Until the 5 Simulator failures in CHE-497 are
-# fixed every daily run is red, so a new iOS break looks the same as the old ones. GitHub's
-# default notification for a failed scheduled run goes to whoever last changed the cron line.
-# Run it by hand (workflow_dispatch) to check a change that touches iOS before or after merge.
+# TEMPORARY diagnostic branch for CHE-497 (Kaneo board): runs only the suites that failed on the
+# iOS Simulator. Never merged; the PR branch keeps the real workflow.
 on:
   schedule:
-    # 10:17 UTC daily (5:17am EST): off the top of the hour, when GitHub queues scheduled runs,
-    # and before the day's pushes start. Scheduled runs use the default branch.
     - cron: '17 10 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# The test run is split (CHE-182), like ci.yml's test-slow jobs (CHE-226). With the banded OCR
-# arms (CHE-133) in it, one run needed more than 35 minutes, and every run from c890474 on was
-# cancelled by the timeout before printing a result. ios-core runs every test except the slow
-# suites; each ios-slow-* job runs one of them against the same floor as its macOS job, read from
-# scripts/test-floors/slow/<Suite> (CHE-389).
-# scripts/check-workflows.sh keeps the --skip list, the ios-slow-* suites and ci.yml's test-slow
-# suites the same.
-#
-# Like ios-core, the ios-slow-* jobs run daily and by hand. ci.yml runs the same suites on macOS
-# on every pull request, so an iOS-only break in them shows up within a day.
 jobs:
-  ios-core:
+  ios-diag:
     runs-on: macos-latest
-    # 50, not 35 (PR #113): after the split, run 47122863634 still ran its tests 32 minutes and
-    # was cancelled at 35. The check script streams each test as it runs, so a timeout names the
-    # slow suite.
-    # 60, the most scripts/check-workflows.sh allows (CHE-863): the redact suites from #185 took
-    # the run to 49 minutes (47687205363), and every run from 2026-12-07 to 12-13 was cancelled
-    # at 50. From their logs those runs needed about 51 to 59 minutes, most of it in
-    # CookieChainDifferentialTests (14 to 22 minutes) and RedactImageTests (10 to 15). Tests
-    # added since 12-13 are not measured on iOS yet, so a run can still pass 60: the next step
-    # is an iOS-only slow job, which needs a check-workflows.sh rule change.
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version
         run: xcodebuild -version
-      - name: iOS check script self-test (fake xcodebuild, proves 0 tests fails)
-        run: sh scripts/test-check-ios-core.sh
-      - name: Core on iOS
-        run: scripts/check-ios-core.sh --skip OCRBandingTests --skip MaskDifferentialTests --skip RedactLargePageTests
-
-  ios-slow-banding:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: OCRBandingTests on iOS
-        run: scripts/check-ios-core.sh --suite OCRBandingTests
-
-  ios-slow-mask:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: MaskDifferentialTests on iOS
-        run: scripts/check-ios-core.sh --suite MaskDifferentialTests
-
-  ios-slow-redact:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: RedactLargePageTests on iOS
-        run: scripts/check-ios-core.sh --suite RedactLargePageTests
+      - name: Failing suites on the iOS Simulator
+        run: |
+          set -e
+          dd=.build/xcode-ios
+          xcodebuild build-for-testing -quiet -scheme CheapshotCore-iOS -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          best = None
+          for rt, devs in d.items():
+              if ".iOS-" not in rt: continue
+              v = tuple(int(x) for x in rt.split(".iOS-")[1].split("-"))
+              for dev in devs:
+                  if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
+                      best = (v, dev["udid"])
+                      break
+          print(best[1])')
+          echo "udid $udid"
+          xcodebuild test-without-building -scheme CheapshotCore-iOS -destination "id=$udid" -derivedDataPath "$dd" \
+            -only-testing:CheapshotCoreTests/ImageEncoderTests \
+            -only-testing:CheapshotCoreTests/MarkupTextLeakTests \
+            -only-testing:CheapshotCoreTests/PDFLayerBoxesGuardTests \
+            -only-testing:CheapshotCoreTests/PDFRenderRefusalTests \
+            -only-testing:CheapshotPortableTests/MarkupDecodeTests 2>&1 | tee ios-diag.log
+          grep -E "keyset jpeg from heic|layout jpeg from heic|error: -\[|Executed" ios-diag.log || true
