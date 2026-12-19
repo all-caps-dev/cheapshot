@@ -87,11 +87,22 @@ echo "ok: plugin manifests"
 for page in README.md site/src/content/docs/claude-code.md site/src/content/docs/use.md \
   site/src/content/docs/redaction.md site/src/content/docs/mcp.md site/src/content/docs/codex.md; do
   for phrase in 'Would `#pixels` show secrets?' \
-    'The original image never goes out with `#pixels`; only the masked copy does.' \
-    '`#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.' \
-    'With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.'; do
+    'The original image never goes out with `#pixels`; only the masked copy does.'; do
     grep -Fq "$phrase" "$page" || { echo "$page missing $phrase"; exit 1; }
   done
+done
+# CHE-903: the five Claude Code pages name #originals; Codex has no #originals, so codex.md keeps
+# the older lines.
+for page in README.md site/src/content/docs/claude-code.md site/src/content/docs/use.md \
+  site/src/content/docs/redaction.md site/src/content/docs/mcp.md; do
+  for phrase in '`#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.' \
+    'With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.'; do
+    grep -Fq "$phrase" "$page" || { echo "$page missing $phrase"; exit 1; }
+  done
+done
+for phrase in '`#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.' \
+  'With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.'; do
+  grep -Fq "$phrase" site/src/content/docs/codex.md || { echo "codex.md missing $phrase"; exit 1; }
 done
 if grep -nE 'run in Bash: cheapshot mask|run `cheapshot mask <path>` from Bash|agent can run `cheapshot mask`' "$skill" site/src/content/docs/*.md site/src/content/docs/introduction.mdx; then
   echo "the model must ask for #pixels"; exit 1

@@ -6,6 +6,8 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Added
 
+- `#originals` in the Claude Code plugin (CHE-903): a person types `#originals` to see what cheapshot held back in each recent image (rule names and counts, never values) and a 4-digit code the model is never sent; `#originals <code>` then lets the agent Read each listed image once, within 5 minutes, as a PNG with no metadata. Any other prompt cancels. Off under `CHEAPSHOT_STRICT=1`, `CHEAPSHOT_NO_ORIGINALS=1` or `CHEAPSHOT_NO_PIXELS=1`. New plumbing command `cheapshot prompt-originals` and ledger reason `originals`.
+
 - `codex-proxy`, a stdio pass-through in front of `codex app-server` (CHE-922). It adds `image` to every model in `model/list` answers, with a `cheapshotProxy` marker a launcher can check, and on `turn/start`, `turn/steer`, `thread/queue/add` and `thread/queue/update` it replaces each `localImage` and inline `data:` image item with cheapshot's redacted OCR text. A failed read, or a `turn/start` tool output holding an image, rejects the whole request and forwards nothing; any other client message that still holds an image (any method, a batch, or an answer to an engine request) is blocked where it would be written to the engine, so the logged count of image items forwarded is 0 by construction. A `turn/interrupt` cancels a read in progress. Node 22.18 or newer, no dependencies. See `codex-proxy/README.md`.
 
 ### Changed

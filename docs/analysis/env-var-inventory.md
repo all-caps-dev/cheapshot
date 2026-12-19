@@ -12,7 +12,7 @@ No source file was changed for this inventory.
 
 ## Summary
 
-Fifty-nine distinct variables are read. Twenty-six affect shipped behaviour, the build,
+Sixty distinct variables are read. Twenty-seven affect shipped behaviour, the build,
 CI or the test suite; the other thirty-three are test-fixture knobs that never run in
 production.
 
@@ -75,6 +75,7 @@ a directory is under `plugin/hooks/` or `scripts/` as named.
 | `CHEAPSHOT_STRICT` | `plugin/hooks/cheapshot-read.sh:95` | `1` makes the Read hook fail closed on every failure (deny) instead of passing a PDF through or asking the user. | `0` (unset). |
 | `CHEAPSHOT_PASSTHROUGH` | `plugin/hooks/cheapshot-read.sh:241`, `:261`, `:752`; `plugin/hooks/cheapshot-warm.sh:47` | `1` makes the Read hook step aside so pixels go through unredacted, and turns the warm-up off. | `0` (unset). |
 | `CHEAPSHOT_NO_WARM` | `plugin/hooks/cheapshot-warm.sh:46` | `1` turns off the Vision warm-up hook. | `0` (unset). |
+| `CHEAPSHOT_NO_ORIGINALS` | `plugin/hooks/cheapshot-pixels.sh`, `plugin/hooks/cheapshot-read.sh` | `1` turns off `#originals` (CHE-903) and keeps `#pixels`; `CHEAPSHOT_NO_PIXELS=1` and `CHEAPSHOT_STRICT=1` turn it off too. | `0` (unset). |
 | `CHEAPSHOT_TEST_HOOK_BUDGET` | `plugin/hooks/cheapshot-read.sh:70-73` | Test-only override that can only shrink the hook budget: a whole number 1 to 29 for images, 1 to 99 for PDFs. Anything else is ignored. | Unset: 30 s image budget, 100 s PDF budget. |
 | `CLAUDE_PLUGIN_ROOT` | `plugin/hooks/hooks.json:9`, `:20`, `:31`; checked at `scripts/check-plugin.sh:30` | Resolves the hook script path in the PreToolUse, SessionStart and UserPromptSubmit commands. Expanded by Claude Code, not by the script. | Set by Claude Code when the plugin runs. |
 | `PWD` | `plugin/hooks/cheapshot-read.sh:203`, `:273` | Fallback base for resolving a relative Read path when the hook JSON has no `.cwd`. | The hook process's working directory. |
