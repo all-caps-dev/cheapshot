@@ -93,8 +93,9 @@ s1=$(submit '#originals'); code=$(code_of "$s1")
 out=$(submit "#originals $code")
 check "$out" '(has("decision") | not) and (.hookSpecificOutput.additionalContext | contains("shot.png") and contains("menu.png"))
   and (.systemMessage | contains("2 originals once"))'
-out=$(read_img "/private$root/shot.png")
-[ -d "/private$root" ] || out=$(read_img "$root/./shot.png")
+# Another spelling of the same path: /private/... on macOS, /./ elsewhere (Linux CI).
+if [ -d "/private$root" ]; then other="/private$root/shot.png"; else other="$root/./shot.png"; fi
+out=$(read_img "$other")
 check "$out" '.hookSpecificOutput.permissionDecision == "allow" and (.hookSpecificOutput.updatedInput.file_path | endswith("/original.png"))'
 cmp "$root/shot.png" "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path')"
 test "$(grep -c '^--note-passthrough originals' "$FAKE_LOG")" = 1
