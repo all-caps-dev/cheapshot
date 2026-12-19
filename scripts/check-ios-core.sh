@@ -174,9 +174,11 @@ for n in $skip_names; do
 done
 # The same holds for -skip-testing:CheapshotPortableTests (CHE-919, PR #387 review): if it matched
 # nothing, this job would run both bundles and time out again. Any bundle but Core fails, so a
-# renamed Portable bundle is caught too.
-other="$(grep "Test Suite '[^']*\.xctest' started" "$log" | grep -v "Test Suite 'CheapshotCoreTests\.xctest' started" | head -n 1 || true)"
-[ -z "$other" ] || { echo "a bundle other than CheapshotCoreTests ran here: $other"; exit 1; }
+# renamed Portable bundle is caught too. Default mode only: --portable runs that bundle.
+if [ -z "$portable" ]; then
+  other="$(grep "Test Suite '[^']*\.xctest' started" "$log" | grep -v "Test Suite 'CheapshotCoreTests\.xctest' started" | head -n 1 || true)"
+  [ -z "$other" ] || { echo "a bundle other than CheapshotCoreTests ran here: $other"; exit 1; }
+fi
 
 # XCTest prints "Executed N tests, ..." per suite, per bundle and sometimes once for the whole
 # run. With two bundles there may be no whole-run line, so add up the line that follows each
