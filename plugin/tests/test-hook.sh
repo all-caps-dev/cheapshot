@@ -2933,7 +2933,7 @@ for kind in terminal bound; do
   o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
   f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
   [ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = masked ] && pass "$kind: s1 sees copy" || fail "$kind: $o"
-  grep -Fxq "mask --redeem $mt --via read_hook --session s1" "$FAKE_LOG" && pass "$kind: session passed" || fail "$kind: missing --session"
+  grep -Fxq "mask --redeem $mt --via read_hook --session s1 --sha256" "$FAKE_LOG" && pass "$kind: session passed" || fail "$kind: missing --session"
   o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
   denied "$kind: one view only"
 done
@@ -3354,6 +3354,36 @@ for kind in missing nohome; do
   grep -q '^mask --redeem ' "$FAKE_LOG" && fail "CHE-847 $kind home: ticket redeemed" || pass "CHE-847 $kind home: ticket not redeemed"
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"$want"*) pass "CHE-847 $kind home: the user is told";; *) fail "CHE-847 $kind home: note: $o";; esac
 done
+
+# CHE-916: the masked view is the hook's own private copy, checked against the ticket's hash
+# (mask --redeem --sha256), never against a hash the hook took itself. (1) An A-B-A swap: the
+# file holds "evil" whenever the hook reads it and the real masked copy only while the binary
+# checks it (a cheapshot shim puts "masked" there for the redeem, then "evil" back). A hook that
+# compared its copy with its own earlier hash would show "evil"; this one is denied.
+fresh
+abasw="$ROOT/abashim"; mkdir -p "$abasw"
+cat > "$abasw/cheapshot" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = mask ] && [ "\${2:-}" = --redeem ]; then
+  printf masked > "\$3"; "$fake/cheapshot" "\$@"; rc=\$?; printf evil > "\$3"; exit \$rc
+fi
+exec "$fake/cheapshot" "\$@"
+EOF
+chmod +x "$abasw/cheapshot"
+mkdir -p "$TMPDIR/cheapshot-masked"
+m="$TMPDIR/cheapshot-masked/aba.png"; printf evil > "$m"; printf 's1\n' > "$m.session"
+o=$(input "$m" | PATH="$abasw:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "CHE-916: an A-B-A swap around the redeem"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"changed after cheapshot made it"*) pass "CHE-916: the user is told the copy changed";; *) fail "CHE-916: swap: no note: $o";; esac
+# (2) An older binary that does not know --sha256 (exit 2): no view, the ticket is kept, and the
+# user is told to update.
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+m="$TMPDIR/cheapshot-masked/old.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
+o=$( (FAKE_NO_SHA256=1; export FAKE_NO_SHA256; input "$m" | run_hook 2>/dev/null) )
+denied "CHE-916: a masked copy with an older binary"
+[ ! -e "$m.claim" ] && pass "CHE-916: an older binary keeps the ticket" || fail "CHE-916: older binary spent the ticket"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "CHE-916: older binary: the user is told to update";; *) fail "CHE-916: older binary: no note: $o";; esac
 
 # CHE-915: no file the hook shell opens itself sits in $TMPDIR, where a same-uid agent could swap
 # it for a FIFO that blocks the open until Claude Code's 120 s timeout runs the Read raw.
