@@ -78,6 +78,16 @@ public enum Layout {
     public static let minimumColumnLines = 3
     public static let minimumVotingChars = 4
     public static let maxIndent = 40
+    /// How tall an empty strip across the whole frame must be, in median line heights, before the
+    /// lines above it and the lines below it are read as separate bands (CHE-933, display order only: `shown`). Two panels
+    /// stacked one above the other, each with the same columns, otherwise read as one set of
+    /// full-height columns that interleave the panels. Three line heights clears two blank lines
+    /// in a code pane (about 2.9 line heights from one box to the next), so an editor beside a
+    /// terminal is not cut in two at a blank stretch.
+    public static let bandGap: CGFloat = 3
+    /// How much of a band's width one line must cover before it may be read as a band of its own:
+    /// a header or a nav bar that crosses the gutter between two columns (CHE-934).
+    public static let bandLineShare: CGFloat = 0.5
     /// The largest row index `readingOrder` gives a finite row (2^62 on 64-bit, 2^30 on 32-bit:
     /// a power of two, so exact as a CGFloat and strictly inside the Int range). Past it every row
     /// ties, which no real page reaches; it keeps `Int(_:)` from trapping (CHE-179).
@@ -207,6 +217,286 @@ public enum Layout {
     /// Column-major: the columns left to right, each one in its own reading order.
     package static func sorted(_ lines: [OCRLine]) -> [OCRLine] {
         columns(lines).flatMap { $0.map { lines[$0] } }
+    }
+
+    // MARK: - Display order (CHE-933, CHE-934, CHE-935)
+    //
+    // Everything above is main's layout, and every caller that decides what is a secret or which
+    // pixels to paint reads it: `sorted`, `columns`, `monospaceRuns`, `render`. Changing that order
+    // changes which lines a cross-line rule sees as neighbours, so a label and its value could part
+    // and leave the value unredacted. The order below is only for the text shown to the model, and
+    // it is applied to lines that were already redacted in main's order (`shown`).
+
+    /// The display order: `columns`, except that the frame is first cut into horizontal bands
+    /// (`bands`) and each band is grouped into columns on its own, top to bottom. Where `bands`
+    /// finds nothing to cut, this is exactly `columns`.
+    static func shownColumns(_ lines: [OCRLine]) -> [[Int]] {
+        guard !lines.isEmpty else { return [] }
+        guard let bands = bands(lines) else { return columns(lines) }
+        return shownColumns(lines, bands: bands)
+    }
+
+    /// `shownColumns` for bands already computed by `bands(lines)`, so `shown` cuts the page once.
+    static func shownColumns(_ lines: [OCRLine], bands: [[Int]]) -> [[Int]] {
+        let gap = columnGap * rowPitch(lines)
+        let (_, unplaced) = placement(lines)
+        // Each band read on its own, top to bottom; the unplaced lines go with the last band.
+        return bands.enumerated().flatMap { k, band in
+            group(band, riders: k == bands.count - 1 ? unplaced : [], in: lines, gap: gap)
+        }
+    }
+
+    /// Rendered lines, already redacted and in main's order, put in display order: renumbered
+    /// 1...N, nothing added, dropped or rewritten except the CHE-935 un-fencing below. A caller
+    /// shows `text(shown(lines))`.
+    ///
+    /// CHE-935: a fenced stretch where fewer than `minimumVotingLines` lines sit under
+    /// `maxIndent` spaces of indent is scattered captions that shared a cell width (indents
+    /// 0, 40, 40), not a code block: it is un-fenced and its indents removed. A real block with
+    /// one far line keeps main's fence and capped indents.
+    public static func shown(_ lines: [RenderedLine]) -> [RenderedLine] {
+        var out = lines
+        var i = 0
+        while i < out.count {
+            guard out[i].fenced else { i += 1; continue }
+            var end = i
+            while end < out.count, out[end].fenced { end += 1 }
+            let near = out[i..<end].filter { $0.text.prefix(while: { $0 == " " }).count < maxIndent }.count
+            if near < minimumVotingLines {
+                for k in i..<end {
+                    out[k].fenced = false
+                    out[k].text = String(out[k].text.drop(while: { $0 == " " }))
+                }
+            }
+            i = end
+        }
+        let boxes = out.map { OCRLine(text: $0.text, bbox: $0.bbox, confidence: $0.confidence) }
+        if let bands = bands(boxes) {
+            out = shownColumns(boxes, bands: bands).flatMap { $0.map { out[$0] } }
+        }
+        for k in out.indices { out[k].n = k + 1 }
+        return out
+    }
+
+    /// The lines split by whether their horizontal span is usable: `placed` have a finite left and
+    /// right edge, `unplaced` do not. Both lists keep input order.
+    static func placement(_ lines: [OCRLine]) -> (placed: [Int], unplaced: [Int]) {
+        var placed: [Int] = [], unplaced: [Int] = []
+        for (i, l) in lines.enumerated() {
+            let (lo, hi, _) = edges(l.bbox)                          // not minX/maxX: CHE-140
+            if lo.isFinite, hi.isFinite, hi >= lo { placed.append(i) } else { unplaced.append(i) }
+        }
+        return (placed, unplaced)
+    }
+
+    /// The lines' horizontal spans, merged where they overlap at all or sit closer than `gap`.
+    /// `idx` must hold placed lines only (see `placement`).
+    static func spanGroups(_ idx: [Int], in lines: [OCRLine], gap: CGFloat) -> [(idx: [Int], lo: CGFloat, hi: CGFloat)] {
+        let spans = idx.map { i -> (i: Int, lo: CGFloat, hi: CGFloat) in
+            let e = edges(lines[i].bbox)                             // not minX/maxX: CHE-140
+            return (i, e.lo, e.hi)
+        }
+        var groups: [(idx: [Int], lo: CGFloat, hi: CGFloat)] = []
+        // Sorted by left edge, so `s.lo - last.hi` is the gap to the group so far; a negative
+        // value is an overlap.
+        for s in spans.sorted(by: { $0.lo != $1.lo ? $0.lo < $1.lo : $0.hi < $1.hi }) {
+            if var last = groups.last, s.lo - last.hi < gap {
+                last.idx.append(s.i); last.hi = max(last.hi, s.hi)
+                groups[groups.count - 1] = last
+            } else {
+                groups.append(([s.i], s.lo, s.hi))
+            }
+        }
+        return groups
+    }
+
+    /// How many span groups among `idx` hold at least `minimumColumnLines` lines: real columns.
+    static func realColumnCount(_ idx: [Int], in lines: [OCRLine], gap: CGFloat) -> Int {
+        spanGroups(idx, in: lines, gap: gap).filter { $0.idx.count >= minimumColumnLines }.count
+    }
+
+    /// One band's lines grouped into columns, left to right, each in its own reading order.
+    ///
+    /// A screenshot is rarely one column. Ordering a whole frame by row interleaves an editor, a
+    /// browser pane and a sidebar line by line, and `monospaceRuns` only sees consecutive indices,
+    /// so a real code block never gets three voters in a row while unrelated panes get swept into
+    /// the same run. Columns are the lines' horizontal spans, merged where they overlap at all or
+    /// sit closer than `columnGap` line heights apart, so a ragged right edge stays one pane and
+    /// chat bubbles that overlap horizontally stay one transcript in row order.
+    ///
+    /// A span group is only a column once `minimumColumnLines` lines agree on it. A far-left "OK"
+    /// status label, one lone indented line or a single right-aligned word is not a pane: it
+    /// merges into the column nearest it horizontally and keeps its place in that column's row
+    /// order. Fewer than two real columns means the band is one column, and then the order is
+    /// exactly the old whole-frame row sort.
+    ///
+    /// `riders` have no span to place with (see `placement`). They ride along with the rightmost
+    /// column and take their row position there; within the row a line with a finite left edge
+    /// sorts by it, and one without sorts last (`readingOrder`). A non-finite row parks at the
+    /// end besides.
+    static func group(_ idx: [Int], riders: [Int], in lines: [OCRLine], gap: CGFloat) -> [[Int]] {
+        let groups = spanGroups(idx, in: lines, gap: gap)
+        let real = groups.indices.filter { groups[$0].idx.count >= minimumColumnLines }
+        guard real.count >= 2 else { return [readingOrder((idx + riders).sorted(), in: lines)] }
+        let isColumn = Set(real)
+        var buckets: [[Int]] = real.map { groups[$0].idx }       // already left to right
+        for (g, group) in groups.enumerated() where !isColumn.contains(g) {
+            var best = 0
+            var bestDistance = CGFloat.infinity
+            // Strictly closer wins, so a group exactly as far from two columns merges into the
+            // leftmost of them: `real` is already left to right.
+            for (k, c) in real.enumerated() {
+                let d = max(0, max(groups[c].lo - group.hi, group.lo - groups[c].hi))
+                if d < bestDistance { bestDistance = d; best = k }
+            }
+            buckets[best].append(contentsOf: group.idx)
+        }
+        buckets[buckets.count - 1].append(contentsOf: riders)
+        return buckets.map { readingOrder($0, in: lines) }
+    }
+
+    /// The placed lines cut into horizontal bands, top to bottom, each band's indices ascending;
+    /// nil when the frame is one band, or when cutting it would not change how any part of it
+    /// splits into columns (then `shownColumns` is exactly `columns`).
+    ///
+    /// Two cuts, in this order:
+    ///
+    /// 1. **An empty strip** across the whole frame (no line covers that height) taller than
+    ///    `bandGap` line heights (CHE-933). A band with fewer than `minimumColumnLines` lines is
+    ///    not a band of its own, as a span group is not a column of its own: it joins the nearer
+    ///    band above or below, the one below on a tie (a panel's title sits above its panel).
+    /// 2. **A line that crosses the gutter** (CHE-934). Inside a band, a line wider than
+    ///    `bandLineShare` of the band that overlaps two or more real columns of the rest of the
+    ///    band is a header or a bar, not part of any column. Left in, it merges every column into
+    ///    one span and the columns read line by line across the gutter. It becomes a band of its
+    ///    own, and the band's other lines go above or below it by their top edge.
+    ///
+    /// Internal so tests can see whether a frame was banded; `shownColumns` and `shown` call it.
+    static func bands(_ lines: [OCRLine]) -> [[Int]]? {
+        let pitch = rowPitch(lines)
+        let gap = columnGap * pitch
+        let (placed, _) = placement(lines)
+        // A line's vertical extent. A line with no finite top has no place in the strips: it
+        // joins the last band, where it sorts last in its column as before.
+        var rows: [(i: Int, top: CGFloat, bottom: CGFloat)] = []
+        var floating: [Int] = []
+        for i in placed {
+            let top = edges(lines[i].bbox).top                       // not minY: CHE-140
+            let h = lines[i].bbox.size.height
+            if top.isFinite { rows.append((i, top, top + (h.isFinite ? abs(h) : 0))) } else { floating.append(i) }
+        }
+        rows.sort { $0.top != $1.top ? $0.top < $1.top : $0.i < $1.i }
+
+        // Cut 1: empty strips. `bottom` is the lowest edge seen so far, so a tall line keeps the
+        // band open until the lines beside it have passed it.
+        var strips: [(idx: [Int], top: CGFloat, bottom: CGFloat)] = []
+        for r in rows {
+            if var last = strips.last, r.top - last.bottom <= bandGap * pitch {
+                last.idx.append(r.i); last.bottom = max(last.bottom, r.bottom)
+                strips[strips.count - 1] = last
+            } else {
+                strips.append(([r.i], r.top, r.bottom))
+            }
+        }
+        // A band too small to be one joins its nearer neighbour, one at a time from the top.
+        while strips.count > 1, let k = strips.firstIndex(where: { $0.idx.count < minimumColumnLines }) {
+            let above = k > 0 ? strips[k].top - strips[k - 1].bottom : .infinity
+            let below = k < strips.count - 1 ? strips[k + 1].top - strips[k].bottom : .infinity
+            // By index first at either end: two distances can both overflow to infinity on huge
+            // boxes, and a tie must never pick a neighbour that does not exist.
+            let into = k == 0 ? 1 : k == strips.count - 1 ? k - 1 : (below <= above ? k + 1 : k - 1)
+            let (a, b) = (min(k, into), max(k, into))
+            strips[a] = (strips[a].idx + strips[b].idx, min(strips[a].top, strips[b].top),
+                         max(strips[a].bottom, strips[b].bottom))
+            strips.remove(at: b)
+        }
+
+        // Cut 2: lines that cross the gutter.
+        var out: [[Int]] = []
+        for strip in strips { out += splitAtCrossingLines(strip.idx, in: lines, gap: gap) }
+        if out.isEmpty { return nil }
+        out[out.count - 1] += floating
+        guard out.count >= 2 else { return nil }
+        // Bands only matter where columns do. A one-column document with a wide gap or a long
+        // line in it keeps the old order, row pitch and all.
+        let matters = realColumnCount(placed, in: lines, gap: gap) >= 2
+            || out.contains { realColumnCount($0, in: lines, gap: gap) >= 2 }
+        return matters ? out.map { $0.sorted() } : nil
+    }
+
+    /// Cut 2 of `bands` on one band: each line that crosses the gutter between real columns of
+    /// the rest of the band becomes a band of its own. Returns `[idx]` when nothing crosses.
+    static func splitAtCrossingLines(_ idx: [Int], in lines: [OCRLine], gap: CGFloat) -> [[Int]] {
+        let spans = idx.map { i -> (i: Int, lo: CGFloat, hi: CGFloat, top: CGFloat) in
+            let e = edges(lines[i].bbox)
+            return (i, e.lo, e.hi, e.top)
+        }
+        guard let lo = spans.map(\.lo).min(), let hi = spans.map(\.hi).max() else { return [idx] }
+        // Candidates: lines wider than `bandLineShare` of the band with no other line beside them
+        // on their row. The rest are grouped without them, so a header cannot merge the columns it
+        // is being tested against. A wide line with a neighbour to its left or right on the same
+        // row is a line of a wide column (an article beside a sidebar) and stays as evidence.
+        func vertical(_ i: Int) -> (top: CGFloat, bottom: CGFloat) {
+            let top = edges(lines[i].bbox).top, h = lines[i].bbox.size.height   // not minY: CHE-140
+            return (top, top + (h.isFinite ? abs(h) : 0))
+        }
+        func hasRowNeighbour(_ w: (i: Int, lo: CGFloat, hi: CGFloat, top: CGFloat)) -> Bool {
+            let v = vertical(w.i)
+            return spans.contains { s in
+                guard s.i != w.i, s.hi <= w.lo || s.lo >= w.hi else { return false }
+                let u = vertical(s.i)
+                return u.top < v.bottom && v.top < u.bottom
+            }
+        }
+        let wide = spans.filter { $0.hi - $0.lo > bandLineShare * (hi - lo) && !hasRowNeighbour($0) }
+        guard !wide.isEmpty else { return [idx] }
+        let wideSet = Set(wide.map(\.i))
+        let columns = spanGroups(idx.filter { !wideSet.contains($0) }, in: lines, gap: gap)
+            .filter { $0.idx.count >= minimumColumnLines }
+        guard columns.count >= 2 else { return [idx] }
+        // A wide line that overlaps two or more of those columns crosses a gutter, but only when
+        // the columns it overlaps sit side by side: at least `minimumColumnLines` of their lines
+        // share a row with a line of another of them. A chat transcript's left and right bubbles
+        // never share a row, so a long message across both is no crossing and the transcript
+        // keeps its row order; a sidebar beside it cannot lend it rows, since only the columns
+        // the wide line itself overlaps count.
+        func rows(_ c: [Int]) -> [(top: CGFloat, bottom: CGFloat)] {
+            c.map { i in
+                let top = edges(lines[i].bbox).top, h = lines[i].bbox.size.height  // not minY: CHE-140
+                return (top, top + (h.isFinite ? abs(h) : 0))
+            }
+        }
+        let colRows = columns.map { rows($0.idx) }
+        func sideBySide(_ cols: [Int]) -> Bool {
+            var paired = 0
+            for k in cols {
+                for r in colRows[k] where cols.contains(where: { j in
+                    j != k && colRows[j].contains { $0.top < r.bottom && r.top < $0.bottom }
+                }) {
+                    paired += 1
+                    if paired >= minimumColumnLines { return true }
+                }
+            }
+            return false
+        }
+        let crossing = wide.filter { w in
+            let over = columns.indices.filter { w.lo < columns[$0].hi && w.hi > columns[$0].lo }
+            return over.count >= 2 && sideBySide(over)
+        }.sorted { $0.top != $1.top ? $0.top < $1.top : $0.i < $1.i }
+        guard !crossing.isEmpty else { return [idx] }
+        // Every other line goes in the stretch between the crossing lines its top falls in: a
+        // line level with a crossing line reads before it.
+        let crossingSet = Set(crossing.map(\.i))
+        var stretches = Array(repeating: [Int](), count: crossing.count + 1)
+        for s in spans where !crossingSet.contains(s.i) {
+            stretches[crossing.filter { $0.top < s.top }.count].append(s.i)
+        }
+        var out: [[Int]] = []
+        for (k, stretch) in stretches.enumerated() {
+            if !stretch.isEmpty { out.append(stretch) }
+            if k < crossing.count { out.append([crossing[k].i]) }
+        }
+        return out
     }
 
     /// One column's indices, top to bottom then left to right. Rows are quantized to a multiple of

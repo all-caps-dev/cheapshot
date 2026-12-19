@@ -204,4 +204,37 @@ final class BandsTextPathTests: XCTestCase {
         XCTAssertEqual(o.text, o.main.text)
         XCTAssertEqual(o.report, o.main.report)
     }
+
+    // MARK: - CHE-933, CHE-934: the shown page is the redacted page, reordered
+
+    /// A header across two side-by-side columns of labels and values, `password:` and its value
+    /// on the second row. Redaction reads main's order, where the header merges the columns and
+    /// each label sits next to its value, so the value is caught. Only then does `shownPage` show
+    /// the labels column before the values column: the value stays hidden, every line is shown
+    /// once, and the text is the shown lines' own text.
+    func testShownPageIsTheRedactedPageReordered() throws {
+        let value = "hunter" + "2xyz"
+        let header = box("Account settings for this device", x: 0, y: 0, w: 400)
+        let labels = ["user:", "password:", "host:"].enumerated().map { box($1, x: 40, y: 40 + CGFloat($0) * 20, w: 100) }
+        let values = ["alice", value, "db1"].enumerated().map { box($1, x: 180, y: 40 + CGFloat($0) * 20, w: 120) }
+        let rendered = Layout.render([header] + labels + values)
+        let redaction = Pipeline.Redaction.redact(try Pipeline.redactor(rules: nil, warn: { _ in }))
+        let text = Pipeline.redactRowsReadings(rendered, with: redaction).crossed.text
+        XCTAssertFalse(text.contains(value), "precondition: main's order redacts the value: \(text)")
+        let lines = Pipeline.redactLines(rendered, matching: text, with: redaction)
+        let page = Pipeline.shownPage(lines, text: text)
+        XCTAssertFalse(page.text.contains(value), page.text)
+        XCTAssertEqual(page.text, Layout.text(page.lines))
+        XCTAssertEqual(page.lines.map(\.text).sorted(), lines.map(\.text).sorted(), "a line was lost or repeated")
+        XCTAssertEqual(page.lines.map(\.text).prefix(4), [header.text, "user:", "password:", "host:"],
+                       "the labels column was not shown before the values column")
+    }
+
+    /// Lines that do not rebuild the redacted text (a withheld page) keep main's page unchanged.
+    func testShownPageKeepsMainsPageWhenWithheld() {
+        let rendered = Layout.render([box("a", x: 0, y: 0, w: 50), box("b", x: 0, y: 20, w: 50)])
+        let page = Pipeline.shownPage(rendered, text: "[withheld]")
+        XCTAssertEqual(page.text, "[withheld]")
+        XCTAssertEqual(page.lines, rendered)
+    }
 }
