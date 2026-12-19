@@ -797,5 +797,11 @@ final class LayoutTests: XCTestCase {
         let shown = Layout.shown(main)
         XCTAssertTrue(shown.allSatisfy(\.fenced))
         XCTAssertEqual(shown.map(\.text), main.map(\.text))
+        // The smallest block: two lines at the margin, one at the cap.
+        let small = Layout.render([mono("x = compute()", x: 0, y: 0), mono("y = other()", x: 0, y: 16),
+                                   mono("# trailing note", x: 8 * 45, y: 32)])
+        XCTAssertTrue(small.allSatisfy(\.fenced), "precondition: main fences all three")
+        XCTAssertEqual(Layout.shown(small).map(\.text), small.map(\.text))
+        XCTAssertTrue(Layout.shown(small).allSatisfy(\.fenced))
     }
 }

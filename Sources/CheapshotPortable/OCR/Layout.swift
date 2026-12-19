@@ -250,10 +250,10 @@ public enum Layout {
     /// 1...N, nothing added, dropped or rewritten except the CHE-935 un-fencing below. A caller
     /// shows `text(shown(lines))`.
     ///
-    /// CHE-935: a fenced stretch where fewer than `minimumVotingLines` lines sit under
-    /// `maxIndent` spaces of indent is scattered captions that shared a cell width (indents
-    /// 0, 40, 40), not a code block: it is un-fenced and its indents removed. A real block with
-    /// one far line keeps main's fence and capped indents.
+    /// CHE-935: a fenced stretch where at least half the lines sit at `maxIndent` spaces of indent
+    /// (the cap) is scattered captions that shared a cell width (indents 0, 40, 40), not a code
+    /// block: it is un-fenced and its indents removed. A real block with one far line (indents
+    /// 0, 0, 40) keeps main's fence and capped indents.
     public static func shown(_ lines: [RenderedLine]) -> [RenderedLine] {
         var out = lines
         var i = 0
@@ -262,7 +262,7 @@ public enum Layout {
             var end = i
             while end < out.count, out[end].fenced { end += 1 }
             let near = out[i..<end].filter { $0.text.prefix(while: { $0 == " " }).count < maxIndent }.count
-            if near < minimumVotingLines {
+            if near <= (end - i) - near {
                 for k in i..<end {
                     out[k].fenced = false
                     out[k].text = String(out[k].text.drop(while: { $0 == " " }))
