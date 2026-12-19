@@ -2101,6 +2101,12 @@ describe('layout', () => {
       { n: 3, text: 'byline', bbox: [400, 300, 560, 320] },
       { n: 4, text: 'A one-line centred title', bbox: [420, 500, 1020, 560] },
     ])
+    // a centred two-line headline whose edges each move about the slack (left 25, right 30)
+    const headline = blocksOf([
+      { n: 1, text: 'Is Playing Tennis the Secret', bbox: [400, 100, 1040, 140] },
+      { n: 2, text: 'to a Much Longer Life?', bbox: [425, 146, 1010, 186] },
+    ])
+    expect(alignmentOf(headline[0]!, 1440, headline)).toBe('centred')
     expect(alignmentOf(centred[0]!, 1440, centred)).toBe('centred')
     expect(alignmentOf(centred[2]!, 1440, centred)).toBe('centred')
   })

@@ -974,7 +974,10 @@ export function alignmentOf(
   // a ragged-right paragraph, a table column), even when the margins happen to match (CHE-931).
   if (
     (b.lines ?? 1) >= 2 && b.leftLo !== undefined && b.leftHi !== undefined && b.rightLo !== undefined &&
-    b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance && b.rightHi - b.rightLo > tolerance
+    b.rightHi !== undefined && b.leftHi - b.leftLo <= tolerance &&
+    // Clearly more ragged on the right than the left: centred lines move both edges about
+    // equally, so box jitter near the slack cannot tip them over.
+    b.rightHi - b.rightLo > Math.max(tolerance, 2 * (b.leftHi - b.leftLo))
   ) return 'left'
   const offset = (b.minX + b.maxX) / 2 - width / 2
   // Another block's left edge counts only for a block its own margins do not centre, and whose
