@@ -58,6 +58,9 @@ public struct Options: Equatable {
     /// How this run was asked for, recorded on its ledger line (CS-89): one of
     /// ``LedgerEntry/viaValues``, or nil when the caller did not say.
     public var via: String? = nil
+    /// `mask --redeem --sha256` (CHE-916): print the ticket's copy hash on a second line, so the
+    /// Read hook checks its own copy of the masked file against the ticket, not its own hash.
+    public var redeemSHA256 = false
     public var pages: ClosedRange<Int>? = nil
     /// With --text: the image or PDF the text came from. The run then writes one ledger line with
     /// what that file would have cost as images, from its sizes alone (``Pipeline/imageCost(ofPath:pages:)``).
@@ -133,8 +136,8 @@ public struct Options: Equatable {
     /// `CLI.togglePolicy`); --all-rules is accepted and changes nothing.
     /// Its own small parser, so a flag that makes no sense here (--raw above all: a mask with
     /// redaction off would paint nothing) is a usage error instead of being silently accepted.
-    /// `cheapshot mask --redeem <path> [--via <how>] [--session <id>]` (#pixels, PR 2) is the
-    /// plugin hooks' plumbing: it takes no other flag and no other path.
+    /// `cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]` (#pixels, PR 2;
+    /// --sha256 CHE-916) is the plugin hooks' plumbing: it takes no other flag and no other path.
     static func parseMask(_ args: [String]) throws -> Options {
         var o = Options(command: .help)
         var out: String? = nil
@@ -187,6 +190,7 @@ public struct Options: Equatable {
                 let v = try value(a)
                 guard !v.isEmpty else { throw UsageError(message: "mask: --session needs a non-empty id") }
                 o.session = v
+            case "--sha256":   o.redeemSHA256 = true
             case "--json":     o.json = true; maskFlags.append(a)
             case "--rules":    o.rulesPath = try value(a); maskFlags.append(a)
             case "--all-rules": o.allRules = true; maskFlags.append(a)
@@ -212,11 +216,11 @@ public struct Options: Equatable {
             // #pixels (PR 2): the view hooks' call. It writes one `masked` ledger line, exactly as
             // `--note-passthrough masked` does, so --via and --session go on that line.
             guard positional.isEmpty else { throw UsageError(message: "mask: --redeem takes no image paths besides its own") }
-            if let flag = maskFlags.first { throw UsageError(message: "mask: --redeem takes only --via and --session, not \(flag)") }
+            if let flag = maskFlags.first { throw UsageError(message: "mask: --redeem takes only --via, --session and --sha256, not \(flag)") }
             o.command = .redeem(path: path)
             return o
         }
-        guard o.via == nil, o.session == nil else { throw UsageError(message: "mask: --via and --session go with --redeem") }
+        guard o.via == nil, o.session == nil, !o.redeemSHA256 else { throw UsageError(message: "mask: --via, --session and --sha256 go with --redeem") }
         guard positional.count == 1 else { throw UsageError(message: "mask takes exactly one image") }
         if let out = out, (out as NSString).pathExtension.lowercased() != "png" {
             throw UsageError(message: "mask: --out must end in .png (the copy is always a lossless PNG)")

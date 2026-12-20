@@ -109,8 +109,13 @@ final class MarkupTextLeakTests: XCTestCase {
     }
 
     func testXMLFamilyTypeIsDecodedToo() throws {
-        // .storyboard is typed as XML by macOS (it conforms to public.xml).
+        // .rss is public.rss, a system type that conforms to public.xml on macOS and iOS.
+        try assertMasked("<rss><channel><title>&#65;KIA\(Self.mid)\(Self.body)</title></channel></rss>\n", "feed.rss")
+        // .storyboard is typed as XML by an app's declaration (Xcode's), so it is checked on macOS
+        // only: the iOS Simulator has no type for it (CHE-497).
+        #if os(macOS)
         try assertMasked("<document><string key=\"k\">&#65;KIA\(Self.mid)\(Self.body)</string></document>\n", "Main.storyboard")
+        #endif
     }
 
     // MARK: - RTF

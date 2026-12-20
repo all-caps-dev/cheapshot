@@ -76,4 +76,12 @@ final class UsageTextTests: XCTestCase {
         XCTAssertTrue(usage.contains("EXIT CODES"), "usage must document exit codes")
         XCTAssertTrue(usage.hasSuffix("\n"), "usage must end with a newline")
     }
+
+    /// The plugin's SessionStart hook (`plugin/hooks/cheapshot-warm.sh`, probe_help) marks #pixels
+    /// support only when --help holds both strings (CHE-916): rewording either turns #pixels off.
+    func testUsageKeepsThePixelsProbeStrings() {
+        let usage = Output.usage()
+        XCTAssertTrue(usage.contains("cheapshot prompt-pixels "))
+        XCTAssertTrue(usage.contains("[--sha256]"))
+    }
 }

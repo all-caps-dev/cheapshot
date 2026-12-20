@@ -406,7 +406,7 @@ final class MaskTests: XCTestCase {
                       "an --out folder is never swept")
     }
 
-    /// CS-18: a symlink planted at $TMPDIR/cheapshot-masked is refused before any sweep, so
+    /// CS-18: a symlink planted at <home>/cheapshot-masked is refused before any sweep, so
     /// old files in the folder it points at survive and nothing is written or allowed.
     func testPlantedSymlinkForTheDefaultFolderIsRefused() async throws {
         let fx = try makeFixture(lines: ["call " + Self.fakePhone])
@@ -459,14 +459,17 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(fixed.code, 0, fixed.err)
     }
 
-    /// CS-18: a $TMPDIR that does not exist yet is created, as before ensurePrivateDir, and the
-    /// default folder inside it still ends up 0700.
-    func testMissingTmpdirIsCreated() async throws {
+    /// CHE-916: the default folder is <home>/cheapshot-masked (0700), never $TMPDIR, which a
+    /// sandboxed agent can write.
+    func testDefaultFolderIsInTheHomeNotTmpdir() async throws {
         let fx = try makeFixture(lines: ["call " + Self.fakePhone])
-        let missing = tmp.appendingPathComponent("not-yet/deeper")
-        let r = await run(["mask", fx.url.path], tmpdir: missing.path)
+        let agentTmp = tmp.appendingPathComponent("agent-tmp")
+        let r = await run(["mask", fx.url.path], tmpdir: agentTmp.path)
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertEqual(mode(missing.appendingPathComponent("cheapshot-masked").path), 0o700)
+        let line = try XCTUnwrap(r.out.split(separator: "\n").first { $0.hasPrefix("masked: ") })
+        XCTAssertTrue(String(line).hasPrefix("masked: " + tmp.appendingPathComponent("cheapshot-masked").path + "/"), String(line))
+        XCTAssertEqual(mode(tmp.appendingPathComponent("cheapshot-masked").path), 0o700)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: agentTmp.appendingPathComponent("cheapshot-masked").path))
     }
 
     func testUsageErrors() async throws {
@@ -550,7 +553,7 @@ extension MaskTests {
 
     var allowURL: URL { tmp.appendingPathComponent("grants/allow") }
 
-    /// Files mask's default output folder holds ($TMPDIR/cheapshot-masked), empty if it does not exist.
+    /// Files mask's default output folder holds (<home>/cheapshot-masked), empty if it does not exist.
     func defaultMaskFolderContents() -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: tmp.appendingPathComponent("cheapshot-masked").path)) ?? []
     }

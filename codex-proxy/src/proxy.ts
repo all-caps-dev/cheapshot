@@ -86,12 +86,14 @@ function cheapshotBin(): string {
 }
 
 /**
- * Runs `cheapshot --json --session codex-proxy <file>` and returns the redacted text, or throws
+ * Runs `cheapshot --json --session codex-proxy -- <file>` and returns the redacted text, or throws
  * Refused. The session tag lets `cheapshot --ledger --by-session` show this proxy's reads apart.
+ * The `--` ends cheapshot's option parsing, so a path like `--clipboard` or `--newest` is read as
+ * a file, never a flag (the MCP server does the same, #290).
  */
 export const cheapshotOcr: Ocr = (file, signal) =>
   new Promise((resolve, reject) => {
-    execFile(cheapshotBin(), ['--json', '--session', 'codex-proxy', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
+    execFile(cheapshotBin(), ['--json', '--session', 'codex-proxy', '--', file], { maxBuffer: 64 * 1024 * 1024, signal }, (err, stdout) => {
       if (signal?.aborted) {
         const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))

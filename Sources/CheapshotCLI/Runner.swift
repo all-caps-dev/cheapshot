@@ -756,21 +756,28 @@ public enum CLI {
 
     // MARK: - mask
 
-    /// Where a mask goes when --out is not given: $TMPDIR/cheapshot-masked/<name>-masked-<time>-<rand>.png.
+    /// Where a mask goes when --out is not given: <home>/cheapshot-masked/<name>-masked-<time>-<rand>.png,
+    /// home being the ledger's folder ($CHEAPSHOT_HOME, else ~/Library/Application Support/cheapshot).
     /// Never next to the source, so a screenshot folder does not fill with copies, and never the
-    /// source itself.
+    /// source itself. CHE-916: it was $TMPDIR/cheapshot-masked, which a sandboxed agent shell can
+    /// write, so it could swap the copy around the ticket check. The folder keeps its name, which
+    /// the Read hook matches on (`*/cheapshot-masked/*`).
     static func defaultMaskURL(for path: String, _ io: CLIIO) -> URL {
-        scratchURL(for: path, folder: "cheapshot-masked", tag: "masked", io)
+        Ledger.resolveURL(environment: io.environment, home: io.home)
+            .deletingLastPathComponent()
+            .appendingPathComponent("cheapshot-masked", isDirectory: true)
+            .appendingPathComponent(copyName(for: path, tag: "masked"))
     }
 
     /// Mask runs sweep the default folder of copies older than this before writing a new one
     /// (CS-18): an hour covers the five-minute allow window several times over, and keeps
-    /// $TMPDIR/cheapshot-masked from filling with copies no entry will ever use again.
+    /// <home>/cheapshot-masked from filling with copies no entry will ever use again.
     static let maskSweepAge: TimeInterval = 3600
 
-    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png: the masked copy. The stripped copy
-    /// `allow` writes for an image (NOV-117) is named the same way but lives in
-    /// `allowedCopyFolder` (PR #327 Astra review).
+    /// $TMPDIR/<folder>/<name>-<tag>-<time>-<rand>.png. Nothing writes here any more: the masked
+    /// copy moved to the cheapshot home (`defaultMaskURL`, CHE-916), and the stripped copy `allow`
+    /// writes for an image (NOV-117) lives in `allowedCopyFolder` (PR #327 Astra review); both use
+    /// `copyName`. Kept for ScratchPathTests.
     static func scratchURL(for path: String, folder: String, tag: String, _ io: CLIIO) -> URL {
         let tmp = io.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
         return URL(fileURLWithPath: tmp).appendingPathComponent(folder).appendingPathComponent(copyName(for: path, tag: tag))
@@ -832,13 +839,14 @@ public enum CLI {
     static func writeMaskedCopy(_ encode: () throws -> Data, to dest: URL, explicitOut: Bool) -> Result<String, MaskFailure> {
         // CS-18: the default folder's stale copies go before a new one lands. Only that folder
         // is ever swept; an explicit --out directory is the caller's, and is left alone.
-        // ensurePrivateDir first: a symlink planted at $TMPDIR/cheapshot-masked (or a folder
+        // ensurePrivateDir first: a symlink planted at <home>/cheapshot-masked (or a folder
         // another user owns) is refused, so the sweep can never list and delete files elsewhere.
         let dir = dest.deletingLastPathComponent()
         if !explicitOut {
-            // ensurePrivateDir makes only the last folder; a missing $TMPDIR is created first, as
-            // the old createDirectory(withIntermediateDirectories:) call did.
-            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // ensurePrivateDir makes only the last folder; a missing cheapshot home is created
+            // first (mode 0700, as the ledger's folder is on a first run).
+            try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
             if let why = ensurePrivateDir(dir) { return .failure(MaskFailure(message: why)) }
             sweepStale(in: dir, olderThan: maskSweepAge)
         }

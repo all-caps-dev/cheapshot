@@ -234,6 +234,8 @@ Follow-up cards to file, in this order:
 4. Failures 4 and 5 are already tracked by CHE-393 and are not fixed here:
    `OCRBandingTests.testPage1440x9640` (`Tests/CheapshotCoreTests/OCRBandingTests.swift:232`) and
    `OCRBandingTests.testMaskPage1440x9640` (`Tests/CheapshotCoreTests/OCRBandingTests.swift:338`),
-   both on `BandingFixtures.specs[2]`. Fix them with CHE-393.
-5. Done when a scheduled or dispatched ios-core run passes all five. Until then the daily run
-   stays red, as the workflow says (`.github/workflows/ios-core.yml:9-11`).
+   both on `BandingFixtures.specs[2]`. CHE-393 (PR #386) skips both on the iOS Simulator with
+   `XCTSkip` (`OCRBandingTests.simulatorSkips`); macOS still runs them on every PR. They are
+   skipped there, not fixed, and the 1440x9640 page is not verified on iOS.
+5. Done when a scheduled or dispatched ios-core run passes failures 1 to 3 and skips 4 and 5.
+   Until then the daily run stays red, as the workflow says (`.github/workflows/ios-core.yml:9-11`).

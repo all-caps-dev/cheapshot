@@ -15,7 +15,7 @@
       "name": "cheapshot-paste",
       "source": "./paste-plugin",
       "description": "Pasted images reach the model as cheapshot's on-device OCR text, secrets redacted, instead of pixels. A hooks module that drops the prompt and resubmits it as text; type #pixels to send the image itself. Needs the cheapshot binary; the cheapshot plugin is recommended beside it.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     }
   ]
 }

@@ -3,11 +3,14 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 hooks="$here/../hooks"
-root=$(mktemp -d)
+# CHE-920: the cheapshot home lives in this root, and the hook refuses one under /tmp (mktemp's
+# default on Linux), so it is made in /var/tmp.
+root=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "${root:?}"' EXIT
-export TMPDIR="$root" CHEAPSHOT_HOME="$root/config" FAKE_LOG="$root/calls" CHEAPSHOT_NO_WARM=1
+# CHE-920: the cheapshot home must sit outside $TMPDIR, as it does for real.
+export TMPDIR="$root/tmp" CHEAPSHOT_HOME="$root/config" FAKE_LOG="$root/calls" CHEAPSHOT_NO_WARM=1
 unset CHEAPSHOT_RULES CHEAPSHOT_NO_PIXELS CHEAPSHOT_PASSTHROUGH
-mkdir "$CHEAPSHOT_HOME"
+mkdir "$TMPDIR" "$CHEAPSHOT_HOME"
 cp "$hooks/warm-up.png" "$root/shot.png"
 printf '%s\n' '{"version":2,"Rules":[{"name":"acme","pattern":"acme-[0-9]{6}"}]}' > "$CHEAPSHOT_HOME/rules.json"
 if [ -n "${PIXELS_BIN:-}" ]; then
@@ -71,7 +74,7 @@ EOF
   PATH="$root/bin:$PATH"
 fi
 export PATH
-stamp="$root/cheapshot-$(id -u)/pixels.s1"
+stamp="$TMPDIR/cheapshot-$(id -u)/pixels.s1"
 start_session() { echo '{"session_id":"s1"}' | ${HOOK_SH:-sh} "$hooks/cheapshot-warm.sh" session; }
 submit() {
   jq -cn --arg cwd "$root" --arg p "$1" --arg s "${2:-s1}" '{cwd:$cwd,session_id:$s,prompt:$p,other:"#pixels shot.png"}' |
@@ -131,7 +134,7 @@ check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
 echo 'ok  one checked view, then denied'
 if [ -z "${PIXELS_BIN:-}" ]; then
   grep -Fx "prompt-pixels --cwd $root --session s1 --tool Read" "$FAKE_LOG" >/dev/null
-  grep -Fx "mask --redeem $copy --via read_hook --session s1" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $copy --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
   test "$(grep -cx 'masked read_hook s1' "$FAKE_LOG")" = 1
   if grep -Eq '^allow |--note-passthrough' "$FAKE_LOG"; then exit 1; fi
   out=$(FAKE_NO_PIXELS=1 read_copy "$copy")
@@ -142,7 +145,7 @@ else
   unbound=$(printf '#pixels shot.png' | cheapshot prompt-pixels --cwd "$root" --tool Read | jq -er '.images[0].masked')
   no_session "$unbound"
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="allow"'
-  grep -Fx "mask --redeem $unbound --via read_hook --session s1" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $unbound --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="deny"'
   echo 'ok  unbound ticket survives missing session and works once for s1'
 fi
@@ -227,7 +230,7 @@ hinted() { check "$(read_copy "$1")" '.systemMessage|contains("#pixels to show t
 reset_prompt() { test -z "$(submit 'ordinary')"; }
 no_binding() {
   test -z "$(submit '#pixels')"
-  test "$(cat "$root/prompt")" = '#pixels'
+  test "$(cat "$TMPDIR/prompt")" = '#pixels'
 }
 reset_prompt
 hinted "$root/shot.png"
@@ -251,15 +254,15 @@ if [ -n "${PIXELS_BIN:-}" ]; then
   check "$out" '.systemMessage|contains("cheapshot allow")'
   exit 0
 fi
-test "$(cat "$root/prompt")" = "#pixels raw
+test "$(cat "$TMPDIR/prompt")" = "#pixels raw
 [Attached image \"Read\" is saved at: $shot]"
 hinted "$shot"
 submit '#pixels shot.png' >/dev/null
-test "$(cat "$root/prompt")" = '#pixels shot.png'
+test "$(cat "$TMPDIR/prompt")" = '#pixels shot.png'
 no_binding
 hinted "$shot"
 submit '#pixels [Image #1]' >/dev/null
-test "$(cat "$root/prompt")" = '#pixels [Image #1]'
+test "$(cat "$TMPDIR/prompt")" = '#pixels [Image #1]'
 no_binding
 echo 'ok  raw stays raw, explicit paths and pastes stay unchanged and reset the batch'
 : > "${stamp%/*}/pixels.s2"
@@ -274,7 +277,7 @@ start=$(date +%s)
 test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
 elapsed=$(( $(date +%s) - start ))
 test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
-test "$(cat "$root/prompt")" = '#pixels'
+test "$(cat "$TMPDIR/prompt")" = '#pixels'
 check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing ")'
 no_binding
 echo 'ok  stalled hash leaves the reference available for one successful retry'
@@ -285,7 +288,7 @@ cat > "$root/slow/shasum" <<'EOF'
 exec /usr/bin/shasum "$@"
 EOF
 test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
-test "$(cat "$root/prompt")" = '#pixels'
+test "$(cat "$TMPDIR/prompt")" = '#pixels'
 echo 'ok  a reference invalidated during hashing cannot bind'
 reset_prompt
 hinted "$shot"
@@ -331,7 +334,7 @@ for n in a b c d e f; do
 done
 for failure in fail empty malformed; do
   test -z "$(FAKE_PAGE="$failure" submit '#pixels')"
-  test "$(grep -c '^\[Attached image ' "$root/prompt")" = 4
+  test "$(grep -c '^\[Attached image ' "$TMPDIR/prompt")" = 4
   echo "ok  $failure reply leaves the newest four in the queue"
 done
 check "$(FAKE_PAGE=timeout submit '#pixels')" '.systemMessage | contains("4 could not be shown.") and contains("6 remaining.")'
@@ -339,13 +342,13 @@ echo 'ok  all masking timeouts leave the page available'
 out=$(submit '#pixels')
 check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, e.png, d.png, c.png (4 of 6). Type #pixels again for the next 4. 2 remaining.")) and
   (.hookSpecificOutput.additionalContext | (test("/[a-f]\\.png|#pixels again")|not))'
-test "$(grep -c '^\[Attached image ' "$root/prompt")" = 4
+test "$(grep -c '^\[Attached image ' "$TMPDIR/prompt")" = 4
 echo 'ok  newest four listed in order with accurate remaining count'
 copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?<path>/[^\\n]*?\\.png)").path')
 check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="allow"'
 out=$(submit '#pixels')
 check "$out" '(.systemMessage|startswith("cheapshot: showing b.png, a.png\n") and (contains("again")|not))'
-test "$(grep -c '^\[Attached image ' "$root/prompt")" = 2
+test "$(grep -c '^\[Attached image ' "$TMPDIR/prompt")" = 2
 no_binding
 echo 'ok  masked Read preserves next page, queue is consumed exactly once'
 for n in a b c d e f; do hinted "$root/$n.png"; done

@@ -38,7 +38,7 @@ public enum Output {
           cheapshot mask [--out <f.png>] <image>  write a copy with every redacted or low-confidence
                                            line painted black, allow only that copy (5 minutes),
                                            print its path. The copy, default or --out, is mode 0600.
-                                           Default folder: $TMPDIR/cheapshot-masked/; each run without
+                                           Default folder: <cheapshot home>/cheapshot-masked/; each run without
                                            --out deletes copies there older than 1 hour. Every line of
                                            a hit over several lines is painted (a custom rule over 3+
                                            lines, a secret split by a blank OCR line or a line under
@@ -61,9 +61,10 @@ public enum Output {
                                            writes the image, unchanged since it was listed, as a
                                            0600 PNG with no metadata. CHEAPSHOT_NO_ORIGINALS=1 turns
                                            #originals off
-          cheapshot mask --redeem <path> [--via <how>] [--session <id>]  plumbing for the plugin's
-                                           view hooks: use the ticket for <path> once, print its
-                                           masked copy's path and write one passthrough ledger line;
+          cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]  plumbing for the
+                                           plugin's view hooks: use the ticket for <path> once, print
+                                           its masked copy's path (with --sha256, the ticket's SHA-256
+                                           of it on a second line) and write one passthrough ledger line;
                                            exit 1 with no ticket. A terminal `cheapshot mask` writes
                                            a ticket too
 

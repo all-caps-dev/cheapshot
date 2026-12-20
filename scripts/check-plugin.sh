@@ -107,8 +107,9 @@ done
 if grep -nE 'run in Bash: cheapshot mask|run `cheapshot mask <path>` from Bash|agent can run `cheapshot mask`' "$skill" site/src/content/docs/*.md site/src/content/docs/introduction.mdx; then
   echo "the model must ask for #pixels"; exit 1
 fi
-awk '/^## / { unreleased = ($0 == "## Unreleased"); changed = 0 }
-     /^### / { changed = unreleased && ($0 == "### Changed") }
+# The entry shipped in 0.7.2: look under that section's Changed, before and after it is dated.
+awk '/^## / { inrel = ($0 == "## Unreleased" || $0 ~ /^## 0[.]7[.]2 [(]/); changed = 0 }
+     /^### / { changed = inrel && ($0 == "### Changed") }
      changed && /Claude Code plugin 0[.]2[.]0/ && /#pixels/ && /CHE-836/ { found=1 }
      END { exit !found }' CHANGELOG.md || { echo "missing #pixels Changed entry"; exit 1; }
 echo "ok: #pixels docs and changelog"

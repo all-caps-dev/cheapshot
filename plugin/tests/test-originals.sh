@@ -6,11 +6,12 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 hooks="$here/../hooks"
-root=$(mktemp -d)
+# CHE-920: read-copies must live outside both /tmp and the hook's TMPDIR.
+root=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "${root:?}"' EXIT
-export TMPDIR="$root" CHEAPSHOT_HOME="$root/config" FAKE_LOG="$root/calls" CHEAPSHOT_NO_WARM=1
+export TMPDIR="$root/tmp" CHEAPSHOT_HOME="$root/config" FAKE_LOG="$root/calls" CHEAPSHOT_NO_WARM=1
 unset CHEAPSHOT_RULES CHEAPSHOT_NO_PIXELS CHEAPSHOT_PASSTHROUGH CHEAPSHOT_NO_ORIGINALS CHEAPSHOT_STRICT
-mkdir "$CHEAPSHOT_HOME" "$root/bin"
+mkdir "$TMPDIR" "$CHEAPSHOT_HOME" "$root/bin"
 cp "$hooks/warm-up.png" "$root/shot.png"
 cp "$hooks/warm-up.png" "$root/menu.png"
 export FAKE_BIN="$here/fake-bin/cheapshot"

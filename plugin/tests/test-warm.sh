@@ -374,7 +374,7 @@ cat > "$ROOT/slowhelp/cheapshot" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "${1:-}" in
-  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; exit 0 ;;
+  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; echo 'cheapshot mask --redeem <path> [--sha256]'; exit 0 ;;
 esac
 exit 0
 STUB
@@ -399,6 +399,12 @@ cp "$ROOT/slowhelp/cheapshot" "$ROOT/wholesleep/cheapshot"
 fresh
 BIN="$ROOT/wholesleep" run session "$(session)" HELP_SLEEP=1
 [ -f "$(marker)" ] && pass "whole-second sleep: marker written" || fail "whole-second sleep: no marker"
+# CHE-916: a binary whose --help shows prompt-pixels but not the --sha256 redeem gets no marker,
+# so #pixels stays off rather than masking and then having every view refused.
+fresh
+BIN="$fake" run session "$(session)" FAKE_NO_SHA256=1
+settle
+[ ! -e "$(marker)" ] && pass "CHE-916: a binary without --sha256 gets no #pixels marker" || fail "CHE-916: marker written for a binary without --sha256"
 # Both switches keep the marker on purpose (it names the #pixels handler, D1) and start no warm-up.
 for sw in CHEAPSHOT_PASSTHROUGH=1 CHEAPSHOT_NO_WARM=1; do
   fresh
