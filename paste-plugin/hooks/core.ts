@@ -1750,6 +1750,19 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
 }
 
 /**
+ * Show just the typed prefix of a replacement. Use the last Image #1 header
+ * in case the person quoted an earlier paste. neutralise escapes headers in
+ * the OCR itself. Image #1 can be empty even when a later image has text.
+ */
+export function visiblePaste(text: string): string {
+  const first = /(?:^|\n\n)\[Image #1(?: \([^()\n]*\))?[:,] /g
+  let start: number | undefined
+  for (const match of text.matchAll(first)) start = match.index
+  if (start === undefined || !text.includes(', read on device by cheapshot: OCR text, ', start)) return text
+  return text.slice(0, start) || '[Image read as text by cheapshot]'
+}
+
+/**
  * OCR lines that look like this mod's own delimiters or requests (an image of a
  * `[end of Image #1]` line, a `[cheapshot: ...]` notice, a request to repeat a line) get a
  * backslash in front, so text inside an image cannot close its block or pose as the mod.

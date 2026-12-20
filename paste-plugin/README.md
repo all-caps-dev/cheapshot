@@ -45,7 +45,7 @@ To try it for one session with nothing installed, from a clone of this repositor
 claude --plugin-dir paste-plugin
 ```
 
-Paste a screenshot with some text in it and ask: "Did you get an image block or text? Quote what it says." The model should say it got text and quote the OCR, and a line shows the tokens saved.
+Paste a screenshot with some text in it and ask: "Did you get an image block or text? Quote what it says." In the terminal and the desktop Code tab, your message should show just your question. The model should say it got text and quote the OCR. By default, its reply also shows the tokens saved.
 
 ## Where it works
 
@@ -64,7 +64,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
 2. Writes them to a private temp folder (`mktemp -d`, mode 0700; each file created 0600 before the bytes go in).
 3. Runs cheapshot once over all of them, as an argv array (no shell), under `/usr/bin/lockf` so only one cheapshot runs at a time across sessions, and waits up to 5 s for it (see "Cold paste"). An image that reads empty is read once more, which can wait up to 5 s again, so a paste can wait about 10 s in all.
 4. Deletes the temp folder.
-5. Builds the new prompt: what you typed, then one block per image, then a layout block per image and one closing note by level:
+5. Builds the text the model reads. Your words come first, followed by each image's OCR and layout, then any notes for the model. An OCR block looks like this:
    ```
    [Image #1 (shot.png), read on device by cheapshot: OCR text, 1 secret redacted]
    Error: build failed
@@ -72,6 +72,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
    [end of Image #1]
    ```
 6. Drops the original prompt and resubmits the new text as your words (`asUser`). The drop reason and a toast carry one line, tokens and redactions first, such as `cheapshot -72% (979→272 tok), 0 secrets`.
+7. When an image reads as text, the [`UserMessage` display hook](https://code.claude.com/docs/en/plugins/mods/reference#render-sites) shows only what you typed in the terminal and the desktop Code tab. If you pasted without typing, it shows `[Image read as text by cheapshot]`. The model still receives the full redacted text, layout and notes.
 
 Why drop and resubmit: the engine owns a prompt's attachment list, so a hook cannot remove an image or put a different one in. The only way to keep the pixels away from the model is to stop that prompt and send a text-only one. The new text is built completely before anything is dropped. If the resubmit is refused, the plugin puts only your typed words back in the prompt box (no OCR text and no note, so nothing there can carry a live `#pixels` or `#cheapshot-allow`) and asks you to paste the image again; where there is no box (an SDK host such as T3), the toast says to paste again.
 
@@ -215,7 +216,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 ## Trade-offs
 
 - **The transcript names the plugin as sender.** The model reads the resubmitted prompt as yours, but its origin is the plugin's for every other hook, so hooks that act only on typed prompts skip it.
-- **Your typed line appears twice in history:** the dropped original, then the resubmitted text with the OCR blocks.
+- **History keeps the OCR.** Your typed line appears twice in history, once in the dropped original and once in the replacement. The display hook changes only how Claude Code draws the replacement. The stored message still includes the OCR, layout and notes. Hosts that draw their own transcript can show the full text.
 - **`@file` mentions are not expanded** in a plugin's prompt. A prompt that pastes an image and also `@`-mentions a file loses the mention's expansion.
 - **Ledger:** at every level each first OCR run passes `--via auto_ocr`, so `cheapshot --ledger` counts it as a real saving (the image never went to the model). If an older binary refuses the value, the plugin holds the prompt back immediately. The empty-read retry and the warm-up runs write no line (`--no-ledger`). Not covered: at 00, when every image in a paste is a photo and goes as pixels, the first run's line still counts a saving that did not happen.
 
@@ -236,7 +237,7 @@ claude plugin test paste-plugin
 | --- | --- |
 | `.claude-plugin/plugin.json` | manifest |
 | `hooks/hooks.json` | names the hooks module |
-| `hooks/register.ts` | wires the engine's `$` into the handler; its `.catch` holds back a prompt with attachments |
+| `hooks/register.ts` | connects the handler to Claude Code, holds back attachments on hook failure and shortens the displayed paste |
 | `hooks/core.ts` | the logic, with every outside call injected so tests can fake it |
 | `tests/cheapshot-paste.test.ts` | engine tests through the test kit's `$`, and core tests with a fake media reader (the kit cannot answer `$.prompt.media`) |
 

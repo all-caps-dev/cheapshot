@@ -2171,14 +2171,38 @@ describe('layout', () => {
   })
 
   for (const mode of ['none', 'hardened']) {
-    test(`end to end (${mode === 'none' ? 'normal' : 'hardened'}): the layout block follows the OCR block, size from the PNG header`, async () => {
+    test(`end to end (${mode === 'none' ? 'normal' : 'hardened'}): only the model sees the OCR, layout and notes`, async ($, on) => {
       const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode })
       h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
-      await createHandler(h.deps)(submitted({ text: 'oof check this dek', attachments: [IMAGE] }), bottom().next)
-      const text = bodyOf(h.submits[0]?.text ?? '')
+      const b = bottom()
+      const question = mode === 'none' ? 'oof check this dek' : ''
+      const result = await createHandler(h.deps)(submitted({ text: question, attachments: [IMAGE] }), b.next)
+      expect(result.drop).toBeDefined()
+      expect(b.entered).toHaveLength(0)
+      expect(h.submits).toHaveLength(1)
+      const sent = h.submits[0]!
+      expect(sent).toEqual({ text: sent.text, asUser: true })
+      expect(sent.text).not.toContain(PNG_1200x600)
+      expect(sent.text).toContain('Centred Headline Here\nA shifted dek sits left')
+      expect(sent.text).toContain(REPEAT_LINE_REQUEST)
+      const text = bodyOf(sent.text)
       expect(text).toContain('[end of Image #1]\n' + SHIFTED_LAYOUT)
       expect(h.runs.some(a => a[0] === '/usr/bin/sips')).toBe(false)
       expect(text.endsWith(ASK_FIRST_NOTE)).toBe(true)
+
+      const shown: string[] = []
+      on('ui.render', { component: 'UserMessage' }, (_$, e, next) => {
+        shown.push(e.props.text)
+        return next(e)
+      })
+      for (const surface of ['terminal', 'desktop'] as const) {
+        await $.ui.render({
+          component: 'UserMessage', surface, requestId: surface,
+          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded: true },
+        })
+      }
+      const visible = question || '[Image read as text by cheapshot]'
+      expect(shown).toEqual([visible, visible])
     })
   }
 
