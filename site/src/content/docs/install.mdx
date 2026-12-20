@@ -5,9 +5,10 @@ description: Set up cheapshot in the Claude desktop app or in Claude Code in the
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-cheapshot has two parts: a small program that reads images on your Mac, and a
-Claude Code plugin that uses it. Set them up once and they work in both the
-Claude desktop app and the terminal.
+cheapshot reads screenshots on your Mac. The setup below installs two Claude
+Code plugins: `cheapshot` reads files you name by path, and `cheapshot-paste`
+reads screenshots you paste or drag into a prompt. Both work in the terminal
+and in a local session in the Claude desktop app's **Code** tab.
 
 ## Requirements
 
@@ -39,15 +40,15 @@ The setup installs three tools:
 <Tabs syncKey="claude-app">
 <TabItem label="Desktop app">
 
-:::note
-In the desktop app, cheapshot works only in the **Code** tab. "In the Claude
-Desktop app, Claude Code is the **Code** tab"
-([Claude Code docs](https://code.claude.com/docs/en/desktop)), and cheapshot is
-a Claude Code plugin. Use the **Code** tab, not Chat or Cowork.
+:::caution
+Don't paste or drag a screenshot into the desktop app's **Chat** tab, claude.ai
+or the mobile app. They don't run local hooks, so Claude gets the original
+image, secrets included. Save the screenshot as a file and give Claude its
+path in a local **Code** session, as in [Try it](#try-it).
 :::
 
-You need Terminal only for steps 2 to 4. After that, you can stay in the
-desktop app.
+You can install both plugins in the app. Use Terminal to install the tools
+in step 2.
 
 <Steps>
 
@@ -86,58 +87,29 @@ desktop app.
    cheapshot warm
    ```
 
-3. Install the `claude` command.
+3. Add the plugins in the desktop app.
 
-   The desktop app only lists plugins from sources you have already added. You
-   need the `claude` command to add cheapshot's source. Skip this step if
-   `claude` is already installed.
+   In the **Code** tab, click **+** next to the prompt box, then **Plugins →
+   Add marketplace**. Enter `all-caps-dev/cheapshot`. If you already added
+   this marketplace, skip straight to **Add plugin**.
 
-   ```bash
-   brew install --cask claude-code
-   ```
-
-4. Add the plugin.
-
-   The first command adds cheapshot as a plugin source. The second installs
-   the plugin.
+   Choose **Add plugin**, pick `cheapshot` and select **User** scope. Then
+   choose **Add plugin** again, pick `cheapshot-paste` and select **User**
+   scope. If `cheapshot-paste` isn't listed and you have the `claude` command,
+   refresh the marketplace in Terminal and try again.
 
    ```bash
-   claude plugin marketplace add all-caps-dev/cheapshot
+   claude plugin marketplace update all-caps-dev
    ```
 
-   ```bash
-   claude plugin install cheapshot@all-caps-dev
-   ```
+4. Quit the desktop app with **Command-Q** and reopen it.
 
-   Check that it worked. The list shows `cheapshot@all-caps-dev` as enabled.
-
-   ```bash
-   claude plugin list
-   ```
-
-   The desktop app and the `claude` command share their settings, so the plugin
-   is now in the app too. You can see it under **+ → Add plugins** (or
-   **Plugins → Manage plugins**).
-   ([Official guide](https://code.claude.com/docs/en/plugins/install).)
-
-5. Quit and reopen the desktop app, if it was open.
-
-   If the app was running while you installed the tools, quit it
-   (**Command-Q**) and open it again so it finds them.
-
-6. Start a new session in the app.
+5. Start a new local session.
 
    Open the **Code** tab and start a new session. Under the prompt box, choose
-   the top entry in the **Local** group, then your folder. A session that was
-   already open does not have the plugin yet.
+   the top entry in the **Local** group, then your folder.
 
 </Steps>
-
-:::caution
-Don't drag or paste a screenshot into the desktop app's chat. Claude gets the
-image as it is, secrets included, and cheapshot never sees it. Save the image
-as a file and give Claude its path, as in [Try it](#try-it).
-:::
 
 Now [try it](#try-it).
 
@@ -188,7 +160,7 @@ Now [try it](#try-it).
    cheapshot warm
    ```
 
-3. Add the plugin.
+3. Add the marketplace and install the plugins.
 
    ```bash
    claude plugin marketplace add all-caps-dev/cheapshot
@@ -198,7 +170,18 @@ Now [try it](#try-it).
    claude plugin install cheapshot@all-caps-dev
    ```
 
-   Check that it worked. The list shows `cheapshot@all-caps-dev` as enabled.
+   ```bash
+   claude plugin install cheapshot-paste@all-caps-dev --scope user
+   ```
+
+   If the marketplace doesn't list `cheapshot-paste`, refresh it and try again.
+
+   ```bash
+   claude plugin marketplace update all-caps-dev
+   ```
+
+   Check that the list shows `cheapshot@all-caps-dev` and
+   `cheapshot-paste@all-caps-dev` as enabled.
 
    ```bash
    claude plugin list
@@ -219,10 +202,16 @@ of step 3.
 /plugin install cheapshot@all-caps-dev
 ```
 
+```text
+/plugin install cheapshot-paste@all-caps-dev
+```
+
 </TabItem>
 </Tabs>
 
 ## Try it
+
+### Read a file by path
 
 1. Select a screenshot in Finder and press **Option-Command-C** to copy its
    path.
@@ -259,28 +248,52 @@ If Claude describes the picture, or quotes the words with none of those signs,
 Claude saw the image itself. Check these:
 
 1. You started a new session after installing the plugin.
-2. You typed the path. An attached image skips cheapshot.
-3. `claude plugin list` shows `cheapshot@all-caps-dev` as enabled.
+2. You pasted the file path and left the image unattached.
+3. The **Plugins** menu or `claude plugin list` shows `cheapshot` as enabled.
 4. You quit and reopened the desktop app after installing the tools.
 
-:::caution
-Give Claude the path. An image you paste, drag, or attach goes to Claude as it
-is, before cheapshot can read it. This holds in the desktop app, the terminal
-and [T3 Code](/cheapshot/t3-code/#attached-images). Save the image as a file
-and give Claude its path.
-:::
-
-When Claude needs to see the picture, send
+After a Read, you can show Claude the picture. Send
 [`#pixels`](/cheapshot/claude-code/#masked-images) as your next message. Claude
 gets a copy with the secrets covered. After several screenshots, the terminal's savings
 line names the two newest and counts the rest, such as
 `#pixels to show the agent shot.png, a.png +2`.
 
-Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/).
+### Paste or drag a screenshot
+
+Setup installed `cheapshot-paste`, so this works in a new session. If you
+skipped it or turned it off, Claude gets the original image, secrets included;
+[use a file path](#read-a-file-by-path) instead.
+
+In the terminal or a local **Code** session, paste or drag a screenshot with
+no sensitive information into the prompt and ask "What does this say?"
+Claude gets the redacted text, layout hints and notes in place of the image.
+
+By default, `cheapshot-paste` 0.1.2 shows just what you typed and one line
+with the token savings and redaction count. Here's a paste with one redaction.
+
+```text
+What does this say?
+cheapshot -63% (198→72 tok), 1 secret redacted
+```
+
+If one screenshot in the paste wasn't sent (still warming up, or no text
+found), the line ends with `, 1 image NOT sent`.
+
+Your local session history keeps the full text, including the parts hidden
+from your message. Press **Ctrl+O** in the terminal to see what Claude got.
+The desktop **Code** tab can't expand the message.
+
+:::caution
+Typing `#pixels` in the same prompt as a [pasted image](/cheapshot/claude-code/#pasted-images)
+sends the original image unmasked. For a masked copy, [give Claude the file
+path](#read-a-file-by-path) and send `#pixels` on its own after the Read.
+:::
+
+Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/#attached-images).
 
 ## Update
 
-Update the plugin first, then the program, in Terminal:
+In Terminal, update the marketplace and both plugins, then the program.
 
 ```bash
 claude plugin marketplace update all-caps-dev
@@ -291,11 +304,15 @@ claude plugin update cheapshot@all-caps-dev
 ```
 
 ```bash
+claude plugin update cheapshot-paste@all-caps-dev
+```
+
+```bash
 brew upgrade all-caps-dev/tap/cheapshot
 ```
 
-Start a new session after updating. `#pixels` needs plugin 0.2.1 and cheapshot
-0.7.2 or later.
+Start a new session after updating. Masked copies need the `cheapshot`
+plugin 0.2.1 and cheapshot 0.7.2 or later.
 
 ## Ask your agent
 

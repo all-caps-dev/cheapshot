@@ -4,9 +4,22 @@
 
 import type { Register } from 'claude-code'
 
-import { attachmentShapedCount, createHandler, hasNoBox, heldBack, heldWords, isPersonOrigin, notSentNotice, warmIfStale } from './core'
+import { attachmentShapedCount, createHandler, hasNoBox, heldBack, heldWords, isPersonOrigin, notSentNotice, visiblePaste, warmIfStale } from './core'
 
 export const register: Register = on => {
+  // UserMessage rewrites only the displayed row. Keep the model's text and
+  // the original drop decision independent of the surface drawing it.
+  // The terminal's ctrl+o view (isExpanded) shows the full text, so the person
+  // can still read what the model got. Other surfaces have no ctrl+o and may
+  // report every row expanded, so they keep the compact row.
+  on('ui.render', { component: 'UserMessage' }, (_$, e, next) => {
+    const { origin, text, isExpanded } = e.props
+    if (origin.kind !== 'plugin' || origin.name !== 'cheapshot-paste') return next(e)
+    if (isExpanded && e.surface === 'terminal') return next(e)
+    const visible = visiblePaste(text)
+    return visible === text ? next(e) : next({ ...e, props: { ...e.props, text: visible } })
+  })
+
   // Warm macOS Vision at session start so the first paste does not hit the
   // ~13 s cold start. Started and not awaited: session start never waits on
   // it, and warmUp never rejects, so it cannot fail the session.

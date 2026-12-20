@@ -257,15 +257,15 @@ cheapshot --via cli shot.png
 | `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
 | `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
 | `cli` | a person, or a script that wants its runs told apart |
-| `auto_ocr` | a prompt hook that read a file the prompt names by path, so the file's pixels never went to the model |
+| `auto_ocr` | a hook that reads a file named by path or replaces a pasted image with text, as [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images) does |
 
 Any other value, or none after the flag, is a usage error (exit 2). `--via` is refused with
 `--ledger` and `--list-rules`, which write no line. A run without it writes no `via` key, so
 every older line still decodes and reads as unknown.
 
-`prompt_hook` is kept apart because the pixels of a pasted image have already gone to the
-model; the text beside them saves nothing. `auto_ocr` is not: the hook read a file named in the
-prompt instead of sending it, so its line counts as a real saving, like `read_hook`. `--ledger --json` therefore carries the split:
+With `prompt_hook`, the model gets both the image and the text, so the text
+saves nothing. With `auto_ocr`, the text replaces the image, so the ledger
+counts a real saving, as it does for `read_hook`. `--ledger --json` carries the split:
 
 - `saved_real`: `saved` over every line not marked `prompt_hook`, unknown included.
 - `saved_alongside`: `saved` over the `prompt_hook` lines. The two add up to `saved`.
