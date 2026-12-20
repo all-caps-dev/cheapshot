@@ -6,6 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Added
 
+- `scripts/selfcheck/selfcheck.mjs`: one command that compares every installed cheapshot piece (Claude Code plugins, `--plugin-dir` copies, the Antigravity plugin, the Codex image guard, proxy clones, the binary, the cheapshot-mcp pin) with the checkout it runs from, then runs the paste plugin and `#pixels` hook tests and, with `--live`, the Codex and agy checks with a synthetic fake-key image. One PASS/FAIL table; a stale piece fails with its fix command ([README](scripts/selfcheck/README.md)).
 - Generate an `agy` launcher that runs Antigravity through cheapshot's ACP proxy (CHE-927). The [setup guide](agy-proxy/clients.md) covers T3 Code, Zed and JetBrains. Start each T3 thread with text only because its title request can send the first message's attachments outside the proxy.
 ### Changed
 
