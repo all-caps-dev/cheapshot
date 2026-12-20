@@ -2,6 +2,12 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
+## Unreleased
+
+### Added
+
+- Generate an `agy` launcher that runs Antigravity through cheapshot's ACP proxy (CHE-927). The [setup guide](agy-proxy/clients.md) covers T3 Code, Zed and JetBrains. Start each T3 thread with text only because its title request can send the first message's attachments outside the proxy.
+
 ## 0.7.2 (2026-12-20)
 
 ### Added
