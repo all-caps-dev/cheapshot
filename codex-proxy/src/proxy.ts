@@ -15,7 +15,8 @@
 //      converter. If any image cannot be read, the whole request is answered with a JSON-RPC
 //      error and nothing is forwarded. A remote URL or an uploaded file id is refused the same
 //      way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput`
-//      holds an `input_image` item.
+//      holds an `input_image` item. A request with an image whose typed text holds the `#pixels`
+//      marker is refused before any read: Codex never gets pixels, so the marker cannot be met.
 // Every client line is checked at the one point it is written to the engine, whatever its method:
 // a line holding an image (an image-typed item, an `imageUrl` or `image_url` key, or a string
 // starting `data:image/`, at any depth) is blocked there, not sent. A request gets a JSON-RPC
@@ -50,6 +51,12 @@ const IMAGE_TYPES = new Set(['image', 'localImage', 'input_image', 'inputImage']
 
 /** Keys that carry an image by URL in Codex payloads (`inputImage` in tool output, Responses items). */
 const IMAGE_KEYS = ['imageUrl', 'image_url']
+
+/** The `#pixels` marker from cheapshot's Claude Code paste plugin: a whole word, any case. */
+const PIXELS_MARKER = /(^|\s)#pixels(?=\s|$)/i
+
+/** The refusal for `#pixels` on a request with an image: Codex gets images only as redacted text. */
+export const PIXELS_REFUSED = '#pixels is not supported in Codex: images reach the model only as redacted text. Remove #pixels to send the image as text'
 
 /** How long reading all of one request's images may take before the request is rejected. */
 const DEADLINE_MS = 120_000
@@ -319,6 +326,10 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     const input = Array.isArray(params.input) ? (params.input as Item[]) : []
     try {
       // Tool output sent with turn/start can carry images too; it is refused, not converted.
+      // `#pixels` asks for the image itself, which Codex never gets: refuse before any read.
+      if (input.some(isImage) && input.some(i => i.type === 'text' && typeof i.text === 'string' && PIXELS_MARKER.test(i.text))) {
+        throw new Refused(PIXELS_REFUSED)
+      }
       const toolOutput = (params.toolOutput ?? null) as Json | null
       if (toolOutput && countImages(toolOutput.output) > 0) throw new Refused('the tool output holds an image')
       // One deadline for the whole request, however many images it holds, so a hung read cannot
