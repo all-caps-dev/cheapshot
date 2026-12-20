@@ -7,6 +7,9 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 ### Added
 
 - `#originals` in the Claude Code plugin (CHE-903): a person types `#originals` to see what cheapshot held back in each recent image (rule names and counts, never values) and a 4-digit code shown only to the person (it stops a blind replay, not a shell that can read the cheapshot folder; see the docs' limits); `#originals <code>` then lets the agent Read each listed image once, within 5 minutes, as a PNG with no metadata. Any other prompt cancels. Off under `CHEAPSHOT_STRICT=1`, `CHEAPSHOT_NO_ORIGINALS=1` or `CHEAPSHOT_NO_PIXELS=1`. New plumbing command `cheapshot prompt-originals` and ledger reason `originals`.
+### Changed
+
+- paste-plugin 0.1.2: in the Claude Code terminal and the desktop Code tab, a pasted image's replacement message shows only what you typed and one short line with the savings and the redaction count, such as `cheapshot -63% (198→72 tok), 1 secret redacted` (CHE-938). The OCR text, layout blocks and notes no longer fill the message; the model still receives all of them, and the request to repeat the savings line in its reply is unchanged. A `ui.render` hook on `UserMessage` rewrites only the drawn row; the stored message, and hosts that draw their own transcript (T3 Code), keep the full text.
 
 ## 0.7.2 (2026-12-20)
 

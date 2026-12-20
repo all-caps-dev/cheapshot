@@ -25,8 +25,10 @@ Then one entry in the host's MCP config. Every host runs the same
 
 ### Cursor and Claude Desktop
 
-In the Claude desktop app's **Code** tab, use the [plugin](/cheapshot/install/)
-instead. This entry is for its chat, and for Cursor.
+In the Claude desktop app's **Code** tab, use the [plugins](/cheapshot/install/).
+This entry is for **Chat** and Cursor. In Chat, give Claude the file path
+and ask it to use `cheapshot_ocr`. MCP can't intercept a screenshot you
+paste or drag into Chat. Claude gets the original image, secrets included.
 
 `.cursor/mcp.json`, or Claude Desktop's `claude_desktop_config.json`:
 

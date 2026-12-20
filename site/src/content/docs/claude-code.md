@@ -35,8 +35,14 @@ claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 
+```bash
+claude plugin install cheapshot-paste@all-caps-dev --scope user
+```
+
 The part after `@` is the marketplace name (`all-caps-dev`), not the repository
-name. One install adds the plugin's hook, skill, and MCP server.
+name. `cheapshot` adds the hook, skill, and MCP server for files read by path;
+[`cheapshot-paste`](#pasted-images) handles screenshots you paste or drag into
+a prompt.
 
 ## Read a screenshot
 
@@ -71,7 +77,9 @@ nothing to read or cover.
 
 ## Masked images
 
-When Claude needs to see the layout or colours, send this by itself:
+With a [pasted image](#pasted-images) in the same prompt, `#pixels` sends
+the original unmasked. For a masked copy, have Claude read a file by path,
+then send this by itself.
 
 ```text
 #pixels
@@ -155,11 +163,31 @@ and by then it is spent. Limits, in plain words:
 
 ## Pasted images
 
-A screenshot pasted into the chat never reaches a hook
-([claude-code#16592](https://github.com/anthropics/claude-code/issues/16592)),
-so it goes to Claude as it is. Give the path instead. The menu bar app that will
-sit on this engine covers the paste case, and we're working on handling pasted
-images automatically in the plugin too.
+The `cheapshot` plugin handles file paths. Screenshots you paste or drag into
+the terminal or a local session in the desktop **Code** tab go through
+`cheapshot-paste`, the second plugin the [install](#install) adds. Without it,
+the original image goes to Claude, secrets included.
+
+Start a new session. In the desktop app, quit with **Command-Q** and reopen
+first. You can also [install both plugins in the app](/cheapshot/install/).
+Desktop **Chat**, claude.ai and mobile don't run local hooks. A screenshot
+you paste there goes to Claude as it is.
+
+By default, `cheapshot-paste` reads the screenshot on your Mac and sends
+Claude the redacted OCR text, layout hints and notes. Your message shows
+only what you typed and a line such as `cheapshot -63% (198→72 tok), 1 secret redacted`.
+If an image in the paste wasn't sent (still warming up, or no text found), the line ends with `, 1 image NOT sent`.
+
+Press **Ctrl+O** in the terminal to see exactly what Claude got. The desktop
+**Code** tab can't expand the message. Both keep the full text in local
+session history. [T3 Code](/cheapshot/t3-code/#attached-images) shows its own
+notice.
+
+:::caution
+Typing `#pixels` in the prompt with the screenshot sends the original
+**unmasked**. For a [masked copy](#masked-images), give Claude the file path
+and send `#pixels` by itself after the Read.
+:::
 
 ## The escape hatch
 

@@ -6,12 +6,12 @@ description: Use the cheapshot plugin in T3 Code's Claude threads, what happens 
 [T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code installed
 on your Mac, along with your login, skills, and plugins ([T3
 docs](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md)).
-Once you install cheapshot and the plugin for Claude Code, they work in T3
-Code's Claude threads too.
+Once you install cheapshot and its two plugins for Claude Code, they work in
+T3 Code's Claude threads too.
 
 ## Set up
 
-1. Install Claude Code, cheapshot, and the plugin. Follow the **Terminal** tab
+1. Install Claude Code, cheapshot, and both plugins. Follow the **Terminal** tab
    on the [install page](/cheapshot/install/). Already have them in Terminal or
    the desktop app? Skip to step 2, because T3 Code shares the same install.
 2. Check your Claude provider. In T3 Code, open **Settings → Providers** and
@@ -44,23 +44,21 @@ the rest, such as `#pixels to show the agent shot.png, a.png +2`.
 
 ## Attached images
 
+The setup above installs [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images)
+at user scope alongside `cheapshot`, so you can paste, drag or attach a
+screenshot in a new Claude thread. By default Claude gets redacted
+text and layout hints. T3 Code shows the result in a `Prompt dropped by a
+hook:` notice when the plugin replaces the image with text.
+
 :::caution
-An image you paste, drag, or attach in T3 Code can go to Claude as pixels, with
-nothing covered. cheapshot never gets a chance to read it first.
+Without `cheapshot-paste`, an attached image can go straight to Claude,
+secrets included. Save the screenshot as a file and type its path instead.
 :::
-
-T3 Code sends the attached image directly (unless it is too large for the
-message) and adds a line saying where it saved the file. The plugin only runs
-when Claude opens a file with its Read tool. By then, the picture has already
-been sent.
-
-Don't paste, drag, or attach a screenshot in T3 Code. Save it as a file and
-type its path instead.
 
 ## Show Claude the picture
 
-Some questions are about layout or colour, where words are not enough. After
-Claude reads the image:
+For a masked copy that shows layout or colour, start with a
+[Read by path](#read-a-screenshot).
 
 1. Type `#pixels` and nothing else.
 2. Press **Escape** if a list of pull requests opens. T3 Code uses `#` for pull
@@ -95,6 +93,10 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/chea
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot@all-caps-dev
+```
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
 ## Other models in T3 Code

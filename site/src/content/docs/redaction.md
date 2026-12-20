@@ -351,11 +351,15 @@ are the ones with account numbers on them.
 
 ## Masked images
 
-In Claude Code, type `#pixels` after Claude reads an image. Claude gets masked
+In Claude Code, type `#pixels` after Claude reads an image by path. Claude gets masked
 copies of up to four images it just read, newest first. Add a file path to choose
 a certain image. [Masked images](/cheapshot/claude-code/#masked-images) on the
-Claude Code page has the steps. An image you paste has already gone to the model,
-uncovered.
+Claude Code page has the steps.
+
+The separate [`cheapshot-paste` plugin](/cheapshot/claude-code/#pasted-images)
+sends redacted text by default. Typing `#pixels` in the same prompt as a
+pasted image sends the original unmasked. The guarantees below apply only
+to the `cheapshot` plugin's Read hook.
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
 >
