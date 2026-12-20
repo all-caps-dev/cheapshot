@@ -24,7 +24,7 @@ with the command that fixes it, printed under the table.
 | Codex image guard | `/etc/codex/cheapshot/guard.py`, `cheapshot-view-image.sh` (sha256) | `codex-guard/guard.py`, `codex-plugin/hooks/cheapshot-view-image.sh` |
 | Proxy clones | the checkout the generated `agy` launcher runs, plus `CHEAPSHOT_SELFCHECK_PROXY_CLONES` (name the codex desktop launcher's checkout there) | `agy-proxy/src/`, `codex-proxy/src/` |
 | cheapshot binary | `cheapshot --version` and `--help` | `cheapshotBaseVersion`; the subcommands the plugins call |
-| cheapshot-mcp | the pin in the three plugin MCP configs | the latest version on npm |
+| cheapshot-mcp | the pin in the three plugin MCP configs | npm: FAIL when the pin is not published, WARN when npm has a newer version |
 
 Then, unless `--no-local`: the paste plugin's tests (`claude plugin test paste-plugin`) and the
 `#pixels` hook test against the real binary (`plugin/tests/test-pixels.sh` with `PIXELS_BIN`).
@@ -39,7 +39,7 @@ With `--live`, four checks send one short prompt each to the real model, with th
 | codex app-server, no proxy | every model in the managed catalog is text-only (SKIP when no guard is installed) |
 | agy launcher, ACP | the proxy marks itself, forwards no image item, and the model quotes `[AWS_KEY]` |
 
-Every live check fails if the raw key appears anywhere in the output. Logs are masked; the raw key
+Every live check fails if the fake key, or its 16-character body in any case or spacing, appears anywhere in the output. Logs are masked; the raw key
 is never printed. Steps that use Vision run through `scripts/vision-lock.sh`, so set
 `CHEAPSHOT_VISION_LOCK` on a Mac that also runs Vision tests.
 

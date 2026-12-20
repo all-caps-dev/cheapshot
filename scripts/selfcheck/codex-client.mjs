@@ -24,13 +24,16 @@ const child = mode === 'direct'
       env: { ...process.env, CHEAPSHOT_CODEX_BIN: real, CHEAPSHOT_BIN: process.env.CHEAPSHOT_BIN || 'cheapshot' } });
 
 // Every line is masked before it is printed; rawSeen records that a whole fake key appeared at all.
-const KEY = /AKIA[A-Z0-9]{16}/g;
+// The fixture's fake key. leaked() is strict on purpose: the 16-character body alone, in any case,
+// with any spacing or punctuation between characters, counts. KEY masks the plain forms in logs.
+const KEY = /AKIA[A-Z0-9]{16}|ABCDEFGHIJKLMNOP/gi;
+const leaked = s => String(s).replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes('ABCDEFGHIJKLMNOP');
 const res = { mode, text: '', rawSeen: false, turnError: null, turnStatus: null, proxyMarker: null, modalities: null, forwarded0: false, timedOut: false };
 const log = (...a) => {
   const s = a.join(' ');
-  if (s.match(KEY)) res.rawSeen = true;
+  if (leaked(s)) res.rawSeen = true;
   if (/image items forwarded: 0/.test(s)) res.forwarded0 = true;
-  console.log(s.replace(KEY, 'AKIA<masked>'));
+  console.log(s.replace(KEY, '<fake-key-masked>'));
 };
 // Line by line, so a key split across two pipe chunks is still seen whole.
 readline.createInterface({ input: child.stderr }).on('line', l => log('[stderr]', l));
@@ -40,7 +43,7 @@ const send = (method, params) => new Promise(r => { const i = ++id; pending.set(
 const notify = (method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
 let done; const turnDone = new Promise(r => (done = r));
 readline.createInterface({ input: child.stdout }).on('line', line => {
-  if (line.match(KEY)) res.rawSeen = true; // any line of the engine's output, not only the reply text
+  if (leaked(line)) res.rawSeen = true; // any line of the engine's output, not only the reply text
   let m; try { m = JSON.parse(line); } catch { log('[raw]', line); return; }
   if (m.id != null && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
   // An engine request (an approval): decline it, the check never grants anything.
@@ -57,8 +60,8 @@ function finish() {
   clearTimeout(timer);
   // Scan and mask the whole result (error strings included) before it is printed.
   const out = JSON.stringify(res);
-  if (out.match(KEY)) res.rawSeen = true;
-  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, 'AKIA<masked>'));
+  if (leaked(out)) res.rawSeen = true;
+  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, '<fake-key-masked>'));
   child.kill();
   process.exit(0);
 }

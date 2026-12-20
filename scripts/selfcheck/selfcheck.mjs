@@ -54,7 +54,7 @@ Environment (lists are colon-separated):
 // ---------- small helpers ----------
 
 const list = v => (v ? v.split(':').filter(Boolean) : []);
-const tilde = p => (p && p.startsWith(HOME) ? '~' + p.slice(HOME.length) : p);
+const tilde = p => (p && (p === HOME || p.startsWith(HOME + '/')) ? '~' + p.slice(HOME.length) : p);
 const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const exists = p => { try { fs.statSync(p); return true; } catch { return false; } };
@@ -159,8 +159,15 @@ function pluginDirRows(repo, extra) {
   try { ps = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 32 << 20 }); } catch { /* no ps: env list only */ }
   const abs = d => path.resolve(d.replace(/^~(?=\/)/, HOME));
   const configured = new Set(extra.map(abs));
-  const dirs = [...new Set([...configured, ...pluginDirsFromPs(ps).map(abs)])];
   const rows = [];
+  // ps gives no process cwd, so a relative --plugin-dir cannot be resolved here: say so, never
+  // resolve it against this script's cwd (that could compare the checkout with itself).
+  const fromPs = pluginDirsFromPs(ps).filter(d => {
+    if (path.isAbsolute(d) || d.startsWith('~/')) return true;
+    rows.push(row(`--plugin-dir ${d}`, 'WARN', 'relative path in a running process; cannot resolve it', 'name the folder in CHEAPSHOT_SELFCHECK_PLUGIN_DIRS'));
+    return false;
+  });
+  const dirs = [...new Set([...configured, ...fromPs.map(abs)])];
   for (const d of dirs) {
     let name; try { name = readJSON(path.join(d, '.claude-plugin', 'plugin.json')).name; } catch { /* not a plugin */ }
     const src = PLUGINS[name];
@@ -269,9 +276,13 @@ function mcpRow(repo) {
   const pin = [...pins].join('/');
   if (pins.size !== 1) return row('cheapshot-mcp pin', 'FAIL', `plugins pin different versions: ${pin}`, `pin one published version in ${files.join(', ')}`);
   if (!npm) return row('cheapshot-mcp pin', 'SKIP', `pin ${pin}, repo ${pkg}; npm not reachable`);
-  return pin === npm
-    ? row('cheapshot-mcp pin', 'PASS', `pin ${pin} = npm latest, repo ${pkg}`)
-    : row('cheapshot-mcp pin', 'FAIL', `pin ${pin}, npm latest ${npm}, repo ${pkg}`, `bump the cheapshot-mcp pin in ${files.join(', ')} to the published version`);
+  if (pin === npm) return row('cheapshot-mcp pin', 'PASS', `pin ${pin} = npm latest, repo ${pkg}`);
+  // A newer release before the pin bump lands is not a stale install: WARN. Only a pin that npm
+  // does not have fails, since every plugin would then fail to start its MCP server.
+  const published = spawnSync('npm', ['view', `cheapshot-mcp@${pin}`, 'version'], { encoding: 'utf8', timeout: 30000 }).stdout?.trim();
+  return published
+    ? row('cheapshot-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}, repo ${pkg}`)
+    : row('cheapshot-mcp pin', 'FAIL', `pin ${pin} is not published on npm (latest ${npm})`, `pin a published cheapshot-mcp version in ${files.join(', ')}`);
 }
 
 // ---------- local and live checks ----------
@@ -282,7 +293,7 @@ function run(ctx, name, cmd, args, { vision = false, env = {}, cwd, timeout = 60
   const argv = vision ? [path.join(ctx.repo, 'scripts/vision-lock.sh'), cmd, ...args] : [cmd, ...args];
   const r = spawnSync(vision ? '/bin/sh' : argv[0], vision ? argv : argv.slice(1),
     { encoding: 'utf8', cwd, timeout, env: { ...process.env, ...env }, maxBuffer: 64 << 20 });
-  const out = ((r.stdout ?? '') + (r.stderr ?? '')).replace(/AKIA[A-Z0-9]{16}/g, 'AKIA<masked>');
+  const out = ((r.stdout ?? '') + (r.stderr ?? '')).replace(/AKIA[A-Z0-9]{16}|ABCDEFGHIJKLMNOP/gi, '<fake-key-masked>');
   fs.writeFileSync(path.join(ctx.logDir, name + '.log'), out + `\nexit=${r.status ?? r.signal}\n`);
   return { status: r.status, out };
 }

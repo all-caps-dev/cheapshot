@@ -11,13 +11,16 @@ const [bin, img] = process.argv.slice(2);
 if (!bin || !img) { console.error('usage: node acp-client.mjs <launcher> <image>'); process.exit(2); }
 const child = spawn(bin, ['acp'], { stdio: ['pipe', 'pipe', 'pipe'] });
 
-const KEY = /AKIA[A-Z0-9]{16}/g;
+// The fixture's fake key. leaked() is strict on purpose: the 16-character body alone, in any case,
+// with any spacing or punctuation between characters, counts. KEY masks the plain forms in logs.
+const KEY = /AKIA[A-Z0-9]{16}|ABCDEFGHIJKLMNOP/gi;
+const leaked = s => String(s).replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes('ABCDEFGHIJKLMNOP');
 const res = { text: '', rawSeen: false, proxyMarker: null, error: null, stopReason: null, forwarded0: false, timedOut: false };
 const log = (...a) => {
   const s = a.join(' ');
-  if (s.match(KEY)) res.rawSeen = true;
+  if (leaked(s)) res.rawSeen = true;
   if (/image items forwarded: 0/.test(s)) res.forwarded0 = true;
-  console.log(s.replace(KEY, 'AKIA<masked>'));
+  console.log(s.replace(KEY, '<fake-key-masked>'));
 };
 // Line by line, so a key split across two pipe chunks is still seen whole.
 readline.createInterface({ input: child.stderr }).on('line', l => log('[stderr]', l));
@@ -25,7 +28,7 @@ readline.createInterface({ input: child.stderr }).on('line', l => log('[stderr]'
 let id = 0; const pending = new Map();
 const send = (method, params) => new Promise(r => { const i = ++id; pending.set(i, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
 readline.createInterface({ input: child.stdout }).on('line', line => {
-  if (line.match(KEY)) res.rawSeen = true; // any line of agy's output, not only the reply text
+  if (leaked(line)) res.rawSeen = true; // any line of agy's output, not only the reply text
   let m; try { m = JSON.parse(line); } catch { log('[raw]', line.slice(0, 300)); return; }
   if (m.id != null && !m.method && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
   // An agent request: cancel permission asks, refuse file reads; the check grants nothing.
@@ -44,8 +47,8 @@ function finish() {
   clearTimeout(timer);
   // Scan and mask the whole result (error strings included) before it is printed.
   const out = JSON.stringify(res);
-  if (out.match(KEY)) res.rawSeen = true;
-  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, 'AKIA<masked>'));
+  if (leaked(out)) res.rawSeen = true;
+  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, '<fake-key-masked>'));
   child.kill();
   process.exit(0);
 }
