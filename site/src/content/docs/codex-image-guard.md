@@ -100,8 +100,9 @@ codex app-server daemon restart
 
 Then start both clients. A daemon-only update needs no regen: the
 catalog comes from the CLI, and the updated daemon reads it when it
-starts. After a CLI update, regenerate the catalog with the updated CLI, reinstall the new models file, quit both clients, and
-have each person restart their daemon again.
+starts. After a CLI update, regenerate the catalog with the updated
+CLI, reinstall the new models file, quit both clients, and have each
+person restart their daemon again.
 To roll back, quit both clients, restore the previous policy (or remove
 the requirements file created solely for this guard), then remove only
 the three files installed in the cheapshot folder. Each person restarts
