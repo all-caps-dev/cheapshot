@@ -394,6 +394,9 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
 
   // Request ids of client `initialize` calls, so their answers can be rewritten.
   const initializeIds = new Set<string>()
+  // Savings rows waiting for agy to take the prompt, by request id: sent before agy's first
+  // session/update for that session, or before a successful answer; an error answer drops it.
+  const pendingRows = new Map<string, { sessionId: string; row: Json }>()
   let forwardedImages = 0
 
   /**
@@ -463,12 +466,10 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       // The check on what actually leaves: any image left means refuse, never forward.
       const leaving = countImages(out)
       if (leaving > 0) throw new Refused(`${leaving} image item(s) left after conversion`)
-      toAgent(JSON.stringify(out), out) // the whole replacement in one write
-      forwardedImages += countImages(out) // 0: checked just above and again in toAgent
-      if (converted > 0) {
-        log(`session/prompt: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
-        if (typeof params.sessionId === 'string') {
-          toClient({
+      if (converted > 0 && typeof params.sessionId === 'string' && msg.id !== undefined) {
+        pendingRows.set(String(msg.id), {
+          sessionId: params.sessionId,
+          row: {
             jsonrpc: '2.0', method: 'session/update',
             params: {
               sessionId: params.sessionId,
@@ -477,9 +478,12 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
                 kind: 'other', status: 'completed', title: savingsLine(converted, counts),
               },
             },
-          })
-        }
+          },
+        })
       }
+      toAgent(JSON.stringify(out), out) // the whole replacement in one write
+      forwardedImages += countImages(out) // 0: checked just above and again in toAgent
+      if (converted > 0) log(`session/prompt: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
     } catch (e) {
       if (held.cancelled) {
         log(`session/prompt: cancelled, nothing forwarded; image items forwarded: ${forwardedImages}; tokens saved: 0`)
@@ -498,6 +502,22 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   eachLine(agent.stdout, line => {
     let msg: Json
     try { msg = JSON.parse(line) } catch { toClient(line); return }
+    if (msg && typeof msg === 'object') {
+      if (msg.id !== undefined && msg.method === undefined) {
+        // The prompt's answer: a success with no update yet still gets the row, an error drops it.
+        const pending = pendingRows.get(String(msg.id))
+        pendingRows.delete(String(msg.id))
+        if (pending && msg.error === undefined) toClient(pending.row)
+      } else if (msg.method === 'session/update') {
+        // agy's first update for the session shows it took the prompt: the row goes just before it.
+        const sessionId = (msg.params as Json | undefined)?.sessionId
+        for (const [id, pending] of pendingRows) {
+          if (pending.sessionId !== sessionId) continue
+          pendingRows.delete(id)
+          toClient(pending.row)
+        }
+      }
+    }
     if (msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined && initializeIds.delete(String(msg.id))) {
       if (msg.result && typeof msg.result === 'object') {
         process.stdout.write(JSON.stringify({ ...msg, result: rewriteInitialize(msg.result as Json) }) + '\n', err => {

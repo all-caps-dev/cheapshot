@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Fake `codex app-server` for the codex-proxy tests (JavaScript). Appends every line it receives
 // to FAKE_CODEX_LOG and answers each request: model/list with one text-only model, turn/start
-// and turn/steer with an in-progress turn, anything else with {}.
+// and turn/steer with an in-progress turn, anything else with {}. FAKE_CODEX_TURN_ERROR=1: answer
+// turn/start and turn/steer with an error instead.
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -14,6 +15,10 @@ rl.on('line', line => {
   if (msg.method === 'model/list') {
     result = { data: [{ id: 'm1', model: 'm1', displayName: 'M1', inputModalities: ['text'], isDefault: true }], nextCursor: null }
   } else if (msg.method === 'turn/start' || msg.method === 'turn/steer') {
+    if (process.env.FAKE_CODEX_TURN_ERROR) {
+      process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32600, message: 'thread not found' } }) + '\n')
+      return
+    }
     result = { turn: { id: 'turn_1', status: 'inProgress', items: [], error: null } }
   }
   process.stdout.write(JSON.stringify({ id: msg.id, result }) + '\n')

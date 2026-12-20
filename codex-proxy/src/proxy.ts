@@ -289,6 +289,8 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
 
   // Request ids of client `model/list` calls, so their answers can be rewritten.
   const modelListIds = new Set<string>()
+  // Savings rows waiting on the engine's answer, by request id: sent only when it accepts the request.
+  const pendingRows = new Map<string, Json>()
   let forwardedImages = 0
 
   /**
@@ -355,29 +357,27 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       // The check on what actually leaves: any image item left means refuse, never forward.
       const leaving = countImages(out)
       if (leaving > 0) throw new Refused(`${leaving} image item(s) left after conversion`)
+      // Starts and queue changes have no turn id yet. The TUI renders a completed thread hook's first
+      // warning inline beside "Hook". The row waits for the engine's answer: an error drops it.
+      if (converted > 0 && typeof params.threadId === 'string' && msg.id !== undefined) {
+        const end = Date.now()
+        pendingRows.set(String(msg.id), {
+          method: 'hook/completed',
+          params: {
+            threadId: params.threadId, turnId: null,
+            run: {
+              id: `cheapshot-${randomUUID()}`, eventName: 'userPromptSubmit', handlerType: 'command',
+              executionMode: 'sync', scope: 'thread', sourcePath: 'cheapshot-codex-proxy', source: 'unknown',
+              displayOrder: 0, status: 'completed', statusMessage: null,
+              startedAt: Math.floor(start / 1000), completedAt: Math.floor(end / 1000), durationMs: end - start,
+              entries: [{ kind: 'warning', text: savingsLine(converted, counts) }],
+            },
+          },
+        })
+      }
       toEngine(JSON.stringify(out), out)
       forwardedImages += countImages(out) // 0: checked just above and again in toEngine
-      if (converted > 0) {
-        log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
-        // Starts and queue changes have no turn id yet. The TUI renders a completed
-        // thread hook's first warning inline beside "Hook".
-        if (typeof params.threadId === 'string') {
-          const end = Date.now()
-          toClient({
-            method: 'hook/completed',
-            params: {
-              threadId: params.threadId, turnId: null,
-              run: {
-                id: `cheapshot-${randomUUID()}`, eventName: 'userPromptSubmit', handlerType: 'command',
-                executionMode: 'sync', scope: 'thread', sourcePath: 'cheapshot-codex-proxy', source: 'unknown',
-                displayOrder: 0, status: 'completed', statusMessage: null,
-                startedAt: Math.floor(start / 1000), completedAt: Math.floor(end / 1000), durationMs: end - start,
-                entries: [{ kind: 'warning', text: savingsLine(converted, counts) }],
-              },
-            },
-          })
-        }
-      }
+      if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
     } catch (e) {
       const why = e instanceof Refused ? e.message : `unexpected error: ${(e as Error).message}`
       log(`${method}: rejected, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)
@@ -393,6 +393,12 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   eachLine(engine.stdout, line => {
     let msg: Json
     try { msg = JSON.parse(line) } catch { toClient(line); return }
+    // An accepted request gets its savings row just before its answer, so ahead of the turn's items.
+    const row = msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined ? pendingRows.get(String(msg.id)) : undefined
+    if (row) {
+      pendingRows.delete(String(msg.id))
+      if (msg.error === undefined) toClient(row)
+    }
     if (msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined && modelListIds.delete(String(msg.id))) {
       if (msg.result && typeof msg.result === 'object') {
         const result = rewriteModelList(msg.result as Json)

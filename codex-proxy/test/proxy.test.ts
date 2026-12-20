@@ -118,6 +118,18 @@ test('when OCR fails the whole turn is rejected and nothing is forwarded', async
   assert.deepEqual(p.notifications, [])
 })
 
+test('an engine error on a converted turn sends no savings row', async t => {
+  const p = start(['app-server'], { FAKE_CODEX_TURN_ERROR: '1' })
+  t.after(p.stop)
+
+  const turn = await p.request(2, 'turn/start', {
+    threadId: 'thr_1',
+    input: [{ type: 'localImage', path: p.image }],
+  })
+  assert.equal(turn.error.message, 'thread not found')
+  assert.deepEqual(p.notifications, [])
+})
+
 /** Runs the real cheapshotOcr against a fake cheapshot that records its arguments, one per line. */
 async function argvFor(file: string): Promise<string[]> {
   const dir = mkdtempSync(join(tmpdir(), 'codex-proxy-argv-'))
