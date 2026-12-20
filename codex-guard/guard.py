@@ -50,6 +50,12 @@ IMAGES = set("""
 """.split())
 
 
+# The `#pixels` marker from cheapshot's Claude Code paste plugin: a whole word, any case.
+PIXELS = re.compile(r"(?:^|\s)#pixels(?=\s|$)", re.IGNORECASE)
+PIXELS_REFUSED = ("#pixels is not supported in Codex: images reach the model only as "
+                  "redacted text. Remove #pixels to send the image as text.")
+
+
 def image_paths(prompt, cwd):
     seen = set()
     for match in WORD.finditer(prompt):
@@ -124,9 +130,12 @@ def submit(event, binary):
     cwd = Path(event["cwd"])
     if event["hook_event_name"] != "UserPromptSubmit" or not cwd.is_absolute():
         return block("invalid prompt event.")
+    paths = list(image_paths(event["prompt"], cwd))
+    # Refuse before any read: the image would go as text, not the pixels the marker asks for.
+    if paths and PIXELS.search(event["prompt"]):
+        return block(PIXELS_REFUSED)
     deadline = time.monotonic() + BUDGET
-    texts = [t for t in (read_image(binary, p, deadline)
-                         for p in image_paths(event["prompt"], cwd)) if t is not None]
+    texts = [t for t in (read_image(binary, p, deadline) for p in paths) if t is not None]
     if not texts:
         return {}
     return {"hookSpecificOutput": {
