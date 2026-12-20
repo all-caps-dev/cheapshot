@@ -106,7 +106,7 @@ T3 Code's Claude provider runs Claude Code underneath, so the plugin installed a
 A standalone stdio server for T3 Code's non-Claude providers and other MCP hosts. The Claude Code plugin already bundles it.
 
 ```bash
-npx -y cheapshot-mcp@0.1.7
+npx -y cheapshot-mcp@0.1.8
 ```
 
 Tools: `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger`. Resource: `cheapshot://ledger`. It shells out to the same binary, so install that with Homebrew first. Pin an exact version.
