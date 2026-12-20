@@ -5,6 +5,11 @@
 // already computes those edges the same way, so every output here must be *equal* to main's.
 // Any difference is a loss: a line that moves can split a multi-line secret across a redaction.
 //
+// CHE-933, CHE-934 and CHE-935 add a second order, for the text shown to the model only
+// (`Layout.shownColumns`, `Layout.shown`). Main's layout above it is unchanged and is what every
+// redaction and mask caller reads, so it must still equal main on every page. The shown order
+// must hold exactly the lines main renders: none lost, none duplicated, numbered 1...N.
+//
 // Seeded, so a failure reproduces. 5,000 pages by default (a few seconds in debug); 1,000,000 with
 // CHEAPSHOT_LARGE_FUZZ=1 (the repo's switch for the big runs).
 import XCTest
@@ -113,10 +118,11 @@ final class LayoutMainOracleTests: XCTestCase {
 
     /// Runs `pages` seeded pages through both and returns how many differ, per output.
     static func differences(seed: UInt64, pages: Int) -> (pages: Int, lines: Int, nonFinite: Int,
-                                                          columns: Int, sorted: Int, runs: Int, render: Int, text: Int) {
+                                                          columns: Int, sorted: Int, runs: Int, render: Int, text: Int,
+                                                          reordered: Int, lost: Int) {
         var rng = Rng(state: seed)
         var lineCount = 0, nonFinite = 0
-        var columns = 0, sorted = 0, runs = 0, render = 0, text = 0
+        var columns = 0, sorted = 0, runs = 0, render = 0, text = 0, reordered = 0, lost = 0
         for _ in 0..<pages {
             let lines = page(&rng)
             lineCount += lines.count
@@ -132,8 +138,19 @@ final class LayoutMainOracleTests: XCTestCase {
             let r1 = Layout.render(lines), r2 = LayoutMainCE8487D.render(lines)
             if r1.count != r2.count || !zip(r1, r2).allSatisfy({ same($0, $1) }) { render += 1 }
             if Layout.text(r1) != LayoutMainCE8487D.text(r2) { text += 1 }
+
+            // The shown order: the same lines as main's render, each once, numbered 1...N. Only
+            // indent spaces may go (CHE-935 un-fencing), so texts compare without leading spaces.
+            let cols = Layout.shownColumns(lines).flatMap { $0 }
+            let shown = Layout.shown(r1)
+            func bare(_ t: String) -> String { String(t.drop(while: { $0 == " " })) }
+            let sameLines = cols.sorted() == Array(lines.indices) && shown.count == r1.count
+            let numbered = shown.map(\.n) == r1.indices.map { $0 + 1 }
+            let sameTexts = shown.map { bare($0.text) }.sorted() == r1.map { bare($0.text) }.sorted()
+            if !(sameLines && numbered && sameTexts) { lost += 1 }
+            if shown.map(\.text) != r1.map(\.text) { reordered += 1 }
         }
-        return (pages, lineCount, nonFinite, columns, sorted, runs, render, text)
+        return (pages, lineCount, nonFinite, columns, sorted, runs, render, text, reordered, lost)
     }
 
     /// Asserts every output matched and prints the counts, so a run can be quoted.
@@ -141,7 +158,9 @@ final class LayoutMainOracleTests: XCTestCase {
         let d = Self.differences(seed: seed, pages: pages)
         print("LAYOUT_IDENTITY seed \(seed): pages \(d.pages), lines \(d.lines), non-finite boxes \(d.nonFinite); "
               + "differences columns \(d.columns), sorted \(d.sorted), monospaceRuns \(d.runs), "
-              + "render \(d.render), text \(d.text)")
+              + "render \(d.render), text \(d.text); shown order differs on \(d.reordered) pages, "
+              + "loses or repeats a line on \(d.lost)")
+        XCTAssertEqual(d.lost, 0, "the shown order lost or repeated a line", file: file, line: line)
         XCTAssertEqual(d.columns, 0, "columns differ from main", file: file, line: line)
         XCTAssertEqual(d.sorted, 0, "reading order differs from main", file: file, line: line)
         XCTAssertEqual(d.runs, 0, "monospace runs differ from main", file: file, line: line)
