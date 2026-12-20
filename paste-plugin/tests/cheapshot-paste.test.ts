@@ -2214,7 +2214,8 @@ describe('layout', () => {
 
   test('the row counts an image that was NOT sent, since its notice is hidden too', () => {
     const text = buildText('two shots', [
-      { label: 'Image #1', text: 'hello', textTokens: 5, imageTokens: 100, redactions: 1 },
+      // A sent image whose file name reads like a not-sent notice is not counted.
+      { label: 'Image #1 (x: still being read on device by cheapshot.png)', text: 'hello', textTokens: 5, imageTokens: 100, redactions: 1 },
       { label: 'Image #2', text: '', textTokens: 0, imageTokens: 0, redactions: 0, pending: true },
     ]) + `\n\n${REPEAT_LINE_REQUEST}${savingsLine(100, 5)}`
     expect(visiblePaste(text)).toBe('two shots\n\ncheapshot -95% (100→5 tok), 1 secret redacted, 1 image NOT sent')

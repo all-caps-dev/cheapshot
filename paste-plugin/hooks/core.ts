@@ -1753,7 +1753,7 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
 const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted)\]$/gm
 
 /** A pendingNotice or emptyNotice block: an image of the paste that was NOT sent. */
-const NOT_SENT_HEADER = /^\[Image #\d+[^\n]*?: (?:still being read on device by cheapshot|cheapshot found no readable text)/gm
+const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by cheapshot|cheapshot found no readable text)/gm
 
 /** The savings line the model is asked to repeat, at the very end: groups 1 and 2 are text and image tokens. */
 const REPEAT_FIGURES = new RegExp(
