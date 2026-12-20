@@ -118,8 +118,8 @@ const REDACTION_UNKNOWN = 'cheapshot did not say it redacted the text (needs che
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
  * the tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
- * the line as a real saving. Every level uses it: no level offers the model a masked copy (see
- * the level list above).
+ * the line as a real saving. Every level uses it. A `#pixels` masked copy writes no line here:
+ * `cheapshot prompt-pixels` writes none, and the Read hook's redeem writes a `masked` line.
  * The warm-up and the empty-read retry write no line (`--no-ledger`): the first run already
  * counted that image. Not covered: when every image in a paste is a photo and goes as pixels
  * (00 only), the first run's line still counts a saving that did not happen.
@@ -1970,11 +1970,12 @@ export function withFirstNote(line: string, level?: Level): string {
   return `${line}. ${FIRST_PASTE_NOTE}${level === undefined ? '' : ` (level ${levelName(level)})`}`
 }
 
-/** The status line while cheapshot reads. */
+/** The status line while cheapshot masks the images for #pixels. */
 export function maskingStatus(n: number): string {
   return `cheapshot: masking ${n} image${n === 1 ? '' : 's'} for #pixels...`
 }
 
+/** The status line while cheapshot reads. */
 export function readingStatus(n: number): string {
   return `cheapshot: reading ${n} image${n === 1 ? '' : 's'} on device...`
 }
@@ -1984,7 +1985,7 @@ export function readingStatus(n: number): string {
  * pixels, never the model.
  */
 export const ASK_FIRST_NOTE =
-  '[cheapshot: if this text is too unclear and you need the image itself, ask the user first; they can resend it with #pixels. Do not request or open the image file yourself.]'
+  '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
 
 /**
  * `Image #N (filename)`, or `Image #N` alone from level 02 up, where no file name is shown
