@@ -2201,7 +2201,11 @@ describe('layout', () => {
           props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded: true },
         })
       }
-      const visible = question || '[Image read as text by cheapshot]'
+      // One short savings and redaction line stays visible, in the toast's words.
+      const [, txt, img] = /  ~(\d+) vs ~(\d+) tokens$/.exec(sent.text)!
+      const line = shortLine(1, Number(txt), Number(img), 0)
+      expect(line).toMatch(/^cheapshot [-+]\d+% \(\d+→\d+ tok\), 0 secrets$/)
+      const visible = question ? `${question}\n\n${line}` : line
       expect(shown).toEqual([visible, visible])
     })
   }

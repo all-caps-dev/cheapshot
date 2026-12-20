@@ -1749,17 +1749,37 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   return [stripAttachmentPaths(typed, true), ...blocks, ...(note ? [note] : [])].filter(s => s !== '').join('\n\n')
 }
 
+/** An OCR block header buildText wrote; group 1 is the redaction count when there was one. */
+const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted)\]$/gm
+
+/** The savings line the model is asked to repeat, at the very end: groups 1 and 2 are text and image tokens. */
+const REPEAT_FIGURES = new RegExp(
+  `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}cheapshot: [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
+)
+
 /**
- * Show just the typed prefix of a replacement. Use the last Image #1 header
- * in case the person quoted an earlier paste. neutralise escapes headers in
- * the OCR itself. Image #1 can be empty even when a later image has text.
+ * What the transcript row shows for a replacement: the typed prefix, then the
+ * short savings and redaction line (the toast's words, since the desktop Code
+ * tab folds the toast away). The OCR, layout and notes stay for the model only.
+ * Use the last Image #1 header in case the person quoted an earlier paste.
+ * neutralise escapes headers in the OCR itself, so every header after it is
+ * the mod's. Image #1 can be empty even when a later image has text. The line
+ * is read back from the stored text, so a resumed session shows it too; with
+ * no savings line in the text (notice off) only the typed words show.
  */
 export function visiblePaste(text: string): string {
   const first = /(?:^|\n\n)\[Image #1(?: \([^()\n]*\))?[:,] /g
   let start: number | undefined
   for (const match of text.matchAll(first)) start = match.index
   if (start === undefined || !text.includes(', read on device by cheapshot: OCR text, ', start)) return text
-  return text.slice(0, start) || '[Image read as text by cheapshot]'
+  const rest = text.slice(start)
+  const headers = [...rest.matchAll(OCR_HEADER)]
+  const figures = REPEAT_FIGURES.exec(rest)
+  const num = (s: string) => Number(s.replace(/,/g, ''))
+  const line = figures
+    ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), headers.reduce((a, m) => a + Number(m[1] ?? 0), 0))
+    : ''
+  return [text.slice(0, start), line].filter(s => s !== '').join('\n\n') || '[Image read as text by cheapshot]'
 }
 
 /**
