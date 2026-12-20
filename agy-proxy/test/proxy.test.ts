@@ -128,10 +128,11 @@ test('when a read fails the whole prompt is rejected and nothing is forwarded', 
 })
 
 test('an agy error on a converted prompt sends no savings row', async t => {
-  const p = start({ FAKE_AGY_PROMPT_ERROR: '1' })
+  // A session-level update before the error says nothing about the prompt, so it releases no row.
+  const p = start({ FAKE_AGY_PROMPT_ERROR: '1', FAKE_AGY_COMMANDS_UPDATE: '1' })
   t.after(p.stop)
 
   const turn = await p.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
   assert.equal(turn.error.message, 'unknown session')
-  assert.deepEqual(p.notifications, [])
+  assert.deepEqual(p.notifications.map(m => m.params.update.sessionUpdate), ['available_commands_update'])
 })

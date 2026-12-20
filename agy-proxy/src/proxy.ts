@@ -59,6 +59,8 @@ const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.
 const T3_IMAGE_LINE = /^\[Attached image "[^"\n]*" is saved at: [^\n]*\][ \t]*\r?$\n?/gm
 
 type Json = Record<string, unknown>
+// session/update kinds that only a running turn sends.
+const TURN_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan'])
 type Block = Json & { type?: unknown }
 
 type Counts = { imageTokens: number; textTokens: number; redactions: number }
@@ -394,9 +396,13 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
 
   // Request ids of client `initialize` calls, so their answers can be rewritten.
   const initializeIds = new Set<string>()
-  // Savings rows waiting for agy to take the prompt, by request id: sent before agy's first
-  // session/update for that session, or before a successful answer; an error answer drops it.
-  const pendingRows = new Map<string, { sessionId: string; row: Json }>()
+  // Savings rows waiting for agy to take the prompt, by request id. A row goes out before agy's first
+  // turn-content update for that session, but only when no earlier prompt there was still open (its
+  // chunks would say nothing about this one); otherwise, and with no update, before a successful
+  // answer. An error answer drops it.
+  const pendingRows = new Map<string, { sessionId: string; row: Json; byUpdate: boolean }>()
+  // Every forwarded session/prompt still waiting on agy's answer: request id to session id.
+  const openPrompts = new Map<string, unknown>()
   let forwardedImages = 0
 
   /**
@@ -469,6 +475,7 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       if (converted > 0 && typeof params.sessionId === 'string' && msg.id !== undefined) {
         pendingRows.set(String(msg.id), {
           sessionId: params.sessionId,
+          byUpdate: ![...openPrompts.values()].includes(params.sessionId),
           row: {
             jsonrpc: '2.0', method: 'session/update',
             params: {
@@ -482,6 +489,7 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
         })
       }
       toAgent(JSON.stringify(out), out) // the whole replacement in one write
+      if (msg.id !== undefined) openPrompts.set(String(msg.id), params.sessionId)
       forwardedImages += countImages(out) // 0: checked just above and again in toAgent
       if (converted > 0) log(`session/prompt: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
     } catch (e) {
@@ -505,14 +513,17 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     if (msg && typeof msg === 'object') {
       if (msg.id !== undefined && msg.method === undefined) {
         // The prompt's answer: a success with no update yet still gets the row, an error drops it.
+        openPrompts.delete(String(msg.id))
         const pending = pendingRows.get(String(msg.id))
         pendingRows.delete(String(msg.id))
         if (pending && msg.error === undefined) toClient(pending.row)
       } else if (msg.method === 'session/update') {
-        // agy's first update for the session shows it took the prompt: the row goes just before it.
-        const sessionId = (msg.params as Json | undefined)?.sessionId
+        // agy's first turn-content update for the session shows it took the prompt: the row goes
+        // just before it. Session-level updates (commands, mode) say nothing about the prompt.
+        const params = (msg.params ?? {}) as Json
+        const kind = ((params.update ?? {}) as Json).sessionUpdate
         for (const [id, pending] of pendingRows) {
-          if (pending.sessionId !== sessionId) continue
+          if (!pending.byUpdate || pending.sessionId !== params.sessionId || !TURN_UPDATES.has(kind as string)) continue
           pendingRows.delete(id)
           toClient(pending.row)
         }
