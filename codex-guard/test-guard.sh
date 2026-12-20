@@ -34,6 +34,10 @@ submit "$model" "Look at $d/test\ image.png #pixels" | jq -e '
     .decision == "block" and (.reason | contains("#pixels is not supported"))' >/dev/null
 echo "ok: #pixels with an image blocked"
 
+# Happy: the marker with no image is ordinary text.
+submit "$model" "what does #pixels do" | jq -e '. == {}' >/dev/null
+echo "ok: #pixels without an image passes"
+
 # Failure: a model outside the generated catalog must stop the turn.
 submit not-a-real-model hello | jq -e '
     .decision == "block" and (.reason | contains("model absent"))' >/dev/null

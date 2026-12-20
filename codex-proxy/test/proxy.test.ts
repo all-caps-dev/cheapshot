@@ -117,6 +117,16 @@ test('#pixels with an image is refused before any read and nothing is forwarded'
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
 })
 
+test('#pixels with no image is ordinary text and is forwarded', async t => {
+  const p = start(['app-server'])
+  t.after(p.stop)
+
+  const turn = await p.request(2, 'turn/start', { threadId: 'thr_1', input: [{ type: 'text', text: 'what does #pixels do' }] })
+  assert.equal(turn.result.turn.id, 'turn_1')
+  const sent = p.engineLines().find(m => m.method === 'turn/start')
+  assert.equal(sent.params.input[0].text, 'what does #pixels do')
+})
+
 /** Runs the real cheapshotOcr against a fake cheapshot that records its arguments, one per line. */
 async function argvFor(file: string): Promise<string[]> {
   const dir = mkdtempSync(join(tmpdir(), 'codex-proxy-argv-'))
