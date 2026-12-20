@@ -11,6 +11,7 @@ A stdio pass-through in front of `codex app-server`. Codex clients that start th
 | `model/list` answer | Every model gets `image` in `inputModalities`, so the client accepts an image. The result carries `"cheapshotProxy": "cheapshot-codex-proxy/1"`, which a launcher can check to know the proxy is the engine it talks to. |
 | `turn/start`, `turn/steer`, `thread/queue/add`, `thread/queue/update` | Each `localImage` item in `params.input`, and each `image` item with an inline `data:` URL, is read by `cheapshot --json` and replaced with a text item holding the redacted text. One converter serves all four methods. |
 | A failed read | The whole request is answered with a JSON-RPC error (code `-32000`) and nothing is forwarded. A remote image URL or an uploaded file id is refused the same way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput` holds an `input_image` item. |
+| After a converted request | The client gets one `hook/completed` notification for the thread (no turn id), whose single warning entry is a counts-only line such as `cheapshot -99% (1500→12 tok), 1 secret redacted`. It holds no OCR text, file names or redaction labels, and it is never sent to the engine. The Codex TUI shows it as a Hook row; T3 does not show it yet. |
 
 Every other message passes through unchanged and in order. A run without the `app-server` subcommand runs the real binary directly; options may come before it (`codex -c key=value app-server ...`).
 
