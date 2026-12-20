@@ -45,7 +45,7 @@ To try it for one session with nothing installed, from a clone of this repositor
 claude --plugin-dir paste-plugin
 ```
 
-Paste a screenshot with some text in it and ask: "Did you get an image block or text? Quote what it says." In the terminal and the desktop Code tab, your message should show just your question and one line under it with the tokens saved and the secrets redacted, such as `cheapshot -64% (198→72 tok), 1 secret redacted`. The model should say it got text and quote the OCR. By default, its reply also repeats the tokens saved.
+Paste a screenshot with some text in it and ask: "Did you get an image block or text? Quote what it says." In the terminal and the desktop Code tab, your message should show just your question and one line under it with the tokens saved and the secrets redacted, such as `cheapshot -63% (198→72 tok), 1 secret redacted`. The model should say it got text and quote the OCR. By default, its reply also repeats the tokens saved.
 
 ## Where it works
 
@@ -72,7 +72,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
    [end of Image #1]
    ```
 6. Drops the original prompt and resubmits the new text as your words (`asUser`). The drop reason and a toast carry one line, tokens and redactions first, such as `cheapshot -72% (979→272 tok), 0 secrets`.
-7. When an image reads as text, the [`UserMessage` display hook](https://code.claude.com/docs/en/plugins/mods/reference#render-sites) shows only what you typed in the terminal and the desktop Code tab, plus one line with the savings and the redaction count in the short result line's words (see "The result line"), even when the notice is `full`. If you pasted without typing, it shows only that line. With the notice `off`, only your typed words show, or `[Image read as text by cheapshot]` if you typed nothing. The OCR text, layout blocks and notes are hidden from the row; the model still receives all of them.
+7. When an image reads as text, the [`UserMessage` display hook](https://code.claude.com/docs/en/plugins/mods/reference#render-sites) shows only what you typed in the terminal and the desktop Code tab, plus one line with the savings and the redaction count in the short result line's words (see "The result line"), even when the notice is `full`. The terminal's `[Image #1]` reference is part of what you typed, so it stays above the line. With the notice `off`, only your typed words show, or `[Image read as text by cheapshot]` if there are none. The OCR text, layout blocks and notes are hidden from the row; the model still receives all of them.
 
 Why drop and resubmit: the engine owns a prompt's attachment list, so a hook cannot remove an image or put a different one in. The only way to keep the pixels away from the model is to stop that prompt and send a text-only one. The new text is built completely before anything is dropped. If the resubmit is refused, the plugin puts only your typed words back in the prompt box (no OCR text and no note, so nothing there can carry a live `#pixels` or `#cheapshot-allow`) and asks you to paste the image again; where there is no box (an SDK host such as T3), the toast says to paste again.
 
