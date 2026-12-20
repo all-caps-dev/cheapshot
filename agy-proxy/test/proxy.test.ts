@@ -21,7 +21,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const PROXY = join(here, '..', 'src', 'proxy.ts')
 const FAKE_BIN = join(here, 'fake-bin')
 
-type Msg = { id?: unknown; result?: any; error?: any }
+type Msg = { id?: unknown; method?: string; params?: any; result?: any; error?: any }
 
 /** Starts the proxy with the fakes; returns a send/receive pair and the log paths. */
 function start(extraEnv: Record<string, string> = {}) {
@@ -43,8 +43,10 @@ function start(extraEnv: Record<string, string> = {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   const waiting = new Map<string, (m: Msg) => void>()
+  const notifications: Msg[] = []
   createInterface({ input: child.stdout }).on('line', line => {
     const m = JSON.parse(line) as Msg
+    if (m.id === undefined) notifications.push(m)
     waiting.get(String(m.id))?.(m)
   })
   /** Sends one request and resolves with the answer that carries its id. */
@@ -56,7 +58,7 @@ function start(extraEnv: Record<string, string> = {}) {
   const agyLines = () =>
     existsSync(agyLog) ? readFileSync(agyLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
   const stop = () => child.kill()
-  return { request, agyLines, proxyLog, ocrArgv, stop }
+  return { request, notifications, agyLines, proxyLog, ocrArgv, stop }
 }
 
 /** A prompt as T3 sends it: text with its generated path line, an image block and an unlabelled PNG blob. */
@@ -78,6 +80,19 @@ test('images leave as redacted text, in order, and no image item is forwarded', 
 
   const turn = await p.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
   assert.equal(turn.result.stopReason, 'end_turn')
+  const toolCallId = p.notifications[0]?.params.update.toolCallId
+  assert.match(toolCallId, /^cheapshot-/)
+  assert.deepEqual(p.notifications, [{
+    jsonrpc: '2.0', method: 'session/update',
+    params: {
+      sessionId: 'sess_1',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId, kind: 'other', status: 'completed',
+        title: 'cheapshot -80% (150→30 tok, 2 imgs), 2 secrets redacted',
+      },
+    },
+  }])
+  assert.deepEqual(p.agyLines().map(m => m.method), ['initialize', 'session/prompt'])
 
   // The exact blocks agy got, in order: no original `data` or `blob` field and no path line survive.
   const sent = p.agyLines().find(m => m.method === 'session/prompt')
@@ -109,4 +124,5 @@ test('when a read fails the whole prompt is rejected and nothing is forwarded', 
   // already be in agy's log if it had been forwarded.
   await p.request(3, 'session/new', { cwd: '/', mcpServers: [] })
   assert.deepEqual(p.agyLines().map(m => m.method), ['session/new'])
+  assert.deepEqual(p.notifications, [])
 })
