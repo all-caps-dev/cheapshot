@@ -1,0 +1,77 @@
+// JavaScript (Node 22.18+). Scripted Codex app-server client for scripts/selfcheck/selfcheck.mjs.
+// Sends one turn with one image and prints masked log lines, then one line
+// "SELFCHECK_RESULT <json>" that the selfcheck reads.
+// Usage: node codex-client.mjs <image|pixels|direct> <image path>
+//   image   through codex-proxy: the image must leave as redacted text
+//   pixels  through codex-proxy with "#pixels": the turn must be refused before any read
+//   direct  the real `codex app-server`, no proxy: the managed text-only catalog must hold
+// Env: CHEAPSHOT_SELFCHECK_CODEX_BIN (real codex), CHEAPSHOT_SELFCHECK_CODEX_PROXY (proxy.ts),
+//      CHEAPSHOT_BIN, CHEAPSHOT_SELFCHECK_CWD (thread cwd), CHEAPSHOT_SELFCHECK_TIMEOUT (seconds).
+import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+
+const [mode, img] = process.argv.slice(2);
+const real = process.env.CHEAPSHOT_SELFCHECK_CODEX_BIN || 'codex';
+const proxy = process.env.CHEAPSHOT_SELFCHECK_CODEX_PROXY;
+if (!['image', 'pixels', 'direct'].includes(mode) || !img || (mode !== 'direct' && !proxy)) {
+  console.error('usage: node codex-client.mjs <image|pixels|direct> <image>; proxy modes need CHEAPSHOT_SELFCHECK_CODEX_PROXY');
+  process.exit(2);
+}
+const child = mode === 'direct'
+  ? spawn(real, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] })
+  : spawn(process.execPath, [proxy, 'app-server'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, CHEAPSHOT_CODEX_BIN: real, CHEAPSHOT_BIN: process.env.CHEAPSHOT_BIN || 'cheapshot' } });
+
+// Every line is masked before it is printed; rawSeen records that a whole fake key appeared at all.
+const KEY = /AKIA[A-Z0-9]{16}/g;
+const res = { mode, text: '', rawSeen: false, turnError: null, proxyMarker: null, modalities: null, forwarded0: false, timedOut: false };
+const log = (...a) => {
+  const s = a.join(' ');
+  if (s.match(KEY)) res.rawSeen = true;
+  if (/image items forwarded: 0/.test(s)) res.forwarded0 = true;
+  console.log(s.replace(KEY, 'AKIA<masked>'));
+};
+child.stderr.on('data', d => log('[stderr]', d.toString().trim()));
+
+let id = 0; const pending = new Map();
+const send = (method, params) => new Promise(r => { const i = ++id; pending.set(i, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
+const notify = (method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+let done; const turnDone = new Promise(r => (done = r));
+readline.createInterface({ input: child.stdout }).on('line', line => {
+  let m; try { m = JSON.parse(line); } catch { log('[raw]', line); return; }
+  if (m.id != null && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  // An engine request (an approval): decline it, the check never grants anything.
+  if (m.id != null && m.method) { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { decision: 'decline' } }) + '\n'); return; }
+  if (m.method === 'item/agentMessage/delta') res.text += m.params?.delta ?? '';
+  if (m.method === 'error') log('[error]', JSON.stringify(m.params));
+  if (m.method === 'turn/completed') done(m.params);
+});
+child.on('exit', () => done?.(null));
+
+const secs = Number(process.env.CHEAPSHOT_SELFCHECK_TIMEOUT || 180);
+const timer = setTimeout(() => { res.timedOut = true; finish(); }, secs * 1000);
+function finish() {
+  clearTimeout(timer);
+  if (res.text.match(KEY)) res.rawSeen = true;
+  res.text = res.text.replace(KEY, 'AKIA<masked>');
+  console.log('SELFCHECK_RESULT ' + JSON.stringify(res));
+  child.kill();
+  process.exit(0);
+}
+
+const init = await send('initialize', { clientInfo: { name: 'cheapshot-selfcheck', version: '1' } });
+if (init.error) { res.turnError = JSON.stringify(init.error); finish(); }
+notify('initialized', {});
+const ml = await send('model/list', {});
+res.proxyMarker = ml.result?.cheapshotProxy ?? null;
+res.modalities = ml.result?.data?.[0]?.inputModalities ?? null;
+log('model/list proxy:', res.proxyMarker ?? '(none)', 'first model inputModalities:', JSON.stringify(res.modalities));
+const th = await send('thread/start', { cwd: process.env.CHEAPSHOT_SELFCHECK_CWD || process.cwd(), approvalPolicy: 'never', sandbox: 'read-only' });
+if (th.error) { res.turnError = JSON.stringify(th.error); finish(); }
+const prompt = mode === 'pixels' ? 'Quote the text in this image exactly. #pixels' : 'Quote the text in this image exactly. Reply with the quote only.';
+const ts = await send('turn/start', { threadId: th.result.thread.id, input: [{ type: 'text', text: prompt }, { type: 'localImage', path: img }] });
+if (ts.error) { res.turnError = ts.error.message ?? JSON.stringify(ts.error); log('turn/start refused:', res.turnError); finish(); }
+const fin = await turnDone;
+log('turn/completed:', JSON.stringify(fin?.turn?.status ?? fin));
+finish();
