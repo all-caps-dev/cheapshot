@@ -50,8 +50,10 @@ HTML
   --force-device-scale-factor=2 --window-size=1000,520 --screenshot="$W/page.png" "file://$W/page.html" >/dev/null 2>&1
 [ -s "$W/page.png" ] || { echo "Chrome wrote no screenshot"; exit 1; }
 
-export TMPDIR="$W"   # the default mask folder lands in the temp dir (allow copies go under CHEAPSHOT_HOME)
-export CHEAPSHOT_HOME="$W"   # the grants folder (CHE-798) and the hook's ledger notes, never the real ones
+# Two folders: the Read hook refuses a cheapshot home inside $TMPDIR (CHE-920), as for real.
+export TMPDIR="$W/tmp"   # the agent temp dir; the default mask folder is under CHEAPSHOT_HOME (CHE-916)
+export CHEAPSHOT_HOME="$W/home"   # the grants folder (CHE-798), masked copies (CHE-916) and the hook's ledger notes, never the real ones
+mkdir -m 700 "$TMPDIR" "$CHEAPSHOT_HOME"
 
 # The real hook, with this binary first on PATH.
 hook="$here/../plugin/hooks/cheapshot-read.sh"
@@ -151,8 +153,8 @@ echo "original redactions: $(printf '%s' "$orig" | jq -c '.results[0].redactions
 m=$(vision_read mask --json "$W/page.png") || { echo "mask failed"; exit 1; }
 masked=$(printf '%s' "$m" | jq -r '.masked')
 echo "mask: $(printf '%s' "$m" | jq -c '{box_count, redactions, width, height, rounds}')"
-[ -s "$masked" ] && pass "masked copy written under \$TMPDIR/cheapshot-masked" || fail "no masked copy"
-case "$masked" in "$W"/cheapshot-masked/*|/private"$W"/cheapshot-masked/*) ;; *) fail "masked path outside the scratch folder: $masked";; esac
+[ -s "$masked" ] && pass "masked copy written under \$CHEAPSHOT_HOME/cheapshot-masked" || fail "no masked copy"
+case "$masked" in "$CHEAPSHOT_HOME"/cheapshot-masked/*|/private"$CHEAPSHOT_HOME"/cheapshot-masked/*) ;; *) fail "masked path outside the scratch folder: $masked";; esac
 
 sample() { swift "$here/mask-sample.swift" "$W/page.png" "$masked" "$@"; }
 

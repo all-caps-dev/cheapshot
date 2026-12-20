@@ -15,8 +15,8 @@
 #        scripts/check-redact-portable-tests.sh --log <file>
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 # --log runs no tests: it checks the floors and the three-gate test against <file>, the saved
-# output of a swift test run that already ran these suites. macOS test-core passes the log of its
-# Tests step, so the 11 suites run once there, not twice (the second run cost about 16 minutes on
+# output of a swift test run that already ran these suites. macOS test-portable passes the log of its
+# Portable tests step, so the 11 suites run once there, not twice (the second run cost about 16 minutes on
 # the hosted Mac). A missing or empty log fails, and so does a suite that log did not run.
 # A relative --log path is the caller's, so resolve it before the cd below.
 case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
