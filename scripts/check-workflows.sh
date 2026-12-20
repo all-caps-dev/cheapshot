@@ -524,6 +524,19 @@ ruby -ryaml -e '
   m = main.size == 1 && main[0].match(/\Ascripts\/check-ios-core\.sh((?: --skip [A-Za-z0-9_]+)*)\z/)
   skips = m ? m[1].scan(/--skip ([A-Za-z0-9_]+)/).flatten : nil
   bad << "ios-core: needs exactly one step that runs scripts/check-ios-core.sh [--skip <Suite>]..." unless skips
+  # CHE-919: ios-core runs only CheapshotCoreTests, so CheapshotPortableTests (the golden cases)
+  # must run in ios-portable, a gating job with one step that runs exactly --portable.
+  port = jobs["ios-portable"]
+  if port.is_a?(Hash)
+    bad << "ios-portable: job must gate (no if:, no continue-on-error)" if port.key?("if") || (port.key?("continue-on-error") && port["continue-on-error"] != false)
+    # ios-core is red on most days, so a needs: would skip the golden cases with it.
+    bad << "ios-portable: job must not set needs:" if port.key?("needs")
+    pst = (port["steps"] || []).select { |s| s["run"].to_s.include?("check-ios-core.sh") }
+    bad << "ios-portable: needs exactly one step that runs exactly scripts/check-ios-core.sh --portable" unless pst.size == 1 && pst[0]["run"].to_s.strip == "scripts/check-ios-core.sh --portable"
+    pst.each { |s| bad << "ios-portable: the check-ios-core.sh step must gate (no continue-on-error, no if:)" if s.key?("if") || (s.key?("continue-on-error") && s["continue-on-error"] != false) }
+  else
+    bad << "ios-portable: job missing; CheapshotPortableTests and the golden cases run only there (CHE-919)"
+  end
   suites = []
   jobs.keys.select { |k| k.start_with?("ios-slow") }.each do |name|
     st = (jobs[name]["steps"] || []).select { |s| s["run"].to_s.include?("check-ios-core.sh") }
