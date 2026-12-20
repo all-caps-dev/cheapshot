@@ -671,4 +671,137 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(r.allSatisfy(\.fenced))
         XCTAssertEqual(Layout.text(r), "```\nnan width\n def main():\n     x = compute()\n     return x\n```")
     }
+
+    // MARK: - Display order: bands and the fence guard (CHE-933, CHE-934, CHE-935)
+
+    /// The text shown to the model for these lines: main's render, then `Layout.shown`.
+    func shownTexts(_ lines: [OCRLine]) -> [String] { Layout.shown(Layout.render(lines)).map(\.text) }
+
+    /// Three columns of `rows` lines each, 16 px tall on a 20 px pitch, starting at `y`. A gap
+    /// after row `breakAfter` pushes the rest of the rows down by `breakGap` px.
+    func panel(_ name: String, y: CGFloat, rows: Int = 4, breakAfter: Int? = nil, breakGap: CGFloat = 0) -> [OCRLine] {
+        (0..<3).flatMap { c in
+            (0..<rows).map { r in
+                let push = breakAfter.map { r > $0 ? breakGap : 0 } ?? 0
+                return pane("\(name) c\(c) r\(r)", x: CGFloat(c) * 400, width: 300, y: y + CGFloat(r) * 20 + push)
+            }
+        }
+    }
+
+    /// CHE-933: two panels stacked one above the other, each with the same three columns, are
+    /// shown panel by panel, not as three full-height columns that interleave them.
+    func testStackedPanelsReadBandByBand() {
+        let before = panel("before", y: 0), after = panel("after", y: 200)   // 124 px of empty strip
+        XCTAssertEqual(shownTexts(after + before), before.map(\.text) + after.map(\.text), "the panels interleaved")
+    }
+
+    /// CHE-933 guard: one three-column page with an ordinary paragraph break across all three
+    /// columns (under `bandGap` line heights) is still shown column by column.
+    func testSingleThreeColumnPageStillReadsColumnByColumn() {
+        let lines = panel("page", y: 0, rows: 6, breakAfter: 2, breakGap: 20)   // 24 px strip
+        XCTAssertNil(Layout.bands(lines), "a paragraph break cut the page into bands")
+        XCTAssertEqual(Layout.sorted(lines).map(\.text), lines.map(\.text), "precondition: main reads column by column")
+        XCTAssertEqual(shownTexts(lines), Layout.render(lines).map(\.text), "the shown page is not main's")
+    }
+
+    /// CHE-934: two prose columns under a full-width header are shown header, then the whole
+    /// left column, then the whole right one. The header merges them into one span in main's order.
+    func testProseColumnsUnderAFullWidthLineReadLeftThenRight() {
+        let header = pane("header across the page", x: 92, width: 1812, y: 0)
+        let left = (0..<5).map { pane("left \($0)", x: 317, width: 593, y: 40 + CGFloat($0) * 20) }
+        let right = (0..<5).map { pane("right \($0)", x: 1032, width: 645, y: 40 + CGFloat($0) * 20) }
+        XCTAssertEqual(shownTexts(right + [header] + left), [header.text] + left.map(\.text) + right.map(\.text),
+                       "the columns interleaved")
+        // A main column wider than half the page beside a narrow one: its lines have a neighbour
+        // on their row, so they are column lines, not crossings.
+        let wideHeader = pane("header", x: 0, width: 1000, y: 0)
+        let article = (0..<5).map { pane("article \($0)", x: 0, width: 600, y: 40 + CGFloat($0) * 20) }
+        let sidebar = (0..<5).map { pane("sidebar \($0)", x: 650, width: 350, y: 40 + CGFloat($0) * 20) }
+        XCTAssertEqual(shownTexts(sidebar + [wideHeader] + article),
+                       [wideHeader.text] + article.map(\.text) + sidebar.map(\.text), "unequal columns interleaved")
+    }
+
+    /// CHE-934 guard (the card's): one paragraph with a ragged right edge, some lines over half
+    /// its width, is not cut at its long lines: there are no two columns for them to cross.
+    func testOneWideParagraphIsNotSplit() {
+        let lines = (0..<6).map { pane("line \($0)", x: 0, width: $0 % 2 == 0 ? 900 : 400, y: CGFloat($0) * 20) }
+        XCTAssertNil(Layout.bands(lines), "a long line in one paragraph became a band")
+        XCTAssertEqual(shownTexts(lines), lines.map(\.text))
+    }
+
+    /// CHE-934 guard: a chat transcript whose long message spans both sides is not cut at it.
+    /// Its short left and right bubbles form two span groups, but they never share a row, so
+    /// they are not side-by-side columns for the long message to cross.
+    func testLongMessageInATranscriptIsNotACrossingLine() {
+        var lines: [OCRLine] = []
+        for i in 0..<4 {
+            lines.append(pane("left \(i)", x: 0, width: 200, y: CGFloat(2 * i) * 20))
+            lines.append(pane("right \(i)", x: 800, width: 200, y: CGFloat(2 * i + 1) * 20))
+        }
+        lines.append(pane("long message", x: 0, width: 900, y: 160))
+        lines.append(pane("left after", x: 0, width: 200, y: 180))
+        XCTAssertNil(Layout.bands(lines), "a long chat message became a band")
+        XCTAssertEqual(shownTexts(lines), lines.map(\.text), "the transcript left row order")
+    }
+
+    /// CHE-934 guard: a sidebar whose rows line up with the left bubbles cannot lend a transcript
+    /// the shared rows a crossing needs. Only the columns the long message overlaps count.
+    func testSidebarDoesNotMakeATranscriptSideBySide() {
+        var lines: [OCRLine] = []
+        for i in 0..<3 {
+            lines.append(pane("left \(i)", x: 0, width: 150, y: CGFloat(2 * i) * 20))
+            lines.append(pane("right \(i)", x: 550, width: 150, y: CGFloat(2 * i + 1) * 20))
+            lines.append(pane("side \(i)", x: 900, width: 100, y: CGFloat(2 * i) * 20))
+        }
+        lines.append(pane("long message", x: 0, width: 700, y: 120))
+        XCTAssertNil(Layout.bands(lines), "the sidebar made the transcript a pair of columns")
+        XCTAssertEqual(shownTexts(lines), Layout.sorted(lines).map(\.text))
+    }
+
+    /// Boxes at the ends of the float range do not trap the band merge: two distances overflow
+    /// to infinity and tie, and the merge must not pick a strip past the end.
+    func testHugeBoxesDoNotTrapTheBandMerge() {
+        let lines = (0..<3).map { pane("low \($0)", x: CGFloat($0) * 400, width: 300, y: -1.5e308) }
+            + [pane("high", x: 0, width: 300, y: 1.5e308)]
+        XCTAssertEqual(Layout.shownColumns(lines).flatMap { $0 }.sorted(), Array(lines.indices))
+        XCTAssertEqual(Layout.shown(Layout.render(lines)).count, 4)
+    }
+
+    /// CHE-935: captions under scattered thumbnails share a cell width, so main's render fences
+    /// them with up to `maxIndent` spaces; the shown text has no fence and no indent.
+    func testScatteredCaptionsAreNotFenced() {
+        let lines = [mono("Learned", x: 0, y: 0), mono("Clickbal", x: 8 * 60, y: 16),
+                     mono("Became Engaged to", x: 8 * 120, y: 32)]
+        XCTAssertTrue(Layout.render(lines).allSatisfy(\.fenced), "precondition: main's render fences them")
+        let shown = Layout.shown(Layout.render(lines))
+        XCTAssertFalse(shown.contains(where: \.fenced))
+        XCTAssertEqual(shown.map(\.text), lines.map(\.text))
+    }
+
+    /// CHE-935 guard: a code block indented right up to `maxIndent` cells stays one fenced block.
+    func testIndentedCodeBlockStaysFenced() {
+        let lines = [mono("func a() {", x: 0, y: 0), mono("let b = 1", x: 8 * 4, y: 16),
+                     mono("deeply.nested()", x: 8 * CGFloat(Layout.maxIndent), y: 32), mono("}", x: 0, y: 48)]
+        let shown = Layout.shown(Layout.render(lines))
+        XCTAssertTrue(shown.allSatisfy(\.fenced))
+        XCTAssertEqual(shown[2].text, String(repeating: " ", count: Layout.maxIndent) + "deeply.nested()")
+    }
+
+    /// CHE-935 guard: one far line that shares the block's cell width does not unfence the
+    /// block. All nine lines stay fenced with main's indents.
+    func testOneFarVoterKeepsTheCodeBlockFenced() {
+        var lines = (0..<8).map { mono("let v\($0) = \($0)", x: CGFloat($0 % 3) * 32, y: CGFloat($0) * 16) }
+        lines.insert(mono("far = 1", x: 8 * 60, y: 4 * 16 + 8), at: 4)
+        let main = Layout.render(lines)
+        XCTAssertTrue(main.allSatisfy(\.fenced), "precondition: main fences all nine")
+        let shown = Layout.shown(main)
+        XCTAssertTrue(shown.allSatisfy(\.fenced))
+        XCTAssertEqual(shown.map(\.text), main.map(\.text))
+        // The smallest block: two lines at the margin, one at the cap.
+        let small = Layout.render([mono("x = compute()", x: 0, y: 0), mono("y = other()", x: 0, y: 16),
+                                   mono("# trailing note", x: 8 * 45, y: 32)])
+        XCTAssertTrue(small.allSatisfy(\.fenced), "precondition: main fences all three")
+        XCTAssertEqual(Layout.shown(small).map(\.text), small.map(\.text))
+        XCTAssertTrue(Layout.shown(small).allSatisfy(\.fenced))
+    }
 }

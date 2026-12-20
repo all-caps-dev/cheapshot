@@ -29,6 +29,15 @@ submit "$model" "Read $d/test\ image.png" | jq -e --arg fake "$fake" '
         (.additionalContext | contains("[AWS_KEY]")))' >/dev/null
 echo "ok: $(jq '.models | length' "$d/models.json") text-only models and redacted image context"
 
+# Failure: #pixels asks for pixels Codex never gets, so an image prompt with it is refused.
+submit "$model" "Look at $d/test\ image.png #pixels" | jq -e '
+    .decision == "block" and (.reason | contains("#pixels is not supported"))' >/dev/null
+echo "ok: #pixels with an image blocked"
+
+# Happy: the marker with no image is ordinary text.
+submit "$model" "what does #pixels do" | jq -e '. == {}' >/dev/null
+echo "ok: #pixels without an image passes"
+
 # Failure: a model outside the generated catalog must stop the turn.
 submit not-a-real-model hello | jq -e '
     .decision == "block" and (.reason | contains("model absent"))' >/dev/null

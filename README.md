@@ -75,7 +75,7 @@ Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.i
 > - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
 > - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
 
-These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` differently: typed in a prompt that carries a pasted image, it sends that raw paste, unmasked, for that one prompt.
+These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` too: typed in a prompt that carries a pasted image, it sends a masked copy of that paste (secrets painted black) through the same one-view ticket, for that one prompt.
 
 ## Install with an agent
 
@@ -96,7 +96,7 @@ claude plugin install cheapshot@all-caps-dev
 claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
-The same install works in the Code tab of the Claude desktop app. Then start a new session. `cheapshot` reads a path you give Claude, such as `Read /Users/you/Desktop/shot.png`. `cheapshot-paste` sends screenshots you paste or drag into a prompt as redacted text instead of pixels. Its `#pixels` sends the raw paste for that one prompt, not a masked copy. See [paste-plugin/README.md](paste-plugin/README.md). Desktop Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.
+The same install works in the Code tab of the Claude desktop app. Then start a new session. `cheapshot` reads a path you give Claude, such as `Read /Users/you/Desktop/shot.png`. `cheapshot-paste` sends screenshots you paste or drag into a prompt as redacted text instead of pixels. Its `#pixels` sends a masked copy of the paste for that one prompt. See [paste-plugin/README.md](paste-plugin/README.md). Desktop Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.
 
 ## T3 Code
 

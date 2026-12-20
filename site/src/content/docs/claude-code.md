@@ -77,9 +77,9 @@ nothing to read or cover.
 
 ## Masked images
 
-With a [pasted image](#pasted-images) in the same prompt, `#pixels` sends
-the original unmasked. For a masked copy, have Claude read a file by path,
-then send this by itself.
+With a [pasted image](#pasted-images) in the same prompt, `#pixels` sends a
+masked copy of that image (cheapshot-paste 0.1.3 or later). For a file on
+disk, have Claude read it by path, then send this by itself.
 
 ```text
 #pixels
@@ -183,10 +183,12 @@ Press **Ctrl+O** in the terminal to see exactly what Claude got. The desktop
 session history. [T3 Code](/cheapshot/t3-code/#attached-images) shows its own
 notice.
 
-:::caution
-Typing `#pixels` in the prompt with the screenshot sends the original
-**unmasked**. For a [masked copy](#masked-images), give Claude the file path
-and send `#pixels` by itself after the Read.
+:::note
+Typing `#pixels` in the prompt with the screenshot sends a
+[masked copy](#masked-images) instead of the text: secrets are painted black,
+and Claude opens the copy with Read once, within five minutes. If masking
+fails, Claude gets the text as usual. Needs cheapshot-paste 0.1.3 or later;
+older versions sent the original unmasked.
 :::
 
 ## The escape hatch

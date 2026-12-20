@@ -17,9 +17,7 @@
 // (LEVEL_FILE), numbered by rising paranoia (LEVELS below):
 //   00 off: redacted OCR text and the layout block, no closing note at all.
 //   01 normal (no file, the default): the same, with the ask-first note.
-//      It makes no masked copy: the cheapshot plugin's Read hook (0.2.0)
-//      opens a masked copy only with a #pixels ticket, and a mask run by a
-//      hook writes none, so that Read would be denied. 01 differs from 02
+//      It makes no masked copy unless the person types #pixels (below). 01 differs from 02
 //      only in the image labels (02 numbers images and shows no file name)
 //      and in T3's path-only image lines (read at 01, dropped with a notice
 //      at 02). An image beside audio or a document goes as is at 00 only;
@@ -29,8 +27,11 @@
 //   04 lockdown: every attachment the mod sees is withheld, no pixels and no
 //      OCR text, until the person types #cheapshot-allow (UNLOCK_WINDOW_MS).
 // An unknown or unreadable setting fails closed to 02.
-// `#pixels` is the same at 00 to 02: the raw image, for that one prompt; at 04
-// it needs #cheapshot-allow first.
+// `#pixels` is the same at 00 to 02: a masked copy of each image (secrets
+// painted black, by `cheapshot prompt-pixels`), never the raw image. The resubmit
+// carries text only, so the model is told the copy's path and opens it with Read,
+// once, through the cheapshot plugin's ticket (PIXELS_KEEP_S). If masking fails,
+// the image is read as text as usual. At 04 it needs #cheapshot-allow first.
 // Any failure to read an image (cheapshot missing, slow, erroring, a non-zero
 // exit; bytes unreadable) HOLDS THE PROMPT BACK. Every image that reads empty is
 // read once more; a retry that fails or leaves an image out holds it back too.
@@ -76,8 +77,8 @@ export type Deps = {
 type Next = (e: PromptSubmitInput) => Promise<PromptSubmitResult>
 
 /**
- * Typed in the prompt, it sends the images as pixels. A whole word: it ends at whitespace or
- * the end of the text, so `#pixels-grid` is not the marker.
+ * Typed in the prompt, it sends a masked copy of each image (never the raw paste). A whole
+ * word: it ends at whitespace or the end of the text, so `#pixels-grid` is not the marker.
  */
 export const PIXELS_MARKER = /(^|\s)#pixels(?=\s|$)/gi
 
@@ -117,8 +118,8 @@ const REDACTION_UNKNOWN = 'cheapshot did not say it redacted the text (needs che
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
  * the tag for a prompt hook whose image never went to the model, so `cheapshot --ledger` counts
- * the line as a real saving. Every level uses it: no level offers the model a masked copy (see
- * the level list above).
+ * the line as a real saving. Every level uses it. A `#pixels` masked copy writes no line here:
+ * `cheapshot prompt-pixels` writes none, and the Read hook's redeem writes a `masked` line.
  * The warm-up and the empty-read retry write no line (`--no-ledger`): the first run already
  * counted that image. Not covered: when every image in a paste is a photo and goes as pixels
  * (00 only), the first run's line still counts a saving that did not happen.
@@ -159,6 +160,50 @@ export const PENDING_MARK = 'cheapshot-paste: still running in the background'
  */
 export const PERL = '/usr/bin/perl'
 export const SETSID_EXEC = 'use POSIX (); POSIX::setsid(); exec { $ARGV[0] } @ARGV; exit 127'
+
+/**
+ * #pixels: seconds the pasted original is kept after `cheapshot prompt-pixels` masks it. The
+ * ticket the Read of the masked copy redeems checks the original's hash and lasts 5 minutes,
+ * so the original stays that long (plus a margin) in its 0700 temp folder, then is removed.
+ */
+export const PIXELS_KEEP_S = 330
+/** #pixels: prompt-pixels has its own 40 s budget; this covers it plus the lock wait. */
+export const PIXELS_TIMEOUT_MS = 60_000
+/** #pixels: seconds prompt-pixels waits for the cheapshot lock (one run at a time). */
+export const PIXELS_LOCK_WAIT_S = 15
+
+/**
+ * POSIX sh, run as `/bin/sh -c KEEP_SCRIPT cheapshot-paste <dir> <seconds>` under setsid:
+ * removes <dir> after <seconds> in the background, so the hook returns at once.
+ */
+export const KEEP_SCRIPT = `d=$1 s=$2
+case $d in /*/cheapshot-paste.*) ;; *) exit 64 ;; esac
+( /bin/sleep "$s"; /bin/rm -rf -- "$d" ) </dev/null >/dev/null 2>&1 &`
+
+/** The argv that removes a #pixels temp folder after PIXELS_KEEP_S. */
+export function keepArgv(dir: string): string[] {
+  return [PERL, '-e', SETSID_EXEC, '/bin/sh', '-c', KEEP_SCRIPT, 'cheapshot-paste', dir, String(PIXELS_KEEP_S)]
+}
+
+/** A refused #pixels resubmit: the marker is not put back in the box, so the toast says to retype it. */
+const PIXELS_AGAIN = 'paste the image again and type #pixels'
+
+/** One masked copy for #pixels: the image's label and the copy's path. */
+export type MaskedCopy = { label: string; masked: string }
+
+/**
+ * What the model gets for #pixels: the typed text (marker and T3 image lines removed), then
+ * one line per masked copy. No `#pixels` and no `is saved at:` in it, so no prompt hook reads
+ * the resubmit as another #pixels request.
+ */
+export function maskedText(typed: string, copies: readonly MaskedCopy[]): string {
+  const lines = copies.map(
+    c =>
+      `[cheapshot: masked copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
+      'Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.]',
+  )
+  return [stripAttachmentPaths(stripPixelsMarker(typed), true), ...lines].filter(t => t !== '').join('\n\n')
+}
 
 /**
  * POSIX sh, run as `/bin/sh -c DETACH_SCRIPT cheapshot-paste <dir> <waitMs>
@@ -413,7 +458,7 @@ export const CAPTURED_HELD =
   'cheapshot: prompt held back (a slash command or hidden prompt cannot drop the captured-window data T3 added); send it as a plain prompt'
 
 export const COMMAND_HELD =
-  'cheapshot: prompt held back, image NOT sent (a slash command or hidden prompt cannot carry OCR text in place of the image). Send the image in a plain prompt, or add #pixels to send it with the command'
+  'cheapshot: prompt held back, image NOT sent (a slash command or hidden prompt cannot carry OCR text in place of the image). Send the image in a plain prompt (#pixels does not help on a command)'
 
 /** The drop line when no image in the paste read as text: none went as pixels either. */
 export function noTextLine(n: number): string {
@@ -423,7 +468,7 @@ export function noTextLine(n: number): string {
 
 /** The drop reason, also toasted, when an image could not be read. */
 export function heldBack(why: string): string {
-  return `cheapshot: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send the image itself`
+  return `cheapshot: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send a masked copy`
 }
 
 // Where cheapshot was found: resolved once per module load (a reload
@@ -1136,7 +1181,7 @@ export function warmIfStale(deps: Pick<Deps, 'run' | 'getHome'>, hasImages: bool
  * this line. The image itself is never sent.
  */
 export function notSentNotice(n: number, why: string): string {
-  return `[cheapshot: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]`
+  return `[cheapshot: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]`
 }
 
 /**
@@ -1374,6 +1419,68 @@ export function createHandler(deps: Deps) {
     }
   }
 
+  /**
+   * #pixels: one masked copy per image, from `cheapshot prompt-pixels` (every built-in rule,
+   * plus the custom rules file), with a Read ticket each. A pasted image is written to a 0700
+   * temp folder that is kept PIXELS_KEEP_S for the ticket's hash check; a T3 file is used in
+   * place. Any image left unmasked throws a PassThrough: nothing is half sent.
+   */
+  async function maskCopies(images: readonly Source[], level: Level): Promise<MaskedCopy[]> {
+    const bin = await findBinary()
+    const dir = await makeTempDir()
+    let kept = false
+    try {
+      const files: string[] = []
+      for (const [i, image] of images.entries()) {
+        if (image.path !== undefined) {
+          files.push(image.path)
+          continue
+        }
+        const { base64, mediaType } = await readAll(image.id ?? '')
+        const file = `${dir}/image-${i + 1}.${EXTENSIONS[mediaType] ?? 'png'}`
+        await writeBytes(file, base64)
+        files.push(file)
+      }
+      const prompt = ['#pixels', ...files.map((f, i) => `[Attached image "image-${i + 1}" is saved at: ${f}]`)].join('\n')
+      const sid = plainId(await deps.sessionId?.().catch(() => undefined))
+      const rules = await rulesArgs()
+      const ran = await deps
+        .run(
+          [LOCKF, '-k', '-s', '-t', String(PIXELS_LOCK_WAIT_S), lockPath(dir), bin, 'prompt-pixels',
+            '--cwd', dir, ...(sid ? ['--session', sid] : []), '--tool', 'Read'],
+          { stdin: prompt, timeoutMs: PIXELS_TIMEOUT_MS, ...(rules[1] ? { env: { CHEAPSHOT_RULES: rules[1] } } : {}) },
+        )
+        .catch((err: unknown) => {
+          throw new PassThrough(`cheapshot prompt-pixels did not finish (${short(err)})`)
+        })
+      if (ran.exitCode !== 0) throw new PassThrough(`cheapshot prompt-pixels exited ${ran.exitCode}`)
+      let out: { images?: { masked?: unknown; status?: unknown }[] }
+      try {
+        out = JSON.parse(ran.stdout) as typeof out
+      } catch {
+        throw new PassThrough('cheapshot prompt-pixels gave no JSON')
+      }
+      const got = out.images ?? []
+      const copies = files.map((_, i): MaskedCopy => {
+        const r = got[i]
+        if (got.length !== files.length || r?.status !== 'masked' || typeof r.masked !== 'string' || r.masked === '') {
+          throw new PassThrough(`no masked copy of ${labelOf(images[i]!, i, level)}`)
+        }
+        return { label: labelOf(images[i]!, i, level), masked: r.masked }
+      })
+      // Keep the pasted originals for the ticket. A folder that cannot be scheduled for removal
+      // is removed now: its tickets then fail, so nothing is sent.
+      if (images.some(im => im.path === undefined)) {
+        const keep = await deps.run(keepArgv(dir)).catch(() => undefined)
+        if (keep?.exitCode !== 0) throw new PassThrough('could not keep the pasted image for its masked copy')
+        kept = true
+      }
+      return copies
+    } finally {
+      if (!kept) await removeTempDir(dir)
+    }
+  }
+
   // Toasts and the status line never throw out of the handler: a failure path
   // that threw would leave the decision to the register's .catch instead.
   const toast = (text: string): void => {
@@ -1493,15 +1600,9 @@ export function createHandler(deps: Deps) {
     if (images.length === 0 && pathImages.length === 0 && commandImages === 0) return next(e)
     const count = images.length || pathImages.length || commandImages
 
-    // Opt-out: #pixels sends the images as they are, marker removed (a command's text is
-    // not rewritten by the engine, so it goes as it came).
-    if (markers && hasPixelsMarker(text)) {
-      toast('cheapshot: #pixels, sending the image itself')
-      return next(special ? e : { ...e, text: stripPixelsMarker(text) })
-    }
-
     // A slash command or hidden prompt with an image: its text cannot be replaced, so the
-    // image cannot be swapped for OCR text. Held back, never sent as pixels or as a path.
+    // image cannot be swapped for OCR text or a masked copy (#pixels included). Held back,
+    // never sent as pixels or as a path.
     if (special) {
       toast(COMMAND_HELD)
       return { drop: COMMAND_HELD }
@@ -1520,6 +1621,66 @@ export function createHandler(deps: Deps) {
         return { drop: `cheapshot: ${count} image${count === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice` }
       }
       return { drop }
+    }
+
+    // A refused resubmit: the person's typed words go back in the prompt box, so nothing
+    // they typed is lost.
+    const rescue = (why: string, again = 'paste the image again') => {
+      // Someone else's prompt never goes in the person's box: Enter would send it as theirs.
+      if (!person) {
+        toast(`cheapshot: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
+        return
+      }
+      // Only the person's typed words go back in the box: no OCR text and no generated note,
+      // so nothing put there can carry a live #pixels or #cheapshot-allow.
+      const words = heldWords(text)
+      if (words === '') {
+        toast(`cheapshot: resubmit refused (${why}); ${again}`)
+        return
+      }
+      void deps
+        .fill(words)
+        .catch(() => ({ isFilled: false }))
+        .then(r =>
+          toast(
+            r.isFilled
+              ? `cheapshot: resubmit refused (${why}); your typed words are in the prompt box; ${again}`
+              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; ${again}`,
+          ),
+        )
+    }
+    // #pixels: a masked copy of each image instead of OCR text, never the raw image. If
+    // masking fails, the image is read as text below, marker removed, and the level 00
+    // photo pass is off: the person asked for a masked copy, not the original.
+    let pixelsFailed = false
+    if (markers && hasPixelsMarker(text)) {
+      // The marker is spent here: a hold's resubmit or a fallback must not carry it on.
+      text = stripPixelsMarker(text)
+      e = { ...e, text }
+      const mixed = images.length > 0 && images.length !== attachments.length
+      if (mixed) return hold('it also carries audio or a document, which cannot go beside a masked copy; send them in separate prompts')
+      if (images.some(a => !a.id)) return hold('an image has no handle to read')
+      for (const l of pathImages) {
+        if (!(await isT3File(l.path).catch(() => false))) return hold('an attached image file could not be checked')
+      }
+      const sources: Source[] = images.length > 0 ? images : pathImages.map(l => ({ filename: l.name, path: l.path }))
+      status(maskingStatus(count))
+      const copies = await maskCopies(sources, level).catch((err: unknown) => (err instanceof PassThrough ? err.message : short(err)))
+      status(undefined)
+      if (typeof copies !== 'string') {
+        // Typed over a running turn (and not asked to wait): enter that turn, so the model reads
+        // the copy while its 5-minute ticket and the kept original are still good.
+        const midTurn = e.turnId !== undefined && !e.wait
+        void deps.submit({ text: maskedText(text, copies), ...asUserOf(e), ...(midTurn ? { wait: false } : {}) }).then(
+          r => (r.drop !== undefined ? rescue(r.drop, PIXELS_AGAIN) : undefined),
+          err => rescue(short(err), PIXELS_AGAIN),
+        )
+        const line = `cheapshot: #pixels, sending a masked copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (secrets painted black)`
+        toast(line)
+        return { drop: line }
+      }
+      toast(`cheapshot: #pixels, no masked copy (${copies}); sending text instead`)
+      pixelsFailed = true
     }
 
     if (pathImages.length > 0) {
@@ -1553,7 +1714,7 @@ export function createHandler(deps: Deps) {
       // At 00, a paste of photos only (no text, even after a retry) goes as pixels: there is
       // nothing to read. Every other failure holds the prompt back (privacy first).
       status(undefined)
-      if (err instanceof NoText) {
+      if (err instanceof NoText && !pixelsFailed) {
         toast(`cheapshot: ${err.message}; sending the image itself`)
         return next(e)
       }
@@ -1587,32 +1748,7 @@ export function createHandler(deps: Deps) {
     const due = person && mode !== 'off' && (await firstNoteDue(await deps.sessionId?.().catch(() => undefined)).catch(() => false))
 
     // Queue the resubmission first. A plugin's prompt runs once the session
-    // is idle, so it is not awaited here. If it is refused, the text goes
-    // back in the prompt box so nothing the person typed is lost.
-    const rescue = (why: string) => {
-      // Someone else's prompt never goes in the person's box: Enter would send it as theirs.
-      if (!person) {
-        toast(`cheapshot: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
-        return
-      }
-      // Only the person's typed words go back in the box: no OCR text and no generated note,
-      // so nothing put there can carry a live #pixels or #cheapshot-allow.
-      const words = heldWords(text)
-      if (words === '') {
-        toast(`cheapshot: resubmit refused (${why}); paste the image again`)
-        return
-      }
-      void deps
-        .fill(words)
-        .catch(() => ({ isFilled: false }))
-        .then(r =>
-          toast(
-            r.isFilled
-              ? `cheapshot: resubmit refused (${why}); your typed words are in the prompt box; paste the image again`
-              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; paste the image again`,
-          ),
-        )
-    }
+    // is idle, so it is not awaited here (rescue, above).
     void deps.submit({ text: newText, ...asUserOf(e) }).then(
       r => (r.drop !== undefined ? rescue(r.drop) : undefined),
       err => rescue(short(err)),
@@ -1814,10 +1950,10 @@ export function closingNote(images: readonly OcrImage[], level: Level): string |
  * only mod text T3 Code shows). Later pastes do not repeat it.
  */
 export const FIRST_PASTE_NOTE =
-  'cheapshot-paste is on: pastes are read on device and redacted; #pixels sends the image itself'
+  'cheapshot-paste is on: pastes are read on device and redacted; #pixels sends a masked copy'
 
 /** The short mode's first-paste note. Same facts, fewer words. */
-export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends the image'
+export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends a masked copy'
 
 // Fallback when there is no session id. With one, NOTICE_SEEN_DIR decides;
 // seenSessions only saves a file check on later pastes in this module load.
@@ -1837,6 +1973,11 @@ export function withFirstNote(line: string, level?: Level): string {
   return `${line}. ${FIRST_PASTE_NOTE}${level === undefined ? '' : ` (level ${levelName(level)})`}`
 }
 
+/** The status line while cheapshot masks the images for #pixels. */
+export function maskingStatus(n: number): string {
+  return `cheapshot: masking ${n} image${n === 1 ? '' : 's'} for #pixels...`
+}
+
 /** The status line while cheapshot reads. */
 export function readingStatus(n: number): string {
   return `cheapshot: reading ${n} image${n === 1 ? '' : 's'} on device...`
@@ -1847,7 +1988,7 @@ export function readingStatus(n: number): string {
  * pixels, never the model.
  */
 export const ASK_FIRST_NOTE =
-  '[cheapshot: if this text is too unclear and you need the image itself, ask the user first; they can resend it with #pixels. Do not request or open the image file yourself.]'
+  '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
 
 /**
  * `Image #N (filename)`, or `Image #N` alone from level 02 up, where no file name is shown

@@ -87,7 +87,9 @@ public enum Pipeline {
     public enum Redaction {
         /// Redact with these rules. The normal case.
         case redact(Redactor)
-        /// Leave the text exactly as read: the CLI's --raw. Every result says `redacted: false`.
+        /// Leave the text unredacted: the CLI's --raw. Every result says `redacted: false`. An image
+        /// read still shows its lines in display order (`shownPage`), with no line changed but the
+        /// CHE-935 un-fencing.
         case raw
 
         public var isRedacting: Bool {
@@ -354,7 +356,8 @@ public enum Pipeline {
         /// What the image would cost an agent to look at, and what the text costs instead.
         public var imageTokens: Int
         public var textTokens: Int
-        /// False only for a `.raw` read: then `text` and `lines` are exactly what OCR read.
+        /// False only for a `.raw` read: then `text` and `lines` hold what OCR read, unredacted, in
+        /// display order (`shownPage`).
         public var redacted: Bool
         /// The cold-start check (v0.6.0, OCR.recognizeLayoutChecked): `retried` is true when a
         /// second OCR pass ran; `screenshotLike` is the image heuristic most retries are gated on.
@@ -439,14 +442,36 @@ public enum Pipeline {
             }
         }
         let size = pixelSize ?? (image.width, image.height)
-        return ImageRead(text: text, report: report, lines: redactLines(rendered, matching: text, with: redaction),
+        // Redaction is done, in main's order. Only now are the lines put in display order.
+        let page = shownPage(redactLines(rendered, matching: text, with: redaction), text: text, redaction: redaction)
+        return ImageRead(text: page.text, report: report, lines: page.lines,
                          width: size.width, height: size.height,
                          imageTokens: Tokens.image(width: size.width, height: size.height),
-                         textTokens: Tokens.text(text), redacted: redaction.isRedacting,
+                         textTokens: Tokens.text(page.text), redacted: redaction.isRedacting,
                          retried: checked.retried, screenshotLike: checked.screenshotLike,
                          // CHE-227: `thin` describes the page emitted, so main's page is measured
                          // against the same probe when the guard picks it.
                          thin: checked.thin(emitting: mainEmitted))
+    }
+
+    /// The page shown to the model (CHE-933, CHE-934, CHE-935): the redacted lines put in display
+    /// order (`Layout.shown`) and the text rebuilt from them. Redaction has already run on main's
+    /// order, so this only moves lines that are already redacted. When the lines do not rebuild
+    /// `text` exactly (a withheld page, or a rule that rewrote a fence line), main's page is
+    /// returned unchanged, so nothing is shown that `text` did not already show.
+    ///
+    /// The reorder can make two lines adjacent that were not adjacent in main's order, so a rule
+    /// that spans a line break (a custom `API key:\n(\S+)`) could match there and not in main's
+    /// order. The shown text is redacted once more, and when that changes anything main's page is
+    /// returned instead (PR #384 bot review). That includes a placeholder the rules match again
+    /// even with no new adjacency (golden case 65's cookie does): such a page keeps main's order.
+    /// That fails safe and costs only the display order.
+    static func shownPage(_ lines: [RenderedLine], text: String, redaction: Redaction) -> (text: String, lines: [RenderedLine]) {
+        guard Layout.text(lines) == text else { return (text, lines) }
+        let shown = Layout.shown(lines)
+        let shownText = Layout.text(shown)
+        guard redact(shownText, with: redaction).text == shownText else { return (text, lines) }
+        return (shownText, shown)
     }
 
     /// True when main's page must be emitted; in doubt it is. The string checks below first, then

@@ -5,7 +5,7 @@
 // cheapshot codex-proxy: a stdio pass-through in front of `codex app-server` (CHE-922).
 //
 // The Codex clients talk to `codex app-server` over stdio, one JSON-RPC message per line.
-// This proxy sits in the middle and changes two things:
+// This proxy sits in the middle and changes three things:
 //   1. `model/list` answers: every model gets `image` in `inputModalities`, so the client lets a
 //      person paste or drag an image, and the result carries PROXY_MARKER so a launcher can check
 //      that the proxy is the engine it is talking to.
@@ -15,7 +15,9 @@
 //      converter. If any image cannot be read, the whole request is answered with a JSON-RPC
 //      error and nothing is forwarded. A remote URL or an uploaded file id is refused the same
 //      way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput`
-//      holds an `input_image` item.
+//      holds an `input_image` item. A request with an image whose typed text holds the `#pixels`
+//      marker is refused before any read: Codex never gets pixels, so the marker cannot be met.
+//   3. After conversion the client gets one counts-only hook completion.
 // Every client line is checked at the one point it is written to the engine, whatever its method:
 // a line holding an image (an image-typed item, an `imageUrl` or `image_url` key, or a string
 // starting `data:image/`, at any depth) is blocked there, not sent. A request gets a JSON-RPC
@@ -34,6 +36,7 @@
 //   CHEAPSHOT_CODEX_READY_FILE set by the desktop launcher and stripped before the engine starts
 
 import { spawn, execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -51,6 +54,12 @@ const IMAGE_TYPES = new Set(['image', 'localImage', 'input_image', 'inputImage']
 /** Keys that carry an image by URL in Codex payloads (`inputImage` in tool output, Responses items). */
 const IMAGE_KEYS = ['imageUrl', 'image_url']
 
+/** The `#pixels` marker from cheapshot's Claude Code paste plugin: a whole word, any case. */
+const PIXELS_MARKER = /(^|\s)#pixels(?=\s|$)/i
+
+/** The refusal for `#pixels` on a request with an image: Codex gets images only as redacted text. */
+export const PIXELS_REFUSED = '#pixels is not supported in Codex: images reach the model only as redacted text. Remove #pixels to send the image as text'
+
 /** How long reading all of one request's images may take before the request is rejected. */
 const DEADLINE_MS = 120_000
 
@@ -60,8 +69,18 @@ const REFUSED_CODE = -32000
 type Json = Record<string, unknown>
 type Item = Json & { type?: unknown }
 
-/** One read: the redacted text and the tokens it saved over sending the image. */
-export type Read = { text: string; saved: number }
+type Counts = { imageTokens: number; textTokens: number; redactions: number }
+export type Read = Counts & { text: string; saved: number }
+
+/** Match paste-plugin/hooks/core.ts shortLine while keeping this proxy standalone. */
+function savingsLine(n: number, { imageTokens, textTokens, redactions }: Counts): string {
+  const many = n === 1 ? '' : `, ${n} imgs`
+  const secrets = redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secrets}`
+  const diff = imageTokens - textTokens
+  const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
+  return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secrets}`
+}
 
 /** Reads one image file and returns its redacted text and tokens saved, or throws. `signal` cancels the read. */
 export type Ocr = (file: string, signal?: AbortSignal) => Promise<Read>
@@ -99,7 +118,10 @@ export const cheapshotOcr: Ocr = (file, signal) =>
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))
       }
       if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
-      let out: { redacted?: unknown; image_tokens?: unknown; text_tokens?: unknown; results?: Array<{ text?: unknown; error?: unknown }> }
+      let out: {
+        redacted?: unknown; image_tokens?: unknown; text_tokens?: unknown
+        results?: Array<{ text?: unknown; error?: unknown; redactions?: Record<string, unknown> }>
+      }
       try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
       // Only text cheapshot says it redacted goes on (cheapshot 0.7.1 and newer say so).
       if (out.redacted !== true) return reject(new Refused('cheapshot did not say it redacted the text'))
@@ -109,7 +131,11 @@ export const cheapshotOcr: Ocr = (file, signal) =>
       // tokens, never below 0. The --json output carries both counts but no `saved` field.
       const img = typeof out.image_tokens === 'number' ? out.image_tokens : 0
       const txt = typeof out.text_tokens === 'number' ? out.text_tokens : 0
-      resolve({ text: r.text, saved: Math.max(0, img - txt) })
+      let redactions = 0
+      for (const count of Object.values(r.redactions ?? {})) {
+        if (typeof count === 'number') redactions += count
+      }
+      resolve({ text: r.text, saved: Math.max(0, img - txt), imageTokens: img, textTokens: txt, redactions })
     })
   })
 
@@ -181,10 +207,13 @@ function eachLine(stream: NodeJS.ReadableStream, onLine: (line: string) => void,
  * converted, and the tokens those reads saved in total. Throws Refused when any image cannot be
  * read, so the caller forwards nothing.
  */
-export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{ input: Item[]; converted: number; saved: number }> {
+export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: AbortSignal): Promise<{
+  input: Item[]; converted: number; saved: number; counts: Counts
+}> {
   const out: Item[] = []
   let n = 0
   let saved = 0
+  const counts = { imageTokens: 0, textTokens: 0, redactions: 0 }
   for (const item of input) {
     if (!isImage(item)) { out.push(item); continue }
     n += 1
@@ -199,6 +228,9 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
       throw new Refused(`image ${n} is not a local file or inline data, so it cannot be read on this Mac`)
     }
     saved += read.saved
+    counts.imageTokens += read.imageTokens
+    counts.textTokens += read.textTokens
+    counts.redactions += read.redactions
     const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
@@ -206,7 +238,7 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
       text_elements: [],
     })
   }
-  return { input: out, converted: n, saved }
+  return { input: out, converted: n, saved, counts }
 }
 
 /** Adds `image` to every model's inputModalities and the marker to the result. */
@@ -264,6 +296,8 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
 
   // Request ids of client `model/list` calls, so their answers can be rewritten.
   const modelListIds = new Set<string>()
+  // Savings rows waiting on the engine's answer, by request id: sent only when it accepts the request.
+  const pendingRows = new Map<string, Json>()
   let forwardedImages = 0
 
   /**
@@ -319,16 +353,39 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     const input = Array.isArray(params.input) ? (params.input as Item[]) : []
     try {
       // Tool output sent with turn/start can carry images too; it is refused, not converted.
+      // `#pixels` asks for the image itself, which Codex never gets: refuse before any read.
+      if (input.some(isImage) && input.some(i => i.type === 'text' && typeof i.text === 'string' && PIXELS_MARKER.test(i.text))) {
+        throw new Refused(PIXELS_REFUSED)
+      }
       const toolOutput = (params.toolOutput ?? null) as Json | null
       if (toolOutput && countImages(toolOutput.output) > 0) throw new Refused('the tool output holds an image')
       // One deadline for the whole request, however many images it holds, so a hung read cannot
       // hold the session even when the client has no turn id to interrupt with yet.
       const signal = AbortSignal.any([reading.signal, AbortSignal.timeout(DEADLINE_MS)])
-      const { input: next, converted, saved } = await convertInput(input, ocr, signal)
+      const start = Date.now()
+      const { input: next, converted, saved, counts } = await convertInput(input, ocr, signal)
       const out = { ...msg, params: { ...params, input: next } }
       // The check on what actually leaves: any image item left means refuse, never forward.
       const leaving = countImages(out)
       if (leaving > 0) throw new Refused(`${leaving} image item(s) left after conversion`)
+      // Starts and queue changes have no turn id yet. The TUI renders a completed thread hook's first
+      // warning inline beside "Hook". The row waits for the engine's answer: an error drops it.
+      if (converted > 0 && typeof params.threadId === 'string' && msg.id !== undefined) {
+        const end = Date.now()
+        pendingRows.set(String(msg.id), {
+          method: 'hook/completed',
+          params: {
+            threadId: params.threadId, turnId: null,
+            run: {
+              id: `cheapshot-${randomUUID()}`, eventName: 'userPromptSubmit', handlerType: 'command',
+              executionMode: 'sync', scope: 'thread', sourcePath: 'cheapshot-codex-proxy', source: 'unknown',
+              displayOrder: 0, status: 'completed', statusMessage: null,
+              startedAt: Math.floor(start / 1000), completedAt: Math.floor(end / 1000), durationMs: end - start,
+              entries: [{ kind: 'warning', text: savingsLine(converted, counts) }],
+            },
+          },
+        })
+      }
       toEngine(JSON.stringify(out), out)
       forwardedImages += countImages(out) // 0: checked just above and again in toEngine
       if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
@@ -347,6 +404,12 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   eachLine(engine.stdout, line => {
     let msg: Json
     try { msg = JSON.parse(line) } catch { toClient(line); return }
+    // An accepted request gets its savings row just before its answer, so ahead of the turn's items.
+    const row = msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined ? pendingRows.get(String(msg.id)) : undefined
+    if (row) {
+      pendingRows.delete(String(msg.id))
+      if (msg.error === undefined) toClient(row)
+    }
     if (msg && typeof msg === 'object' && msg.id !== undefined && msg.method === undefined && modelListIds.delete(String(msg.id))) {
       if (msg.result && typeof msg.result === 'object') {
         const result = rewriteModelList(msg.result as Json)

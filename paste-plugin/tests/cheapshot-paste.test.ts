@@ -11,13 +11,13 @@
 //     event), so the success path needs a fake media reader.
 
 import { describe, expect, mock, test } from 'claude-code/testing'
-import type { On, PromptSubmitInput, PromptSubmitResult, ProcessRunResult } from 'claude-code'
+import type { On, PromptSubmitInput, PromptSubmitResult, ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 import {
   ASK_FIRST_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
   PHOTO_MIN_SIDE, LOCK_NAME, LOCK_WAIT_S, LOCKF, CAPTURED_START, CAPTURED_END, stripCapturedWindow, heldWords, attachmentShapedCount,
   notSentNotice, notSentText, stripAttachmentPaths, PENDING_EXIT, PENDING_MARK, pendingNotice, PERL, readingStatus, RUN_CAP_S,
-  SETSID_EXEC, WRAPPER_TIMEOUT_MS,
+  SETSID_EXEC, WRAPPER_TIMEOUT_MS, KEEP_SCRIPT, keepArgv, maskedText, maskingStatus,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
@@ -103,6 +103,8 @@ type HostOpts = {
   unlock?: { at: string; stat?: string }
   /** realpath answers that differ from the path itself (a symlinked folder on the way). */
   realpath?: Record<string, string>
+  /** `cheapshot prompt-pixels`: 'fail' exits 1; absent, every image named on stdin is masked. */
+  pixels?: 'fail'
 }
 
 /** Where a fake `cheapshot mask` would write. Nothing should run it: level 01 makes no masked copy. */
@@ -124,8 +126,9 @@ const unreadableLines = (marker: string): [string, string][] => [
 
 function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {}) {
   const mode = host.mode ?? 'hardened'
-  return async function run(argv: readonly string[]): Promise<ProcessRunResult> {
+  return async function run(argv: readonly string[], init?: ProcessRunInit): Promise<ProcessRunResult> {
     log.push([...argv])
+    if (argv[0] === PERL && argv[5] === KEEP_SCRIPT) return ok()
     if (argv[0] === PERL && argv[3] === '/bin/sh') {
       const inner = argv.slice(WRAPPED_AT)
       if (inner[0] === BIN) {
@@ -137,8 +140,13 @@ function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {})
       }
       return run(inner)
     }
-    if (argv[0] === '/usr/bin/lockf') return run(argv.slice(6)) // lockf -k -s -t N <lock> <command...>
+    if (argv[0] === '/usr/bin/lockf') return run(argv.slice(6), init) // lockf -k -s -t N <lock> <command...>
     const cmd = argv[0]
+    if (cmd === BIN && argv[1] === 'prompt-pixels') {
+      if (host.pixels === 'fail') return ok('', 1)
+      const paths = [...(init?.stdin ?? '').matchAll(/is saved at: ([^\]]*)\]/g)].map(m => m[1]!)
+      return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '' }))
+    }
     const last = String(argv.at(-1))
     if (cmd === BIN && argv[1] === 'mask') {
       return ok(`masked: ${maskedOf(last)}\nboxes: 1 (1 redacted, 0 low-confidence)\ncheapshot: allowed the masked copy for 5 minutes; Read the path above.\n`)
@@ -200,7 +208,7 @@ const submitted = (over: Partial<PromptSubmitInput> = {}): PromptSubmitInput => 
 function engine(on: On, cheapshot: FakeCheapshot, host: HostOpts = {}) {
   const seen = { entered: [] as PromptSubmitInput[], toasts: [] as string[], runs: [] as string[][], status: [] as (string | undefined)[] }
   const run = fakeRun(seen.runs, cheapshot, host)
-  on('process.run', async (_$, e) => ({ value: await run(e.argv) }))
+  on('process.run', async (_$, e) => ({ value: await run(e.argv, e.init) }))
   on('ui.toast', (_$, e) => {
     seen.toasts.push(e.text)
     return { value: undefined }
@@ -267,14 +275,12 @@ describe('engine', () => {
     expect(seen.runs).toHaveLength(0)
   })
 
-  test('#pixels: the image goes through, the marker is stripped', async ($, on) => {
+  test('#pixels: the raw image never enters; bytes that cannot be read for a masked copy hold it back', async ($, on) => {
     const seen = engine(on, () => ok())
-    await $.prompt.submit(submitted({ text: 'look at the colours #pixels', attachments: [IMAGE] }))
-    expect(seen.entered).toHaveLength(1)
-    expect(seen.entered[0]?.text).toBe('look at the colours')
-    // Only the level file was read: nothing ran on the image.
-    expect(seen.runs.filter(a => !String(a.at(-1)).endsWith(LEVEL_FILE))).toHaveLength(0)
-    expect(seen.toasts.some(t => t.includes('#pixels'))).toBe(true)
+    const r = await $.prompt.submit(submitted({ text: 'look at the colours #pixels', attachments: [IMAGE] }))
+    expect(seen.entered).toHaveLength(0)
+    expect(r.drop).toContain('image NOT sent')
+    expect(seen.toasts.some(t => t.includes('#pixels, no masked copy'))).toBe(true)
   })
 
   test('an image whose bytes cannot be read: held back, nothing enters', async ($, on) => {
@@ -344,7 +350,7 @@ type Harness = {
   runs: string[][]
   toasts: string[]
   status: (string | undefined)[]
-  submits: { text: string; asUser?: true }[]
+  submits: { text: string; asUser?: true; wait?: boolean }[]
   fills: string[]
 }
 
@@ -600,7 +606,7 @@ describe('core', () => {
     expect(h.submits[0]?.text).toBe(
       'what does this say?\n\n' +
         '[cheapshot: 1 image not sent (cheapshot did not finish in ' + WRAPPER_TIMEOUT_MS / 1000 + ' s). ' +
-        'Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]',
+        'Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]',
     )
   })
 
@@ -1037,11 +1043,11 @@ describe('core', () => {
 
   test('helpers', () => {
     expect(notSentNotice(1, 'x')).toBe(
-      '[cheapshot: 1 image not sent (x). Paste again, or add #pixels to send the image itself. Do not open the image file yourself.]',
+      '[cheapshot: 1 image not sent (x). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]',
     )
     expect(notSentText('  ', 3, 'y')).toBe(notSentNotice(3, 'y'))
     expect(heldBack('x')).toBe(
-      'cheapshot: prompt held back, image NOT sent (x). Press Enter to retry, or add #pixels to send the image itself',
+      'cheapshot: prompt held back, image NOT sent (x). Press Enter to retry, or add #pixels to send a masked copy',
     )
     expect(stripPixelsMarker('#pixels compare these')).toBe('compare these')
     expect(stripPixelsMarker('a #PIXELS b')).toBe('a b')
@@ -1117,10 +1123,9 @@ describe('cutoff', () => {
     expect(h.status).toEqual([readingStatus(1), undefined])
   })
 
-  test('no status for prompts the mod does not read (no image, #pixels)', async () => {
+  test('no status for prompts the mod does not read (no image)', async () => {
     const h = harness(() => ok())
     await createHandler(h.deps)(submitted(), bottom().next)
-    await createHandler(h.deps)(submitted({ text: '#pixels', attachments: [IMAGE] }), bottom().next)
     expect(h.status).toEqual([])
   })
 
@@ -1634,14 +1639,14 @@ describe('levels', () => {
     }
   })
 
-  test('typed #pixels above a normal T3 attachment line: the pixels go, marker stripped, line intact', async () => {
+  test('typed #pixels above a normal T3 attachment line: a masked copy goes, marker and line removed', async () => {
     const h = lvl('none', { t3: [T3_FILE] })
     const b = bottom()
     await createHandler(h.deps)(submitted({ text: `colours? #pixels\n${T3_LINE}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
-    expect(b.entered).toHaveLength(1)
-    expect(b.entered[0]?.text).toBe(`colours?\n${T3_LINE}`)
-    expect(b.entered[0]?.attachments).toEqual([IMAGE])
-    expect(h.runs.some(a => a[0] === BIN)).toBe(false)
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toMatch(/^colours\?\n\n\[cheapshot: masked copy of /)
+    expect(h.submits[0]?.text).toContain(maskedOf(`${TMP}/image-1.png`))
+    expect(h.submits[0]?.text).not.toContain(T3_FILE)
   })
 
   test('T3\'s own line shape: blank lines between lines, a text-extracted suffix that is not part of the path', async () => {
@@ -1720,16 +1725,52 @@ describe('levels', () => {
     expect(r.drop).toContain(`${FIRST_PASTE_NOTE} (level 01)`)
   })
 
-  test('#pixels is the same at 00, 01 and 02: the raw image, that prompt only, nothing run on it', async () => {
+  test('#pixels is the same at 00, 01 and 02: a masked copy, never the raw image; the original kept for its ticket', async () => {
     for (const mode of ['00', 'none', '02']) {
       const h = harness(() => ok(), { text: 'ok' }, { mode })
       const b = bottom()
-      await createHandler(h.deps)(submitted({ text: 'is this centred? #pixels', attachments: [IMAGE] }), b.next)
-      expect(b.entered).toHaveLength(1)
-      expect(b.entered[0]?.attachments).toEqual([IMAGE])
-      expect(b.entered[0]?.text).toBe('is this centred?')
-      expect(h.runs.filter(a => !String(a.at(-1)).endsWith(LEVEL_FILE))).toHaveLength(0)
+      const r = await createHandler(h.deps)(submitted({ text: 'is this centred? #pixels', attachments: [IMAGE] }), b.next)
+      expect(b.entered).toHaveLength(0) // the raw image never enters
+      const copy = maskedOf(`${TMP}/image-1.png`)
+      expect(h.submits[0]?.text).toBe(maskedText('is this centred? #pixels', [{ label: mode === '02' ? 'Image #1' : labelOf(IMAGE, 0, 1), masked: copy }]))
+      expect(h.submits[0]?.asUser).toBe(true)
+      expect(r.drop).toContain('#pixels, sending a masked copy of 1 image')
+      expect(h.runs.some(a => a.includes('prompt-pixels') && a.includes('--tool') && a.at(-1) === 'Read')).toBe(true)
+      expect(h.runs).toContainEqual(keepArgv(TMP))
+      expect(h.runs.some(a => a[0] === '/bin/rm' && a[3] === TMP)).toBe(false) // removed later, by the keep timer
+      expect(h.status).toEqual([maskingStatus(1), undefined])
     }
+  })
+
+  test('#pixels typed over a running turn: the masked copy enters that turn, bound to the session', async () => {
+    const h = harness(() => ok(), { text: 'ok' }, { mode: 'none' })
+    h.deps.sessionId = async () => 'sess-1'
+    await createHandler(h.deps)(submitted({ text: 'look #pixels', turnId: 'turn-1', attachments: [IMAGE] }), bottom().next)
+    expect(h.submits[0]?.wait).toBe(false)
+    expect(h.runs.find(a => a.includes('prompt-pixels'))).toContain('sess-1')
+    const idle = harness(() => ok(), { text: 'ok' }, { mode: 'none' })
+    await createHandler(idle.deps)(submitted({ text: 'look #pixels', attachments: [IMAGE] }), bottom().next)
+    expect(idle.submits[0]?.wait).toBeUndefined()
+  })
+
+  test('#pixels whose masking fails: the image is read as text, never sent as pixels', async () => {
+    const h = harness(argv => ok(cheapshotJson(argv.filter(a => a.startsWith(TMP)))), { text: 'ok' }, { mode: 'none', pixels: 'fail' })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'is this centred? #pixels', attachments: [IMAGE] }), b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits).toHaveLength(1)
+    expect(h.submits[0]?.text).toMatch(/^is this centred\?\n\n\[Image #1 \(shot.png\), read on device by cheapshot/)
+    expect(h.submits[0]?.text).not.toContain('masked copy')
+    expect(h.toasts.some(t => t.includes('#pixels, no masked copy'))).toBe(true)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.some(a => a[0] === PERL && a[5] === KEEP_SCRIPT)).toBe(false)
+    // At 00 a photo with no text would go as pixels; not after a failed #pixels.
+    const p = harness(argv => ok(emptyJson(argv.filter(a => a.startsWith(TMP)), PHOTO)), { text: 'ok' }, { mode: '00', pixels: 'fail' })
+    sized(p, 400, 300)
+    const pb = bottom()
+    const pr = await createHandler(p.deps)(submitted({ text: 'look #pixels', attachments: [IMAGE] }), pb.next)
+    expect(pb.entered).toHaveLength(0)
+    expect(pr.drop).toContain('image NOT sent')
   })
 
   test('the first-paste note names the level that is set', async () => {
@@ -1920,17 +1961,17 @@ describe('level 04', () => {
     }
   })
 
-  test('unlocked, #pixels sends the raw image like at 00 to 02', async () => {
+  test('unlocked, #pixels sends a masked copy like at 00 to 02', async () => {
     const h = locked({ unlock: { at: at(NOW - 10_000) } })
     const b = bottom()
     await createHandler(h.deps)(submitted({ text: 'colours? #pixels', attachments: [IMAGE] }), b.next)
-    expect(b.entered).toHaveLength(1)
-    expect(b.entered[0]?.text).toBe('colours?')
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toMatch(/^colours\?\n\n\[cheapshot: masked copy of /)
     const a = locked()
     const b2 = bottom()
     await createHandler(a.deps)(submitted({ text: '#cheapshot-allow #pixels colours?', attachments: [IMAGE] }), b2.next)
-    expect(b2.entered[0]?.text).toBe('colours?')
-    expect(b2.entered[0]?.attachments).toEqual([IMAGE])
+    expect(b2.entered).toHaveLength(0)
+    expect(a.submits[0]?.text).toMatch(/^colours\?\n\n\[cheapshot: masked copy of /)
   })
 
   test('#cheapshot-allow with no attachment opens the window; the words go on without the marker', async () => {
@@ -2409,12 +2450,13 @@ describe('review fixes', () => {
     expect(h.submits).toHaveLength(0)
   })
 
-  test('B1: #pixels on a command sends it as it came (the engine does not rewrite command text)', async () => {
+  test('B1: #pixels on a command is held like any command with an image (its text cannot carry a masked copy)', async () => {
     const h = harness(() => ok())
     const b = bottom()
     const e = submitted({ text: '/review #pixels', command: { name: 'review', args: '#pixels' }, attachments: [IMAGE] })
-    await createHandler(h.deps)(e, b.next)
-    expect(b.entered).toEqual([e])
+    const r = await createHandler(h.deps)(e, b.next)
+    expect(b.entered).toHaveLength(0)
+    expect(r.drop).toBe(COMMAND_HELD)
   })
 
   test('B1: an isMeta prompt with no attachment passes untouched', async () => {
@@ -2678,11 +2720,12 @@ describe('second review', () => {
       expect(all(h, b)).not.toContain('captured-window')
       expect(h.submits.length + b.entered.length).toBeGreaterThan(0)
     }
-    // #pixels: the image goes, the block does not.
+    // #pixels: the masked copy goes, the block does not.
     const h = lvl('none', { t3: [T3_FILE] })
     const b = bottom()
     await createHandler(h.deps)(submitted({ text: `look #pixels\n\n${T3_LINE}\n\n${CAPTURED}`, origin: { kind: 'sdk' }, attachments: [IMAGE] }), b.next)
-    expect(b.entered[0]?.text).toBe(`look\n\n${T3_LINE}`)
+    expect(h.submits[0]?.text).toMatch(/^look\n\n\[cheapshot: masked copy of /)
+    expect(all(h, b)).not.toContain('raw-secret-value')
     // A command cannot drop it: held.
     const c = lvl('none')
     const cb = bottom()

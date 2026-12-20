@@ -364,3 +364,5 @@ jobs:
       - name: agy proxy
         working-directory: agy-proxy
         run: npm test
+      - name: Selfcheck tests
+        run: node --test scripts/selfcheck/test/*.test.mjs
