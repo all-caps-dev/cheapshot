@@ -21,7 +21,7 @@ Open live checks: CHE-800 (Antigravity retest, PR #274) and CHE-797 (Codex hold 
 
 | Surface | Install step | Status |
 |---|---|---|
-| CLI | `brew install all-caps-dev/tap/cheapshot`, then `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`, then restart Claude Code. | confirmed |
+| CLI | `brew install all-caps-dev/tap/cheapshot`, then `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev` and `claude plugin install cheapshot-paste@all-caps-dev --scope user`, then restart Claude Code. | confirmed |
 | Desktop app | Nothing extra: the Code tab runs Claude Code and loads the same plugin. | confirmed |
 | T3 Code | Nothing extra: T3 Code's Claude provider runs Claude Code underneath, so the plugin above reaches it with hooks, skill and MCP tools. | confirmed |
 
