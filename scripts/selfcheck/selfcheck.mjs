@@ -14,7 +14,8 @@
 //    generated launcher. Each sends the synthetic fixture fixtures/aws-key.png (a fake AWS key)
 //    and passes only when the key never shows up raw. Output is masked; the raw key is never printed.
 //
-// Prints one PASS/FAIL/SKIP table. Exit 0 when nothing failed, 1 when anything did, 2 on bad usage.
+// Prints one PASS/FAIL/WARN/SKIP table. Exit 0 when nothing failed, 1 when anything did, 2 on bad
+// usage. WARN (the checkout itself has edits or is off origin/main) does not change the exit code.
 // Steps that use Vision run through scripts/vision-lock.sh, so CHEAPSHOT_VISION_LOCK applies.
 //
 // Paths come from flags or environment variables (see --help); nothing here names a host.
@@ -91,6 +92,20 @@ function manifestVersion(file) {
 
 // ---------- inventory ----------
 
+// The checkout is the reference, so a WARN row says when it has local edits in the compared folders
+// or is not at the local origin/main ref (no fetch is made). A WARN does not change the exit code.
+export function checkoutRow(repo) {
+  const git = (...a) => { try { return execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim(); } catch { return null; } };
+  const dirty = git('status', '--porcelain', '--', 'plugin', 'paste-plugin', 'agy-plugin', 'codex-guard', 'codex-plugin', 'agy-proxy', 'codex-proxy', 'Sources/CheapshotCore/Version.swift');
+  const head = git('rev-parse', 'HEAD'), main = git('rev-parse', '--verify', '-q', 'origin/main');
+  const short = (head ?? '?').slice(0, 7);
+  if (dirty) return row(`checkout (${tilde(repo)})`, 'WARN', `uncommitted changes in compared folders: ${dirty.split('\n').length} file(s)`, `git -C "${repo}" stash  # or run from a clean clone of main`);
+  if (!main) return row(`checkout (${tilde(repo)})`, 'PASS', `at ${short}; no origin/main ref to compare`);
+  return head === main
+    ? row(`checkout (${tilde(repo)})`, 'PASS', `at ${short} = origin/main (as last fetched)`)
+    : row(`checkout (${tilde(repo)})`, 'WARN', `at ${short}, origin/main is ${main.slice(0, 7)}: results compare with this checkout`, `git -C "${repo}" fetch origin && git -C "${repo}" checkout --detach origin/main`);
+}
+
 const PLUGINS = { cheapshot: 'plugin', 'cheapshot-paste': 'paste-plugin' };
 
 // Claude Code plugins installed from the marketplace, one row per distinct install per home.
@@ -114,7 +129,11 @@ export function claudePluginRows(repo, homes) {
         if (seen.has(key)) continue;
         seen.add(key);
         const where = `${tilde(home)}, ${e.scope}${e.projectPath ? ' ' + tilde(e.projectPath) : ''}`;
-        const fix = `${env}claude plugin marketplace update ${MARKET} && ${env}claude plugin update ${name}@${MARKET}, then start a new session`;
+        // `claude plugin update` acts on user scope unless told otherwise; a project or local
+        // install is updated from inside that project.
+        const cd = e.projectPath && e.scope !== 'user' ? `cd "${e.projectPath}" && ` : '';
+        const scope = e.scope && e.scope !== 'user' ? ` --scope ${e.scope}` : '';
+        const fix = `${cd}${env}claude plugin marketplace update ${MARKET} && ${env}claude plugin update ${name}@${MARKET}${scope}  # then start a new session`;
         if (!e.installPath || !exists(e.installPath)) { rows.push(row(`claude plugin ${name} (${where})`, 'FAIL', `install path missing: ${tilde(e.installPath)}`, fix)); continue; }
         const d = compareTree(repo, dir, e.installPath);
         const detail = `installed ${e.version}, repo ${want}`;
@@ -138,16 +157,20 @@ export function pluginDirsFromPs(psText) {
 function pluginDirRows(repo, extra) {
   let ps = '';
   try { ps = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 32 << 20 }); } catch { /* no ps: env list only */ }
-  const dirs = [...new Set([...extra, ...pluginDirsFromPs(ps)].map(d => path.resolve(d.replace(/^~(?=\/)/, HOME))))];
+  const abs = d => path.resolve(d.replace(/^~(?=\/)/, HOME));
+  const configured = new Set(extra.map(abs));
+  const dirs = [...new Set([...configured, ...pluginDirsFromPs(ps).map(abs)])];
   const rows = [];
   for (const d of dirs) {
     let name; try { name = readJSON(path.join(d, '.claude-plugin', 'plugin.json')).name; } catch { /* not a plugin */ }
     const src = PLUGINS[name];
-    if (!src) continue; // another plugin's folder: not ours to check
+    // A folder named in CHEAPSHOT_SELFCHECK_PLUGIN_DIRS must be one of ours; one found in ps may be
+    // another plugin, which is not ours to check.
+    if (!src) { if (configured.has(d)) rows.push(row(`--plugin-dir (${tilde(d)})`, 'FAIL', 'configured, but no cheapshot plugin.json there')); continue; }
     const want = manifestVersion(path.join(repo, src, '.claude-plugin', 'plugin.json'));
     const have = manifestVersion(path.join(d, '.claude-plugin', 'plugin.json'));
     const diffs = compareTree(repo, src, d);
-    const fix = `rsync -a "${repo}/${src}/" "${d}/", then restart every client that loads it with --plugin-dir`;
+    const fix = `rsync -a "${repo}/${src}/" "${d}/"  # then restart every client that loads it with --plugin-dir`;
     rows.push(diffs.length
       ? row(`--plugin-dir ${name} (${tilde(d)})`, 'FAIL', `copy ${have}, repo ${want}; ${diffNote(diffs)}`, fix)
       : row(`--plugin-dir ${name} (${tilde(d)})`, 'PASS', `copy ${have}, repo ${want}`));
@@ -163,7 +186,7 @@ function agyPluginRow(repo, dir) {
   const diffs = compareTree(repo, 'agy-plugin', dir);
   return diffs.length
     ? row(`agy plugin (${tilde(dir)})`, 'FAIL', `installed ${have}, repo ${want}; ${diffNote(diffs)}`,
-        `agy plugin validate --strict "${repo}/agy-plugin" && agy plugin install "${repo}/agy-plugin", then start a new session`)
+        `agy plugin validate --strict "${repo}/agy-plugin" && agy plugin install "${repo}/agy-plugin"  # then start a new session`)
     : row(`agy plugin (${tilde(dir)})`, 'PASS', `installed ${have}, repo ${want}`);
 }
 
@@ -171,7 +194,7 @@ function agyPluginRow(repo, dir) {
 function codexGuardRows(repo, dir) {
   if (!exists(dir)) return [row('codex guard', 'SKIP', `no managed folder at ${dir}`)];
   const files = { 'guard.py': 'codex-guard/guard.py', 'cheapshot-view-image.sh': 'codex-plugin/hooks/cheapshot-view-image.sh' };
-  const fix = `sudo install -o root -g wheel -m 644 "${repo}/codex-guard/guard.py" "${repo}/codex-plugin/hooks/cheapshot-view-image.sh" ${dir}/, then codex app-server daemon restart`;
+  const fix = `sudo install -o root -g wheel -m 644 "${repo}/codex-guard/guard.py" "${repo}/codex-plugin/hooks/cheapshot-view-image.sh" "${dir}/"  # then: codex app-server daemon restart`;
   return Object.entries(files).map(([name, src]) => {
     const inst = path.join(dir, name);
     if (!exists(inst)) return row(`codex guard ${name}`, 'FAIL', `missing in ${dir}`, fix);
@@ -198,13 +221,14 @@ function proxyRows(repo, launcher, clones) {
   }
   for (const c of clones) all.set(path.resolve(c), all.get(path.resolve(c)) ?? 'configured');
   for (const [clone, from] of all) {
-    if (!exists(path.join(clone, '.git')) && !exists(clone)) { rows.push(row(`proxy clone (${tilde(clone)})`, 'FAIL', `${from} points at a missing checkout`)); continue; }
+    if (!exists(clone)) { rows.push(row(`proxy clone (${tilde(clone)})`, 'FAIL', `${from} points at a missing checkout`,
+      `git clone https://github.com/all-caps-dev/cheapshot.git "${clone}"  # or regenerate the launcher from another clone`)); continue; }
     let head = '?';
     try { head = execFileSync('git', ['-C', clone, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not git */ }
     const diffs = [...compareTree(repo, 'agy-proxy/src', path.join(clone, 'agy-proxy/src')).map(d => 'agy-proxy/src ' + d),
                    ...compareTree(repo, 'codex-proxy/src', path.join(clone, 'codex-proxy/src')).map(d => 'codex-proxy/src ' + d)];
     rows.push(diffs.length
-      ? row(`proxy clone (${tilde(clone)}, ${from})`, 'FAIL', `at ${head}; ${diffNote(diffs)}`, `git -C "${clone}" pull --ff-only, then restart the clients that use the proxy`)
+      ? row(`proxy clone (${tilde(clone)}, ${from})`, 'FAIL', `at ${head}; ${diffNote(diffs)}`, `git -C "${clone}" pull --ff-only  # then restart the clients that use the proxy`)
       : row(`proxy clone (${tilde(clone)}, ${from})`, 'PASS', `at ${head}, proxy sources match`));
   }
   if (!rows.length) rows.push(row('proxy clones', 'SKIP', 'no agy launcher or configured clone'));
@@ -219,7 +243,7 @@ export function cmpVersion(a, b) {
 }
 
 function binaryRows(repo, bin) {
-  const fix = 'brew upgrade all-caps-dev/tap/cheapshot (update the Claude Code plugins first, see install/AGENT-INSTALL.md)';
+  const fix = 'brew upgrade all-caps-dev/tap/cheapshot  # update the Claude Code plugins first (install/AGENT-INSTALL.md)';
   if (!bin || !exists(bin)) return [row('cheapshot binary', 'FAIL', 'not found', 'brew install all-caps-dev/tap/cheapshot')];
   const src = fs.readFileSync(path.join(repo, 'Sources/CheapshotCore/Version.swift'), 'utf8');
   const want = src.match(/cheapshotBaseVersion\s*=\s*"([^"]+)"/)?.[1] ?? '?';
@@ -229,7 +253,7 @@ function binaryRows(repo, bin) {
   return [
     cmpVersion(have, want) < 0
       ? row(`cheapshot binary (${tilde(bin)})`, 'FAIL', `${have}, repo ${want}`, fix)
-      : row(`cheapshot binary (${tilde(bin)})`, 'PASS', `${have}, repo ${want}`),
+      : row(`cheapshot binary (${tilde(bin)})`, 'PASS', `${have}, repo ${want}${cmpVersion(have, want) > 0 ? ' (binary is newer: is the checkout current?)' : ''}`),
     missing.length
       ? row('cheapshot subcommands', 'FAIL', `missing: ${missing.join(', ')}`, fix)
       : row('cheapshot subcommands', 'PASS', SUBCOMMANDS.join(' ')),
@@ -293,10 +317,12 @@ export function judgeCodex(mode, r) {
     ? ['PASS', `model quoted "${r.text.slice(0, 40)}", 0 image items forwarded`]
     : ['FAIL', `proxy ${r.proxyMarker ?? 'absent'}, text "${r.text.slice(0, 60)}"${r.turnError ? ', error ' + r.turnError.slice(0, 80) : ''}`];
   if (mode === 'pixels') return /#pixels is not supported in Codex/.test(r.turnError ?? '')
-    ? ['PASS', 'refused before any read'] : ['FAIL', `not refused: ${(r.turnError ?? r.text).slice(0, 80)}`];
-  return Array.isArray(r.modalities) && !r.modalities.includes('image')
-    ? ['PASS', `text-only catalog (${r.modalities.join(',')}), no raw key`]
-    : ['FAIL', `catalog allows images: ${JSON.stringify(r.modalities)}`];
+    ? ['PASS', 'turn refused with the #pixels message'] : ['FAIL', `not refused: ${(r.turnError ?? r.text).slice(0, 80)}`];
+  const all = Array.isArray(r.modalities) ? r.modalities : [];
+  const img = all.filter(m => m.includes('image')).length;
+  return all.length && !img
+    ? ['PASS', `text-only catalog (${all.length} models), no raw key`]
+    : ['FAIL', all.length ? `${img} of ${all.length} models accept images` : 'empty model list'];
 }
 export function judgeAgy(r) {
   if (!r) return ['FAIL', 'client printed no result'];
@@ -317,6 +343,8 @@ function liveRows(ctx, launcher) {
   else {
     const proxy = process.env.CHEAPSHOT_SELFCHECK_CODEX_PROXY || path.join(ctx.repo, 'codex-proxy/src/proxy.ts');
     for (const mode of ['image', 'pixels', 'direct']) {
+      // Without the managed guard the engine is not meant to be text-only: nothing to check.
+      if (mode === 'direct' && !exists(ctx.guard)) { rows.push(row('live codex app-server, no proxy', 'SKIP', `no managed guard at ${ctx.guard}`)); continue; }
       const r = run(ctx, `live-codex-${mode}`, process.execPath, [path.join(HERE, 'codex-client.mjs'), mode, fixture],
         { vision: true, env: { ...env, CHEAPSHOT_SELFCHECK_CODEX_BIN: codex, CHEAPSHOT_SELFCHECK_CODEX_PROXY: proxy } });
       const [status, detail] = judgeCodex(mode, result(r.out));
@@ -340,7 +368,7 @@ export function table(rows) {
   const cell = s => String(s).replace(/\|/g, '\\|');
   const lines = ['| # | Check | Result | Detail |', '|---|---|---|---|'];
   rows.forEach((r, i) => lines.push(`| ${i + 1} | ${cell(r.check)} | ${r.status} | ${cell(r.detail)} |`));
-  const fixes = rows.map((r, i) => (r.status === 'FAIL' && r.fix ? `${i + 1}. ${r.fix}` : null)).filter(Boolean);
+  const fixes = rows.map((r, i) => (r.status !== 'PASS' && r.fix ? `${i + 1}. ${r.fix}` : null)).filter(Boolean);
   if (fixes.length) lines.push('', 'Fixes (not run):', ...fixes);
   return lines.join('\n');
 }
@@ -361,6 +389,7 @@ function main(argv) {
     repo: opts.repo,
     bin: process.env.CHEAPSHOT_BIN || which('cheapshot'),
     logDir: opts.logDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'cheapshot-selfcheck-')),
+    guard: process.env.CHEAPSHOT_SELFCHECK_CODEX_GUARD || '/etc/codex/cheapshot',
   };
   fs.mkdirSync(ctx.logDir, { recursive: true });
   const env = process.env;
@@ -369,10 +398,11 @@ function main(argv) {
   console.log(`cheapshot selfcheck, ${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}, repo ${tilde(ctx.repo)} at ${head}`);
 
   const rows = [
+    checkoutRow(ctx.repo),
     ...claudePluginRows(ctx.repo, list(env.CHEAPSHOT_SELFCHECK_CLAUDE_HOMES).length ? list(env.CHEAPSHOT_SELFCHECK_CLAUDE_HOMES) : [path.join(HOME, '.claude')]),
     ...pluginDirRows(ctx.repo, list(env.CHEAPSHOT_SELFCHECK_PLUGIN_DIRS)),
     agyPluginRow(ctx.repo, env.CHEAPSHOT_SELFCHECK_AGY_PLUGIN || path.join(HOME, '.gemini/config/plugins/cheapshot')),
-    ...codexGuardRows(ctx.repo, env.CHEAPSHOT_SELFCHECK_CODEX_GUARD || '/etc/codex/cheapshot'),
+    ...codexGuardRows(ctx.repo, ctx.guard),
     ...proxyRows(ctx.repo, launcher, list(env.CHEAPSHOT_SELFCHECK_PROXY_CLONES)),
     ...binaryRows(ctx.repo, ctx.bin),
     mcpRow(ctx.repo),

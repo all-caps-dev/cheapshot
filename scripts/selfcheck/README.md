@@ -8,7 +8,9 @@ node scripts/selfcheck/selfcheck.mjs            # inventory + local tests
 node scripts/selfcheck/selfcheck.mjs --live     # also the live Codex and agy checks
 ```
 
-Run it from an up-to-date clone of `main`: every installed piece is compared with that clone.
+Run it from an up-to-date clone of `main`: every installed piece is compared with that clone, and
+the first row warns (WARN, exit code unchanged) when the clone has local changes in the compared
+folders or is not at `origin/main` as last fetched.
 Needs Node 22.18 or newer, git and the cheapshot binary. It changes nothing; each FAIL row comes
 with the command that fixes it, printed under the table.
 
@@ -20,7 +22,7 @@ with the command that fixes it, printed under the table.
 | `--plugin-dir` copies | folders that running `claude` processes load with `--plugin-dir`, plus `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | the same folders |
 | Antigravity plugin | `~/.gemini/config/plugins/cheapshot` | `agy-plugin/` |
 | Codex image guard | `/etc/codex/cheapshot/guard.py`, `cheapshot-view-image.sh` (sha256) | `codex-guard/guard.py`, `codex-plugin/hooks/cheapshot-view-image.sh` |
-| Proxy clones | the checkout the generated `agy` launcher runs, plus `CHEAPSHOT_SELFCHECK_PROXY_CLONES` | `agy-proxy/src/`, `codex-proxy/src/` |
+| Proxy clones | the checkout the generated `agy` launcher runs, plus `CHEAPSHOT_SELFCHECK_PROXY_CLONES` (name the codex desktop launcher's checkout there) | `agy-proxy/src/`, `codex-proxy/src/` |
 | cheapshot binary | `cheapshot --version` and `--help` | `cheapshotBaseVersion`; the subcommands the plugins call |
 | cheapshot-mcp | the pin in the three plugin MCP configs | the latest version on npm |
 
@@ -33,8 +35,8 @@ With `--live`, four checks send one short prompt each to the real model, with th
 | Check | Passes when |
 |---|---|
 | codex-proxy, image | the proxy marks itself, forwards no image item, and the model quotes `[AWS_KEY]` |
-| codex-proxy, `#pixels` | the turn is refused with "#pixels is not supported in Codex" before any read |
-| codex app-server, no proxy | the managed model catalog is text-only |
+| codex-proxy, `#pixels` | the turn is refused with "#pixels is not supported in Codex" |
+| codex app-server, no proxy | every model in the managed catalog is text-only (SKIP when no guard is installed) |
 | agy launcher, ACP | the proxy marks itself, forwards no image item, and the model quotes `[AWS_KEY]` |
 
 Every live check fails if the raw key appears anywhere in the output. Logs are masked; the raw key

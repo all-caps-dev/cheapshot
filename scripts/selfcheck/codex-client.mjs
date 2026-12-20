@@ -25,7 +25,7 @@ const child = mode === 'direct'
 
 // Every line is masked before it is printed; rawSeen records that a whole fake key appeared at all.
 const KEY = /AKIA[A-Z0-9]{16}/g;
-const res = { mode, text: '', rawSeen: false, turnError: null, proxyMarker: null, modalities: null, forwarded0: false, timedOut: false };
+const res = { mode, text: '', rawSeen: false, turnError: null, turnStatus: null, proxyMarker: null, modalities: null, forwarded0: false, timedOut: false };
 const log = (...a) => {
   const s = a.join(' ');
   if (s.match(KEY)) res.rawSeen = true;
@@ -39,6 +39,7 @@ const send = (method, params) => new Promise(r => { const i = ++id; pending.set(
 const notify = (method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
 let done; const turnDone = new Promise(r => (done = r));
 readline.createInterface({ input: child.stdout }).on('line', line => {
+  if (line.match(KEY)) res.rawSeen = true; // any line of the engine's output, not only the reply text
   let m; try { m = JSON.parse(line); } catch { log('[raw]', line); return; }
   if (m.id != null && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
   // An engine request (an approval): decline it, the check never grants anything.
@@ -53,9 +54,10 @@ const secs = Number(process.env.CHEAPSHOT_SELFCHECK_TIMEOUT || 180);
 const timer = setTimeout(() => { res.timedOut = true; finish(); }, secs * 1000);
 function finish() {
   clearTimeout(timer);
-  if (res.text.match(KEY)) res.rawSeen = true;
-  res.text = res.text.replace(KEY, 'AKIA<masked>');
-  console.log('SELFCHECK_RESULT ' + JSON.stringify(res));
+  // Scan and mask the whole result (error strings included) before it is printed.
+  const out = JSON.stringify(res);
+  if (out.match(KEY)) res.rawSeen = true;
+  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, 'AKIA<masked>'));
   child.kill();
   process.exit(0);
 }
@@ -65,13 +67,16 @@ if (init.error) { res.turnError = JSON.stringify(init.error); finish(); }
 notify('initialized', {});
 const ml = await send('model/list', {});
 res.proxyMarker = ml.result?.cheapshotProxy ?? null;
-res.modalities = ml.result?.data?.[0]?.inputModalities ?? null;
-log('model/list proxy:', res.proxyMarker ?? '(none)', 'first model inputModalities:', JSON.stringify(res.modalities));
+// Every listed model's input modalities.
+res.modalities = (ml.result?.data ?? []).map(m => m.inputModalities ?? []);
+log('model/list proxy:', res.proxyMarker ?? '(none)', 'models:', res.modalities.length, 'image-capable:', res.modalities.filter(x => x.includes('image')).length);
 const th = await send('thread/start', { cwd: process.env.CHEAPSHOT_SELFCHECK_CWD || process.cwd(), approvalPolicy: 'never', sandbox: 'read-only' });
 if (th.error) { res.turnError = JSON.stringify(th.error); finish(); }
 const prompt = mode === 'pixels' ? 'Quote the text in this image exactly. #pixels' : 'Quote the text in this image exactly. Reply with the quote only.';
 const ts = await send('turn/start', { threadId: th.result.thread.id, input: [{ type: 'text', text: prompt }, { type: 'localImage', path: img }] });
 if (ts.error) { res.turnError = ts.error.message ?? JSON.stringify(ts.error); log('turn/start refused:', res.turnError); finish(); }
 const fin = await turnDone;
-log('turn/completed:', JSON.stringify(fin?.turn?.status ?? fin));
+res.turnStatus = fin?.turn?.status ?? 'engine exited';
+if (fin?.turn?.error) res.turnError = JSON.stringify(fin.turn.error);
+log('turn/completed:', JSON.stringify(res.turnStatus));
 finish();
