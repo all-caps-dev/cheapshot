@@ -131,7 +131,7 @@ you paste there goes to Claude as it is.
 By default, `cheapshot-paste` reads the screenshot on your Mac and sends
 Claude the redacted OCR text, layout hints and notes. Your message shows
 only what you typed and a line such as `cheapshot -63% (198→72 tok), 1 secret redacted`.
-If one image in a batch was held back, the line ends with `, 1 image NOT sent`.
+If an image in the paste wasn't sent (still warming up, or no text found), the line ends with `, 1 image NOT sent`.
 
 Press **Ctrl+O** in the terminal to see exactly what Claude got. The desktop
 **Code** tab can't expand the message. Both keep the full text in local
