@@ -21,9 +21,11 @@ original image. Adding `--clipboard-out` for an image writes a masked PNG.
 ## Before installing
 
 This is a **machine-wide policy** for local Codex on macOS, targeting
-Codex CLI 0.178.0 and 0.179.0. It needs an administrator, a trusted
-[cheapshot checkout](https://github.com/all-caps-dev/cheapshot), cheapshot
-0.7.1 or later, jq, and Python 3 at `/usr/bin/python3` (Apple Command Line
+Codex CLI 0.178.0 and 0.179.0. The CLI attaches to a managed background
+daemon (`codex app-server`) that updates on its own schedule, so its
+version can differ from the CLI's. The policy needs an administrator, a
+trusted [cheapshot checkout](https://github.com/all-caps-dev/cheapshot),
+cheapshot 0.7.1 or later, jq, and Python 3 at `/usr/bin/python3` (Apple Command Line
 Tools). The example uses Homebrew on Apple silicon. On Intel, replace
 every `/opt/homebrew/bin` in the staged requirements with `/usr/local/bin`.
 Check that the binaries and their directories are trusted by everyone
@@ -40,8 +42,9 @@ reads and competing one-shot grants. Unrelated hooks can stay enabled.
 
 ## Install
 
-Quit local Codex sessions and the desktop app. From the checkout root,
-run these steps in one terminal. Stop on any error. Inspect the source
+Quit local Codex sessions and the desktop app. This does not stop the
+background daemon; a later step restarts it. From the checkout root, run
+these steps in one terminal. Stop on any error. Inspect the source
 before granting administrator access.
 
 Generate a fresh catalog as your regular user. The generator runs
@@ -86,16 +89,40 @@ policy, apply your reviewed merge instead.
 test ! -e /etc/codex/requirements.toml && test ! -L /etc/codex/requirements.toml && sudo install -o root -g wheel -m 644 "${stage:?}/requirements.toml" /etc/codex/requirements.toml
 ```
 
-Restart both clients. After a Codex update, regenerate the catalog with
-the updated CLI and reinstall the new models file before restarting.
+Installing the policy does not refresh the daemon's cached model catalog.
+Until you restart it, the CLI may still allow image paste. Each person
+using Codex on this Mac has their own daemon and runs this in their own
+account before reopening either client:
+
+```sh
+codex app-server daemon restart
+```
+
+Then start both clients. After a Codex update, regenerate the catalog with
+the updated CLI, reinstall the new models file, quit both clients, and
+have each person restart their daemon again.
 To roll back, quit both clients, restore the previous policy (or remove
 the requirements file created solely for this guard), then remove only
-the three files installed in the cheapshot folder and restart.
+the three files installed in the cheapshot folder. Restart the daemon,
+then the clients.
 
 ## Check the setup
 
 Use a synthetic PNG containing the word `key`, a space, then `AKIA`
-immediately followed by `ABCDEFGHIJKLMNOP`. Record the CLI and app versions.
+immediately followed by `ABCDEFGHIJKLMNOP`. Record the CLI and app versions
+and the daemon version. The first command below prints JSON; the running
+daemon's version is `appServerVersion`. The second prints its start time.
+Confirm the daemon started after your last change under `/etc/codex`; if
+not, restart it as in the install steps.
+
+```sh
+codex app-server daemon version
+```
+
+```sh
+ps -xo pid,lstart,command | grep '[a]pp-server .*--listen'
+```
+
 Start a fresh local session with a listed model.
 
 1. Press Ctrl+V with the PNG on the clipboard in the CLI. Expect an
