@@ -22,7 +22,7 @@ import {
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 import { register } from '../hooks/register'
@@ -2171,16 +2171,55 @@ describe('layout', () => {
   })
 
   for (const mode of ['none', 'hardened']) {
-    test(`end to end (${mode === 'none' ? 'normal' : 'hardened'}): the layout block follows the OCR block, size from the PNG header`, async () => {
+    test(`end to end (${mode === 'none' ? 'normal' : 'hardened'}): only the model sees the OCR, layout and notes`, async ($, on) => {
       const h = harness(argv => ok(linesJson(filesOf(argv))), { text: 'ok' }, { mode })
       h.deps.readMedia = async () => ({ type: 'image', mediaType: 'image/png', base64: PNG_1200x600, size: 33 })
-      await createHandler(h.deps)(submitted({ text: 'oof check this dek', attachments: [IMAGE] }), bottom().next)
-      const text = bodyOf(h.submits[0]?.text ?? '')
+      const b = bottom()
+      const question = mode === 'none' ? 'oof check this dek' : ''
+      const result = await createHandler(h.deps)(submitted({ text: question, attachments: [IMAGE] }), b.next)
+      expect(result.drop).toBeDefined()
+      expect(b.entered).toHaveLength(0)
+      expect(h.submits).toHaveLength(1)
+      const sent = h.submits[0]!
+      expect(sent).toEqual({ text: sent.text, asUser: true })
+      expect(sent.text).not.toContain(PNG_1200x600)
+      expect(sent.text).toContain('Centred Headline Here\nA shifted dek sits left')
+      expect(sent.text).toContain(REPEAT_LINE_REQUEST)
+      const text = bodyOf(sent.text)
       expect(text).toContain('[end of Image #1]\n' + SHIFTED_LAYOUT)
       expect(h.runs.some(a => a[0] === '/usr/bin/sips')).toBe(false)
       expect(text.endsWith(ASK_FIRST_NOTE)).toBe(true)
+
+      const shown: string[] = []
+      on('ui.render', { component: 'UserMessage' }, (_$, e, next) => {
+        shown.push(e.props.text)
+        return next(e)
+      })
+      // The terminal row, the desktop row (which may report expanded), then the terminal's ctrl+o view.
+      const rows = [['terminal', false], ['desktop', true], ['terminal', true]] as const
+      for (const [surface, isExpanded] of rows) {
+        await $.ui.render({
+          component: 'UserMessage', surface, requestId: `${surface}-${isExpanded}`,
+          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded },
+        })
+      }
+      // One short savings and redaction line stays visible, in the toast's words.
+      const [, txt, img] = /  ~(\d+) vs ~(\d+) tokens$/.exec(sent.text)!
+      const line = shortLine(1, Number(txt), Number(img), 0)
+      expect(line).toMatch(/^cheapshot [-+]\d+% \(\d+→\d+ tok\), 0 secrets$/)
+      const visible = question ? `${question}\n\n${line}` : line
+      expect(shown).toEqual([visible, visible, sent.text])
     })
   }
+
+  test('the row counts an image that was NOT sent, since its notice is hidden too', () => {
+    const text = buildText('two shots', [
+      // A sent image whose file name reads like a not-sent notice is not counted.
+      { label: 'Image #1 (x: still being read on device by cheapshot.png)', text: 'hello', textTokens: 5, imageTokens: 100, redactions: 1 },
+      { label: 'Image #2', text: '', textTokens: 0, imageTokens: 0, redactions: 0, pending: true },
+    ]) + `\n\n${REPEAT_LINE_REQUEST}${savingsLine(100, 5)}`
+    expect(visiblePaste(text)).toBe('two shots\n\ncheapshot -95% (100→5 tok), 1 secret redacted, 1 image NOT sent')
+  })
 
   test('size not in the header: sips answers; sips fails too: no layout block, the paste still goes on', async () => {
     const sips = '/x/image-1.png\n  pixelWidth: 1200\n  pixelHeight: 600\n'
