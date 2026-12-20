@@ -5,10 +5,10 @@ description: Set up cheapshot in the Claude desktop app or in Claude Code in the
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-cheapshot reads screenshots on your Mac. In Claude Code, the `cheapshot`
-plugin reads files you name by path. Add `cheapshot-paste` to read screenshots
-you paste or drag into a prompt. Both plugins work in the terminal and in a
-local session in the Claude desktop app's **Code** tab.
+cheapshot reads screenshots on your Mac. The setup below installs two Claude
+Code plugins: `cheapshot` reads files you name by path, and `cheapshot-paste`
+reads screenshots you paste or drag into a prompt. Both work in the terminal
+and in a local session in the Claude desktop app's **Code** tab.
 
 ## Requirements
 
@@ -93,10 +93,10 @@ in step 2.
    Add marketplace**. Enter `all-caps-dev/cheapshot`. If you already added
    this marketplace, skip straight to **Add plugin**.
 
-   Choose **Add plugin**, pick `cheapshot` and select **User** scope. Repeat
-   for `cheapshot-paste` if you want to paste or drag screenshots. If it
-   isn't listed and you have the `claude` command, refresh the marketplace
-   in Terminal and try again.
+   Choose **Add plugin**, pick `cheapshot` and select **User** scope. Then
+   choose **Add plugin** again, pick `cheapshot-paste` and select **User**
+   scope. If `cheapshot-paste` isn't listed and you have the `claude` command,
+   refresh the marketplace in Terminal and try again.
 
    ```bash
    claude plugin marketplace update all-caps-dev
@@ -170,8 +170,6 @@ Now [try it](#try-it).
    claude plugin install cheapshot@all-caps-dev
    ```
 
-   To paste or drag screenshots, add the second plugin too.
-
    ```bash
    claude plugin install cheapshot-paste@all-caps-dev --scope user
    ```
@@ -182,7 +180,8 @@ Now [try it](#try-it).
    claude plugin marketplace update all-caps-dev
    ```
 
-   Check that the plugins you installed are enabled.
+   Check that the list shows `cheapshot@all-caps-dev` and
+   `cheapshot-paste@all-caps-dev` as enabled.
 
    ```bash
    claude plugin list
@@ -261,9 +260,9 @@ line names the two newest and counts the rest, such as
 
 ### Paste or drag a screenshot
 
-Check that `cheapshot-paste` is enabled first. Without it, Claude gets the
-original image, secrets included. You can always [use a file path](#read-a-file-by-path)
-with the `cheapshot` plugin alone.
+Setup installed `cheapshot-paste`, so this works in a new session. If you
+skipped it or turned it off, Claude gets the original image, secrets included;
+[use a file path](#read-a-file-by-path) instead.
 
 In the terminal or a local **Code** session, paste or drag a screenshot with
 no sensitive information into the prompt and ask "What does this say?"
@@ -294,7 +293,7 @@ Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/#attached-images).
 
 ## Update
 
-In Terminal, update the marketplace and each plugin you installed, then the program.
+In Terminal, update the marketplace and both plugins, then the program.
 
 ```bash
 claude plugin marketplace update all-caps-dev

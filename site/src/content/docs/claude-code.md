@@ -35,10 +35,14 @@ claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 ```
 
+```bash
+claude plugin install cheapshot-paste@all-caps-dev --scope user
+```
+
 The part after `@` is the marketplace name (`all-caps-dev`), not the repository
-name. One install adds the plugin's hook, skill, and MCP server.
-For screenshots you paste or drag into a prompt, add
-[`cheapshot-paste`](#pasted-images) too.
+name. `cheapshot` adds the hook, skill, and MCP server for files read by path;
+[`cheapshot-paste`](#pasted-images) handles screenshots you paste or drag into
+a prompt.
 
 ## Read a screenshot
 
@@ -114,14 +118,10 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including why an un
 
 ## Pasted images
 
-The `cheapshot` plugin handles file paths. To paste or drag a screenshot
-into the terminal or a local session in the desktop **Code** tab, install the
-second plugin from the same marketplace. Without it, the original image
-goes to Claude, secrets included.
-
-```bash
-claude plugin install cheapshot-paste@all-caps-dev --scope user
-```
+The `cheapshot` plugin handles file paths. Screenshots you paste or drag into
+the terminal or a local session in the desktop **Code** tab go through
+`cheapshot-paste`, the second plugin the [install](#install) adds. Without it,
+the original image goes to Claude, secrets included.
 
 Start a new session. In the desktop app, quit with **Command-Q** and reopen
 first. You can also [install both plugins in the app](/cheapshot/install/).
