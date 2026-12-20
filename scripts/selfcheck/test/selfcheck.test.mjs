@@ -1,5 +1,5 @@
 // JavaScript (Node 22.18+). Tests for scripts/selfcheck/selfcheck.mjs: a current install passes,
-// and a stale one fails with the command that fixes it. Run: node --test scripts/selfcheck/test/
+// and a stale one fails with the command that fixes it. Run: node --test scripts/selfcheck/test/*.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

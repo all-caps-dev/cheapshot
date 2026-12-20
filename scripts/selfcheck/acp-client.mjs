@@ -19,7 +19,8 @@ const log = (...a) => {
   if (/image items forwarded: 0/.test(s)) res.forwarded0 = true;
   console.log(s.replace(KEY, 'AKIA<masked>'));
 };
-child.stderr.on('data', d => log('[stderr]', d.toString().trim()));
+// Line by line, so a key split across two pipe chunks is still seen whole.
+readline.createInterface({ input: child.stderr }).on('line', l => log('[stderr]', l));
 
 let id = 0; const pending = new Map();
 const send = (method, params) => new Promise(r => { const i = ++id; pending.set(i, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });

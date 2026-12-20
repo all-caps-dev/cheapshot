@@ -61,4 +61,4 @@ Run `node scripts/selfcheck/selfcheck.mjs --help` for the full list. Lists are c
 | `CHEAPSHOT_SELFCHECK_CODEX_BIN` | `codex` on PATH |
 | `CHEAPSHOT_BIN` | `cheapshot` on PATH |
 
-`node --test scripts/selfcheck/test/` runs its tests.
+`node --test scripts/selfcheck/test/*.test.mjs` runs its tests.
