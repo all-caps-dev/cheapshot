@@ -149,9 +149,14 @@ export function claudePluginRows(repo, homes) {
 }
 
 // --plugin-dir copies: those named in the environment plus those running claude processes load.
+// Only lines whose executable is claude, and only values that look like a path ("/", "~/", "./",
+// or containing "/"), so prose that mentions the flag in some argument is not read as a folder.
 export function pluginDirsFromPs(psText) {
   const dirs = new Set();
-  for (const m of psText.matchAll(/--plugin-dir[= ](\S+)/g)) dirs.add(m[1]);
+  for (const line of psText.split('\n')) {
+    if (!/(^|\/)claude(\s|$)/.test(line.trim().split(/\s+/)[0] + ' ')) continue;
+    for (const m of line.matchAll(/--plugin-dir[= ](\S+)/g)) if (m[1].includes('/') || m[1].startsWith('.') || m[1].startsWith('~')) dirs.add(m[1]);
+  }
   return [...dirs];
 }
 function pluginDirRows(repo, extra) {
