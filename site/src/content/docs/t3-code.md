@@ -71,8 +71,9 @@ such as `#pixels /Users/you/Desktop/shot.png`. See [Masked
 images](/cheapshot/claude-code/#masked-images) for the rest, including what a
 masked copy can miss.
 
-Typing `#pixels` in the same message as an attached image does not hide it. The
-original image still goes with that message.
+Without cheapshot-paste, typing `#pixels` in the same message as an attached
+image does not hide it: the original image still goes with that message. With
+cheapshot-paste 0.1.3 or later, it sends a masked copy instead.
 
 ## A second Claude account
 
