@@ -39,8 +39,8 @@ With `--live`, four checks send one short prompt each to the real model, with th
 | codex app-server, no proxy | every model in the managed catalog is text-only (SKIP when no guard is installed) |
 | agy launcher, ACP | the proxy marks itself, forwards no image item, and the model quotes `[AWS_KEY]` |
 
-Every live check fails if the fake key, or its 16-character body in any case or spacing, appears anywhere in the output. Logs are masked; the raw key
-is never printed. Steps that use Vision run through `scripts/vision-lock.sh`, so set
+Every live check fails if the fake key, or its 16-character body in any case or spacing, appears anywhere in the output. Any line that holds the key in any
+form is withheld from the console and the logs. Steps that use Vision run through `scripts/vision-lock.sh`, so set
 `CHEAPSHOT_VISION_LOCK` on a Mac that also runs Vision tests.
 
 The GUI checks (Claude desktop, VS Code, T3 Code, ChatGPT) are not scripted.

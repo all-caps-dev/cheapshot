@@ -12,7 +12,7 @@
 // 3. Live checks (--live, they send one short prompt each to the real model): codex-proxy with an
 //    image, codex-proxy with #pixels, the real codex app-server with no proxy, and agy through its
 //    generated launcher. Each sends the synthetic fixture fixtures/aws-key.png (a fake AWS key)
-//    and passes only when the key never shows up raw. Output is masked; the raw key is never printed.
+//    and passes only when the key never shows up raw. A line that holds the key is withheld from output.
 //
 // Prints one PASS/FAIL/WARN/SKIP table. Exit 0 when nothing failed, 1 when anything did, 2 on bad
 // usage. WARN (the checkout itself has edits or is off origin/main) does not change the exit code.
@@ -63,6 +63,8 @@ const which = name => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 const row = (check, status, detail = '', fix = '') => ({ check, status, detail, fix });
+// The live fixture's fake key, in any case or spacing (the clients use the same test).
+const leaked = s => String(s).replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes('ABCDEFGHIJKLMNOP');
 
 // Tracked files of one folder of the checkout, relative to that folder. tests/ is left out: an
 // install may omit it, and it does not change what runs.
@@ -149,13 +151,14 @@ export function claudePluginRows(repo, homes) {
 }
 
 // --plugin-dir copies: those named in the environment plus those running claude processes load.
-// Only lines whose executable is claude, and only values that look like a path ("/", "~/", "./",
-// or containing "/"), so prose that mentions the flag in some argument is not read as a folder.
+// Only lines where claude is the executable or the script node runs (an npm install shows as
+// "node .../claude"), so prose that mentions the flag in another process's arguments is not read.
+// Every value is kept; pluginDirRows turns a relative one into a WARN.
 export function pluginDirsFromPs(psText) {
   const dirs = new Set();
   for (const line of psText.split('\n')) {
-    if (!/(^|\/)claude(\s|$)/.test(line.trim().split(/\s+/)[0] + ' ')) continue;
-    for (const m of line.matchAll(/--plugin-dir[= ](\S+)/g)) if (m[1].includes('/') || m[1].startsWith('.') || m[1].startsWith('~')) dirs.add(m[1]);
+    if (!line.trim().split(/\s+/).slice(0, 2).some(t => path.basename(t) === 'claude')) continue;
+    for (const m of line.matchAll(/--plugin-dir[= ](\S+)/g)) dirs.add(m[1]);
   }
   return [...dirs];
 }
@@ -284,7 +287,9 @@ function mcpRow(repo) {
   if (pin === npm) return row('cheapshot-mcp pin', 'PASS', `pin ${pin} = npm latest, repo ${pkg}`);
   // A newer release before the pin bump lands is not a stale install: WARN. Only a pin that npm
   // does not have fails, since every plugin would then fail to start its MCP server.
-  const published = spawnSync('npm', ['view', `cheapshot-mcp@${pin}`, 'version'], { encoding: 'utf8', timeout: 30000 }).stdout?.trim();
+  const pv = spawnSync('npm', ['view', `cheapshot-mcp@${pin}`, 'version'], { encoding: 'utf8', timeout: 30000 });
+  if (pv.error || pv.status !== 0) return row('cheapshot-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}; could not check whether ${pin} is published`);
+  const published = pv.stdout.trim();
   return published
     ? row('cheapshot-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}, repo ${pkg}`)
     : row('cheapshot-mcp pin', 'FAIL', `pin ${pin} is not published on npm (latest ${npm})`, `pin a published cheapshot-mcp version in ${files.join(', ')}`);
@@ -298,7 +303,7 @@ function run(ctx, name, cmd, args, { vision = false, env = {}, cwd, timeout = 60
   const argv = vision ? [path.join(ctx.repo, 'scripts/vision-lock.sh'), cmd, ...args] : [cmd, ...args];
   const r = spawnSync(vision ? '/bin/sh' : argv[0], vision ? argv : argv.slice(1),
     { encoding: 'utf8', cwd, timeout, env: { ...process.env, ...env }, maxBuffer: 64 << 20 });
-  const out = ((r.stdout ?? '') + (r.stderr ?? '')).replace(/AKIA[A-Z0-9]{16}|ABCDEFGHIJKLMNOP/gi, '<fake-key-masked>');
+  const out = ((r.stdout ?? '') + (r.stderr ?? '')).split('\n').map(l => (leaked(l) ? '<line withheld: fake key detected>' : l)).join('\n');
   fs.writeFileSync(path.join(ctx.logDir, name + '.log'), out + `\nexit=${r.status ?? r.signal}\n`);
   return { status: r.status, out };
 }

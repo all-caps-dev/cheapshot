@@ -12,15 +12,14 @@ if (!bin || !img) { console.error('usage: node acp-client.mjs <launcher> <image>
 const child = spawn(bin, ['acp'], { stdio: ['pipe', 'pipe', 'pipe'] });
 
 // The fixture's fake key. leaked() is strict on purpose: the 16-character body alone, in any case,
-// with any spacing or punctuation between characters, counts. KEY masks the plain forms in logs.
-const KEY = /AKIA[A-Z0-9]{16}|ABCDEFGHIJKLMNOP/gi;
+// with any spacing or punctuation between characters, counts. A line that leaks is never printed.
 const leaked = s => String(s).replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes('ABCDEFGHIJKLMNOP');
 const res = { text: '', rawSeen: false, proxyMarker: null, error: null, stopReason: null, forwarded0: false, timedOut: false };
 const log = (...a) => {
   const s = a.join(' ');
   if (leaked(s)) res.rawSeen = true;
   if (/image items forwarded: 0/.test(s)) res.forwarded0 = true;
-  console.log(s.replace(KEY, '<fake-key-masked>'));
+  console.log(leaked(s) ? '<line withheld: fake key detected>' : s);
 };
 // Line by line, so a key split across two pipe chunks is still seen whole.
 readline.createInterface({ input: child.stderr }).on('line', l => log('[stderr]', l));
@@ -48,7 +47,9 @@ function finish() {
   // Scan and mask the whole result (error strings included) before it is printed.
   const out = JSON.stringify(res);
   if (leaked(out)) res.rawSeen = true;
-  console.log('SELFCHECK_RESULT ' + JSON.stringify(res).replace(KEY, '<fake-key-masked>'));
+  // Any string field that leaks is withheld before the result is printed.
+  for (const k of Object.keys(res)) if (typeof res[k] === 'string' && leaked(res[k])) res[k] = '<withheld: fake key detected>';
+  console.log('SELFCHECK_RESULT ' + JSON.stringify(res));
   child.kill();
   process.exit(0);
 }
