@@ -126,6 +126,11 @@ updates. A model's answer alone cannot establish what the client uploaded.
   be a regular file, pass the image type check and return a result marked
   as redacted. An image with no words on the first pass adds “no text found”.
   A failed read or a blank result after a retry blocks the whole submission.
+  A prompt that names an image and holds the `#pixels` marker (the Claude
+  Code paste plugin's whole-word marker, any case) is blocked before any
+  read: Codex gets images only as redacted text, never as pixels. Remove
+  `#pixels` to send the image as text. Without an image the marker is
+  ordinary text.
 - `PreToolUse` guards calls to `view_image` when that tool is enabled.
   The managed hook denies the call with redacted text and leaves
   [allow and mask grants](/cheapshot/codex/#plugin) untouched. Only the

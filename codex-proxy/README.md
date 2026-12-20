@@ -11,6 +11,7 @@ A stdio pass-through in front of `codex app-server`. Codex clients that start th
 | `model/list` answer | Every model gets `image` in `inputModalities`, so the client accepts an image. The result carries `"cheapshotProxy": "cheapshot-codex-proxy/1"`, which a launcher can check to know the proxy is the engine it talks to. |
 | `turn/start`, `turn/steer`, `thread/queue/add`, `thread/queue/update` | Each `localImage` item in `params.input`, and each `image` item with an inline `data:` URL, is read by `cheapshot --json` and replaced with a text item holding the redacted text. One converter serves all four methods. |
 | A failed read | The whole request is answered with a JSON-RPC error (code `-32000`) and nothing is forwarded. A remote image URL or an uploaded file id is refused the same way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput` holds an `input_image` item. |
+| `#pixels` with an image | A request with an image item whose text holds the `#pixels` marker (a whole word, any case) is refused the same way, before any read: Codex gets images only as redacted text, never as pixels. Without an image the marker is ordinary text. |
 
 Every other message passes through unchanged and in order. A run without the `app-server` subcommand runs the real binary directly; options may come before it (`codex -c key=value app-server ...`).
 
