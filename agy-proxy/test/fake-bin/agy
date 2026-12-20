@@ -2,7 +2,8 @@
 // Fake `agy acp` for the agy-proxy tests (JavaScript). Appends every line it receives to
 // FAKE_AGY_LOG and answers each request: initialize with protocol version 2 and image input off
 // (so the test sees the proxy turn it on), session/prompt with stopReason end_turn, anything
-// else with {}.
+// else with {}. FAKE_AGY_PROMPT_ERROR=1: answer session/prompt with an error instead.
+// FAKE_AGY_COMMANDS_UPDATE=1: send a session-level available_commands_update before that answer.
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -19,6 +20,14 @@ rl.on('line', line => {
       authMethods: [],
     }
   } else if (msg.method === 'session/prompt') {
+    if (process.env.FAKE_AGY_COMMANDS_UPDATE) {
+      const update = { sessionUpdate: 'available_commands_update', availableCommands: [] }
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: msg.params.sessionId, update } }) + '\n')
+    }
+    if (process.env.FAKE_AGY_PROMPT_ERROR) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'unknown session' } }) + '\n')
+      return
+    }
     result = { stopReason: 'end_turn' }
   }
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n')

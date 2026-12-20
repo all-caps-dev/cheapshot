@@ -21,7 +21,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const PROXY = join(here, '..', 'src', 'proxy.ts')
 const FAKE_BIN = join(here, 'fake-bin')
 
-type Msg = { id?: unknown; result?: any; error?: any }
+type Msg = { id?: unknown; method?: string; params?: any; result?: any; error?: any }
 
 /** Starts the proxy with the fakes; returns a send/receive pair and the log paths. */
 function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
@@ -44,8 +44,10 @@ function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   const waiting = new Map<string, (m: Msg) => void>()
+  const notifications: Msg[] = []
   createInterface({ input: child.stdout }).on('line', line => {
     const m = JSON.parse(line) as Msg
+    if (m.id === undefined) notifications.push(m)
     waiting.get(String(m.id))?.(m)
   })
   /** Sends one request and resolves with the answer that carries its id. */
@@ -57,7 +59,7 @@ function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
   const engineLines = () =>
     existsSync(engineLog) ? readFileSync(engineLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
   const stop = () => child.kill()
-  return { request, engineLines, proxyLog, argsLog, image, stop }
+  return { request, notifications, engineLines, proxyLog, argsLog, image, stop }
 }
 
 test('a localImage item leaves as redacted text and no image item is forwarded', async t => {
@@ -75,10 +77,24 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
     input: [{ type: 'text', text: 'what does this say?' }, { type: 'localImage', path: p.image }],
   })
   assert.equal(turn.result.turn.id, 'turn_1')
+  assert.equal(p.notifications.length, 1)
+  const hook = p.notifications[0]!
+  assert.equal(hook.method, 'hook/completed')
+  assert.equal(hook.params.threadId, 'thr_1')
+  assert.equal(hook.params.turnId, null)
+  assert.equal(hook.params.run.scope, 'thread')
+  assert.equal(hook.params.run.status, 'completed')
+  assert.deepEqual(hook.params.run.entries, [
+    { kind: 'warning', text: 'cheapshot -99% (1500→12 tok), 1 secret redacted' },
+  ])
+  assert.doesNotMatch(JSON.stringify(hook), /hello world|AWS_KEY|shot\.png/)
+  assert.deepEqual(p.engineLines().map(m => m.method), ['model/list', 'turn/start'])
 
   const sent = p.engineLines().find(m => m.method === 'turn/start')
-  assert.deepEqual(sent.params.input.map((i: { type: string }) => i.type), ['text', 'text'])
-  assert.match(sent.params.input[1].text, /key \[AWS_KEY\]/)
+  assert.deepEqual(sent.params.input, [
+    { type: 'text', text: 'what does this say?' },
+    { type: 'text', text: '[image 1, read on device by cheapshot: OCR text, secrets redacted]\nhello world\nkey [AWS_KEY]\n[end of image 1]', text_elements: [] },
+  ])
   assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0; tokens saved: 1488\n/)
   // The read is tagged so `cheapshot --ledger --by-session` shows a codex-proxy row.
   assert.equal(readFileSync(p.argsLog, 'utf8'), `--json --session codex-proxy -- ${p.image}\n`)
@@ -99,6 +115,19 @@ test('when OCR fails the whole turn is rejected and nothing is forwarded', async
   // would already be in the engine's log if it had been forwarded.
   await p.request(3, 'model/list', {})
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
+  assert.deepEqual(p.notifications, [])
+})
+
+test('an engine error on a converted turn sends no savings row', async t => {
+  const p = start(['app-server'], { FAKE_CODEX_TURN_ERROR: '1' })
+  t.after(p.stop)
+
+  const turn = await p.request(2, 'turn/start', {
+    threadId: 'thr_1',
+    input: [{ type: 'localImage', path: p.image }],
+  })
+  assert.equal(turn.error.message, 'thread not found')
+  assert.deepEqual(p.notifications, [])
 })
 
 test('#pixels with an image is refused before any read and nothing is forwarded', async t => {
