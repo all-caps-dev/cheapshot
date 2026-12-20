@@ -98,29 +98,30 @@ account before reopening either client:
 codex app-server daemon restart
 ```
 
-Then start both clients. After a Codex update, regenerate the catalog with
-the updated CLI, reinstall the new models file, quit both clients, and
+Then start both clients. After a CLI or daemon update (a new
+`appServerVersion`), regenerate the catalog with the updated CLI, reinstall the new models file, quit both clients, and
 have each person restart their daemon again.
 To roll back, quit both clients, restore the previous policy (or remove
 the requirements file created solely for this guard), then remove only
-the three files installed in the cheapshot folder. Restart the daemon,
-then the clients.
+the three files installed in the cheapshot folder. Each person restarts
+their daemon, then the clients.
 
 ## Check the setup
 
 Use a synthetic PNG containing the word `key`, a space, then `AKIA`
 immediately followed by `ABCDEFGHIJKLMNOP`. Record the CLI and app versions
 and the daemon version. The first command below prints JSON; the running
-daemon's version is `appServerVersion`. The second prints its start time.
-Confirm the daemon started after your last change under `/etc/codex`; if
-not, restart it as in the install steps.
+daemon's version is `appServerVersion`. The second lists every account's
+daemon with its start time. Each one must have started after your last
+change under `/etc/codex`; if not, that person restarts it as in the
+install steps.
 
 ```sh
 codex app-server daemon version
 ```
 
 ```sh
-ps -xo pid,lstart,command | grep '[a]pp-server .*--listen'
+ps -axo user,pid,lstart,command | grep '[a]pp-server .*--listen'
 ```
 
 Start a fresh local session with a listed model.
