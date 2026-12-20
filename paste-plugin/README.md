@@ -10,14 +10,14 @@ It is a hooks module (a plugin whose `hooks/hooks.json` names a TypeScript modul
 
 Use it when the words in a screenshot are what the model needs: terminal output, error dialogs, settings panes, docs, dashboards, tickets, chat. The model gets the words at a fraction of the tokens, with secrets redacted.
 
-It is not for visual work on its own. From text alone the model cannot see colour, spacing, icons, charts or how a design looks. One thing helps: every paste carries a short layout block worked out from the OCR line boxes (margins, offset from centre, an alignment guess, columns). When the raw look is the question, add `#pixels` to that prompt and the image goes as it is.
+It is not for visual work on its own. From text alone the model cannot see colour, spacing, icons, charts or how a design looks. One thing helps: every paste carries a short layout block worked out from the OCR line boxes (margins, offset from centre, an alignment guess, columns). When the look is the question, add `#pixels` to that prompt and the model gets a masked copy of the image (secrets painted black) instead of the text.
 
 ## Requirements
 
 | Need | Why |
 | --- | --- |
 | macOS 13 or newer | Vision OCR runs on the Mac |
-| The cheapshot binary, 0.7.1 or newer: `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction, and says in its output that it redacted. An older binary does not say so, and every paste is held back. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
+| The cheapshot binary, 0.7.1 or newer (0.7.2 or newer, with the `cheapshot` plugin 0.2.1, for `#pixels`): `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction, and says in its output that it redacted. An older binary does not say so, and every paste is held back. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
 | A Claude Code build that runs hooks modules | tested on Claude Code 2.1.346 |
 | The `cheapshot` plugin from this same marketplace (recommended) | its Read hook redacts a Read of T3's saved file, which the model could still try on its own. Without it, nothing stops such a Read: use level 02 or 04 (see "Levels"). |
 
@@ -83,10 +83,10 @@ At level 02 the label is the image's number only (`[Image #1, ...]`): no file na
 If cheapshot is missing, errors, exits non-zero, returns no JSON, or the image bytes cannot be read, the prompt is dropped with a reason and the image is NOT sent:
 
 ```
-cheapshot: prompt held back, image NOT sent (<reason>). Press Enter to retry, or add #pixels to send the image itself
+cheapshot: prompt held back, image NOT sent (<reason>). Press Enter to retry, or add #pixels to send a masked copy
 ```
 
-The terminal puts a dropped prompt back in the box, image attached, so Enter retries and `#pixels` sends it on purpose. Where there is no box (T3 Code, `claude -p` with stream-json, a peer or a notification), the plugin resubmits your typed text with one visible line saying the image was not sent and why. If the hook itself throws or runs out of time, its `.catch` holds back any prompt with an attachment, or with a line that looks like a T3 attachment line (parsed or not), the same way, and resubmits only your typed words, never a path.
+The terminal puts a dropped prompt back in the box, image attached, so Enter retries and `#pixels` sends a masked copy on purpose. Where there is no box (T3 Code, `claude -p` with stream-json, a peer or a notification), the plugin resubmits your typed text with one visible line saying the image was not sent and why. If the hook itself throws or runs out of time, its `.catch` holds back any prompt with an attachment, or with a line that looks like a T3 attachment line (parsed or not), the same way, and resubmits only your typed words, never a path.
 
 Every image that reads empty is read once more, in a fresh process (a cold start can return no text). A retry that exits non-zero, errors on a file, or leaves an image out holds the prompt back. One still empty after that is not sent: the model gets a note that no text was found and to ask you first (`#pixels` resends it), and the result line says no text was found.
 
@@ -94,7 +94,7 @@ Every image that reads empty is read once more, in a fresh process (a cold start
 
 A prompt that also carries audio or a document goes as is, image included, at 00 only: a text-only resubmit would lose the other file. From 01 up it is held back: send the image and the other file in separate prompts.
 
-A slash command or a hidden prompt that carries an image, or a T3 image line, is held back at every level: the engine does not apply a new text for a command, so the image cannot be swapped for its OCR text. Send the image in a plain prompt, or add `#pixels` to send it with the command. A command with no attachment and no T3 line goes through as is.
+A slash command or a hidden prompt that carries an image, or a T3 image line, is held back at every level: the engine does not apply a new text for a command, so the image cannot be swapped for its OCR text. Send the image in a plain prompt; `#pixels` does not help here, as a masked copy also needs new text. A command with no attachment and no T3 line goes through as is.
 
 ### T3's path-only lines and captured-window data
 
@@ -148,7 +148,7 @@ Case and surrounding whitespace do not matter. When the setting cannot be truste
 
 ### Level 01: no masked copy
 
-Level 01 makes no masked copy and sends the ask-first note, as 02 does. The `cheapshot` plugin's Read hook (0.2.0) opens a masked copy only with a one-time `#pixels` ticket, and `cheapshot mask` writes a ticket only when a person runs it in a foreground terminal, never when a hook runs it. The model's Read of that copy would be denied and answered with text. The plugin could mint a ticket by sending `cheapshot prompt-pixels` a made-up `#pixels` prompt, but that would break the published rule that nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal. A masked copy at 01 waits for a supported way to get a ticket.
+Level 01 makes no masked copy on its own and sends the ask-first note, as 02 does. A masked copy needs a one-time ticket from `cheapshot prompt-pixels`, and the plugin asks for one only when you typed `#pixels` (below), so the published rule holds: nothing beyond text goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
 
 What still differs from 02: at 01 an image's label keeps its file name, and T3's path-only image lines are read (at 02 they are dropped with a note). Photos never go as pixels at 01.
 
@@ -161,9 +161,15 @@ Every attachment the plugin can see is withheld: images, documents and audio, an
 - **`#pixels` at 04** needs `#cheapshot-allow` first, in the same prompt or inside the window.
 - **Below 04**, `#cheapshot-allow` is stripped and does nothing.
 
-## `#pixels`: send the image itself
+## `#pixels`: send a masked copy
 
-Type `#pixels` as a word of its own anywhere in your typed text when the raw image matters (`#pixels-grid` is not the marker). The images go to the model as they are, unmasked, for that one prompt, and the marker is stripped. This differs from the `cheapshot` plugin's Read hook, where `#pixels` gets a masked copy; this plugin's `#pixels` sends the raw paste. It works the same at levels 00 to 02; at 04 it needs `#cheapshot-allow` first. Only what you typed this turn can use `#pixels` or `#cheapshot-allow`: a peer's or a notification's text that quotes them, or an auto-continuation, changes nothing. OCR text that holds either marker gets a backslash in front of it.
+Type `#pixels` as a word of its own anywhere in your typed text when the look of the image matters (`#pixels-grid` is not the marker). The model gets a masked copy of each image, never the raw paste, for that one prompt, and the marker is stripped. This matches the `cheapshot` plugin's `#pixels` on a Read:
+
+1. The plugin writes each pasted image to a private temp file (folder 0700, file 0600) and runs `cheapshot prompt-pixels` on it, with every built-in rule and your `~/.config/cheapshot/redaction-rules.json` when present. Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.
+2. The prompt is dropped and resubmitted as your typed words plus one line per image naming the masked copy's path. The model opens it with Read, once, within 5 minutes, through the `cheapshot` plugin's ticket (install it beside this one; without it nothing checks the ticket, and the masked copy is read like any file).
+3. The ticket checks that the original has not changed, so the pasted original is kept in its temp folder for 330 s, then removed. A T3 attachment is used in place.
+
+If any image cannot be masked (cheapshot missing or failing, more than 4 images, a HEIC, TIFF or BMP image, or Vision still cold after `prompt-pixels`' 40 s budget), the toast says so and the images are read as text as usual: no pixels go, not even a level 00 photo. Typed over a running turn, the resubmit enters that turn, so the model reads the copy inside the ticket's 5 minutes; a prompt you queued to wait (`ctrl+x enter`) waits for idle, and if Claude is busy for more than 5 minutes the Read of the copy is refused (nothing is sent; type `#pixels` again). If the keep timer is killed (logout, restart), the pasted original stays in `$TMPDIR` until macOS clears it. An image beside audio or a document is held back, since the resubmit carries text only. It works the same at levels 00 to 02; at 04 it needs `#cheapshot-allow` first. A slash command or hidden prompt is held, as above. Only what you typed this turn can use `#pixels` or `#cheapshot-allow`: a peer's or a notification's text that quotes them, or an auto-continuation, changes nothing. OCR text that holds either marker gets a backslash in front of it.
 
 ## The result line
 
@@ -223,7 +229,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 
 ## Files it touches
 
-Nothing outside its temp folders under `$TMPDIR` unless you create them: `~/.config/cheapshot/paste-mode`, `~/.config/cheapshot/notice`, `~/.config/cheapshot/redaction-rules.json` (read when present, as the `cheapshot` plugin does), and the files it writes itself, `~/.config/cheapshot/notice-seen/<session id>` and, at level 04, `~/.config/cheapshot/paste-unlock`. It makes no network requests.
+Nothing outside its temp folders under `$TMPDIR` (a `#pixels` paste's folder is kept 330 s for its ticket, then removed; the masked copies themselves are written by cheapshot to its own folder) unless you create them: `~/.config/cheapshot/paste-mode`, `~/.config/cheapshot/notice`, `~/.config/cheapshot/redaction-rules.json` (read when present, as the `cheapshot` plugin does), and the files it writes itself, `~/.config/cheapshot/notice-seen/<session id>` and, at level 04, `~/.config/cheapshot/paste-unlock`. It makes no network requests.
 
 ## Develop
 

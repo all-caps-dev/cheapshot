@@ -358,8 +358,9 @@ Claude Code page has the steps.
 
 The separate [`cheapshot-paste` plugin](/cheapshot/claude-code/#pasted-images)
 sends redacted text by default. Typing `#pixels` in the same prompt as a
-pasted image sends the original unmasked. The guarantees below apply only
-to the `cheapshot` plugin's Read hook.
+pasted image sends a masked copy of it (cheapshot-paste 0.1.3 or later; older
+versions sent the original unmasked). The guarantees below apply only to the
+`cheapshot` plugin's Read hook.
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
 >
