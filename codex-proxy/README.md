@@ -51,6 +51,6 @@ CHEAPSHOT_CODEX_BIN=/path/to/real/codex codex-proxy/src/proxy.ts app-server
 cd codex-proxy && node --test test/proxy.test.ts
 ```
 
-The tests use a fake `codex app-server` and a fake cheapshot (`test/fake-bin/`): a `localImage` leaves as redacted text with 0 image items forwarded, a failed read rejects the whole turn with nothing forwarded, `#pixels` with an image is refused before any read, and the cheapshot command line ends with `--` and the file.
+The tests use a fake `codex app-server` and a fake cheapshot (`test/fake-bin/`): a `localImage` leaves as redacted text with 0 image items forwarded, a failed read rejects the whole turn with nothing forwarded, `#pixels` with an image is refused before any read, `#pixels` with no image is forwarded as text, and the cheapshot command line ends with `--` and the file.
 
 The [desktop launcher tests](desktop.md#automated-checks) use a fake app. Run both files with `npm test` from this directory.
