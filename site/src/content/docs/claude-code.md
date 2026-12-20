@@ -79,7 +79,7 @@ When Claude needs to see the layout or colours, send this by itself:
 
 Claude gets a copy of the image with secrets covered. Send `#pixels` within
 five minutes of the Read (each image has its own five-minute window). You need
-plugin 0.2.0 and cheapshot 0.7.1 or later.
+plugin 0.2.1 and cheapshot 0.7.2 or later.
 
 - **Several images.** One `#pixels` shows up to four images, newest first. It
   lists their names and says how many are left. Send `#pixels` again for the
@@ -391,10 +391,13 @@ Read the original for redacted text in that case.
 **What it does not protect against.** A peer or scheduled prompt can trigger the keyword too. A process running
 as your user with write access can forge ticket files or replace a checked
 copy before Read opens it. These checks do not isolate an unsandboxed shell.
-A sandboxed agent that can write `$TMPDIR` can still swap a masked copy in
-`$TMPDIR/cheapshot-masked` around the moment the ticket is redeemed (tracked
-in CHE-916); the copy the Read is shown is made in the private `read-copies`
-folder, so it cannot be swapped after the check.
+Masked copies are written to `cheapshot-masked` in the cheapshot folder, not
+`$TMPDIR`. The Read hook copies a masked copy into the private `read-copies`
+folder first and shows it only when that copy's hash is the one its ticket was
+written with (`cheapshot mask --redeem --sha256`), so bytes swapped in before
+or after the binary's own check are never shown. This plugin needs a binary
+that knows `--sha256`; with an older one, masked views are refused (the ticket
+is kept) until you update.
 
 ## The grants file
 
@@ -550,7 +553,9 @@ than 0.6.5 rejects the flag, and the hook runs the read once more without it;
 such a binary cannot switch a built-in rule off, so nothing is lost. A strict
 rules file error (`cheapshot: rules file: ...`) denies the Read, PDFs included.
 So does a failed read when `$CHEAPSHOT_RULES` is set and the hook cannot make
-a temp file for the binary's error output (an unwritable `TMPDIR`).
+a temp file for the binary's error output (its private `read-copies` folder in
+the cheapshot home cannot be made or is not a plain 0700 folder you own, or the
+home is inside `$TMPDIR`).
 
 ## Injection note
 

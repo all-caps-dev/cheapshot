@@ -137,6 +137,9 @@ final class PDFLayerBoxesGuardTests: XCTestCase {
     /// `crop.width > 0, crop.height > 0` guard from PDFKit's own empty answer. The last block
     /// shows a normal crop box reads the same page.
     func testEmptyCropBoxReadsNoLayerAndHasNoPageText() throws {
+        #if !os(macOS)
+        throw XCTSkip("iOS PDFKit swaps an empty crop box for the media box, so no page here has one (CHE-497)")
+        #endif
         let withKey = try page(of: try makePDF([Self.keyLine], crop: .zero, name: "guard-crop0-key.pdf"))
         let without = try page(of: try makePDF([Self.plainLine], crop: .zero, name: "guard-crop0-plain.pdf"))
         XCTAssertEqual(withKey.bounds(for: .cropBox), .zero, "PDFKit must keep the empty crop box for this pin")

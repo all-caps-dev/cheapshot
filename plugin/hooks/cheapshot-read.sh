@@ -103,12 +103,25 @@ strict=0
 # missing path reads as nothing: Read reports it. BMP's two-byte "BM" is left out, since plain
 # text can start with it. Only a regular file is sniffed ([ -f ] follows links): opening a FIFO
 # would block the hook, or eat a writer's first bytes.
+# CHE-915: a FIFO swapped in between the [ -f ] and the open would still block head, and the hook
+# with it, until Claude Code's 120 s timeout runs the Read raw. So head is stopped after 2 s
+# (SIGKILL: a process blocked in open() takes no other way out). Only head holds the pipe to od,
+# and the timer's sleep has no stream of ours, so the sniff ends when head does. One trailing
+# byte after head's output says how it ended (K killed, D done); a cut sniff counts as an image,
+# so the Read is gated and fails closed rather than passing as "not an image" (review). The group's
+# stderr goes to /dev/null: bash (macOS sh) prints a "Killed" job notice there when head is killed.
 sniff_img() {
   [ -f "$1" ] || return 1
   # Absolute tools, as for grep and tr elsewhere, so a thin PATH cannot blank the sniff; if one
   # is missing, a regular file cannot be typed and counts as an image (fail closed, Neon review).
   [ -x /usr/bin/head ] && [ -x /usr/bin/od ] && [ -x /usr/bin/tr ] || return 0
-  si_mg=$(/usr/bin/head -c 12 "$1" 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+  si_sl=/bin/sleep; [ -x "$si_sl" ] || si_sl=/usr/bin/sleep; [ -x "$si_sl" ] || return 0
+  si_mg=$( { /usr/bin/head -c 12 "$1" </dev/null 2>/dev/null & si_h=$!
+             { "$si_sl" 2; kill -KILL "$si_h"; } </dev/null >/dev/null 2>&1 & si_k=$!
+             wait "$si_h"; si_rc=$?; kill "$si_k" 2>/dev/null
+             if [ "$si_rc" -gt 128 ]; then printf K; else printf D; fi; } 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \n')
+  case "$si_mg" in *4b) return 0 ;; esac
+  si_mg=${si_mg%44}
   case "$si_mg" in
     89504e470d0a1a0a*|ffd8ff*|474946383761*|474946383961*|52494646????????57454250|49492a00*|4d4d002a*) return 0 ;;
     # HEIC/HEIF: an ftyp box whose major brand is heic, heix, heim, heis, hevc, hevx, hevm, hevs,
@@ -460,14 +473,34 @@ if [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; then budget=$pdf_budget; deadline=$(
 # write can plant an old-dated cheapshot-read.* tree (or fill $TMPDIR) that takes minutes to
 # list or delete; run in line, that held the Read past the 120 s hook timeout, which sends the
 # file raw. Only cleanup waits now: a copy left behind is removed by a later run.
-( find "$tmp" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + & ) </dev/null >/dev/null 2>&1
+# CHE-920: one sweep per folder at a time. Each image Read used to start a detached walker, so a
+# planted tree that takes minutes to walk piled up one walker per Read. A sweep runs only while it
+# holds "cheapshot-sweep.<uid>" in that folder, a directory made with mkdir, as take_dir's lock
+# is: mkdir is atomic and fails on any name already there without opening it, so a FIFO, file or
+# folder planted at that name cannot block the hook (noclobber would open a FIFO that is already
+# there, and ln -s succeeds into a planted folder). The walker removes it with rmdir when done.
+# One over 5 minutes old is a crashed or killed sweep's and is cleared (rm -f, else rmdir), so it
+# cannot stop sweeps for good; a planted folder that holds files cannot be cleared and stops sweeps
+# of that folder, which only costs cleanup. Two hooks clearing the same stale one at once can start
+# two walkers, still a bounded few. Known limit: a walker that runs past 5 minutes removes the lock
+# a later sweep took after clearing its own, so a second walker can start then; still bounded.
+sweep() {
+  sw_m="${1%/}/cheapshot-sweep.$(id -u)"
+  [ -n "$(find "$sw_m" -prune -mmin +5 2>/dev/null)" ] && { rm -f "$sw_m" 2>/dev/null || rmdir "$sw_m" 2>/dev/null; }
+  mkdir "$sw_m" 2>/dev/null || return 0
+  ( { find "$1" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} +; rmdir "$sw_m"; } & ) </dev/null >/dev/null 2>&1
+}
+# Since CHE-915 the hook makes no cheapshot-read.* folder in $TMPDIR (it still writes the sweep
+# lock here and, when the binary is missing, a cheapshot-missing-<sid> marker), so this sweep only
+# clears folders an older hook left there.
+sweep "$tmp"
 # CHE-847: the copies a Read is pointed at now live in "<home>/read-copies" (read_copies, below),
-# swept the same way, and only while that folder passes the same private-folder checks. The
-# $TMPDIR sweep above stays for the CHE-331 error-line folders and copies an older hook left.
+# swept the same way, and only while that folder passes the same private-folder checks. Since
+# CHE-915 the hook's own run folder (errf, the CHE-331 error line) is made there too.
 if [ -n "$grants" ]; then
   rc_sweep="${grants%/grants}/read-copies"
   if [ ! -L "$rc_sweep" ] && [ -n "$(find "$rc_sweep" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
-    ( find "$rc_sweep" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} + & ) </dev/null >/dev/null 2>&1
+    sweep "$rc_sweep"
   fi
 fi
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
@@ -631,8 +664,9 @@ said_out_of_time() {
 band_limit_line() {
   case "$rpath" in *"
 "*) return 0 ;; esac
-  # No stderr file (mktemp failed): fall back to the generic advice on purpose. cs_err is set
-  # inside the $(cs_read ...) subshell, so failed() cannot read it; do not "fix" this with it.
+  # No stderr file (no private run folder, CHE-915): fall back to the generic advice on purpose.
+  # cs_err is set inside the $(cs_read ...) subshell, so failed() cannot read it; do not "fix"
+  # this with it.
   [ "$errf" = /dev/null ] && return 0
   while IFS= read -r bl_l || [ -n "$bl_l" ]; do
     case "$bl_l" in
@@ -717,8 +751,63 @@ note() {
   return 0
 }
 
+# CHE-915: "<home>/read-copies" (read_copies, below) is also where the hook makes its own run
+# folder. priv_dir sets $readdir and is true when that folder is private: a plain folder (not a
+# link) this user owns with mode exactly 700, made with mkdir -m 700 under umask 077 when it is
+# missing (never -p: the home is made once, before errf, below), never repaired. Quiet: read_copies says why
+# when it is refused. CHE-920: a $readdir inside $TMPDIR is refused too, since anything there is
+# only as private as $TMPDIR, which a same-uid agent can write.
+readdir=""
+# CHE-920 (PR review): in_tmp is true when $readdir is inside $TMPDIR or /tmp. The name is compared
+# as written first, then resolved: macOS /var and /tmp are links into /private, and a home can be
+# reached through any linked folder. real_dir resolves $1's nearest existing folder with cd -P and
+# pwd -P and puts the missing rest back; a temp folder that cannot be resolved is skipped, so a
+# failed resolve falls back to the name check alone, which already refused a match.
+real_dir() {
+  rd_p=$1 rd_t=""
+  while [ -n "$rd_p" ] && [ ! -d "$rd_p" ]; do rd_t="/${rd_p##*/}$rd_t"; rd_p=${rd_p%/*}; done
+  rd_r=$(cd -P -- "${rd_p:-/}" 2>/dev/null && pwd -P) || return 1
+  printf '%s%s' "${rd_r%/}" "$rd_t"
+}
+in_tmp() {
+  [ -n "${tmp%/}" ] && case "$readdir" in "${tmp%/}"/*) return 0 ;; esac
+  it_h=$(real_dir "$readdir") || return 1
+  for it_d in "$tmp" /tmp /private/tmp; do
+    it_r=$(cd -P -- "$it_d" 2>/dev/null && pwd -P) || continue
+    [ -n "${it_r%/}" ] || continue
+    case "$it_h" in "${it_r%/}"/*) return 0 ;; esac
+  done
+  return 1
+}
+priv_dir() {
+  [ -n "$grants" ] || return 1
+  readdir="${grants%/grants}/read-copies"
+  in_tmp && return 1
+  [ -e "$readdir" ] || [ -L "$readdir" ] || (umask 077; mkdir "$readdir") 2>/dev/null
+  [ ! -L "$readdir" ] && [ -d "$readdir" ] \
+    && [ -n "$(find "$readdir" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]
+}
+
 # The binary's stderr, kept so a failure can be told apart: a broken rules file must never fail open.
-errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
+# CHE-915: it was a mktemp file in $TMPDIR, which the hook shell opens itself (2>"$errf", cat, tr,
+# grep, the read loops) outside bounded: a same-uid agent that swapped it for a FIFO blocked the
+# hook until Claude Code's 120 s timeout, which runs the Read raw. It now lives in a fresh run
+# folder in the private read-copies folder, named like a copy folder so the sweep above removes one
+# a killed hook left. When that folder cannot be used, there is no file: errf is /dev/null and
+# stderr is caught without one (cs_read), the same fail-closed path as a failed mktemp.
+# The home itself is made when missing (under umask 077, as begin_image makes "recent"), so a
+# first Read on a new install still catches the binary's error; read-copies keeps its own mkdir
+# without -p. The redirection runs in a subshell: a failed one on the special builtin ':' would
+# make dash exit before the fallback.
+run_d=""
+errf=/dev/null
+[ -n "$grants" ] && [ ! -e "${grants%/grants}" ] && (umask 077; mkdir -p "${grants%/grants}") 2>/dev/null
+if priv_dir && run_d=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
+  errf="$run_d/err"
+  ( : > "$errf" ) 2>/dev/null || errf=/dev/null
+fi
+# Where the no-file messages in failed() say the temp file could not be made.
+errf_where="${readdir:-the cheapshot folder} (a plain folder you own with mode 700, outside \$TMPDIR and /tmp)"
 # The allow-file lock (CHE-799, below) is released on every exit too, but only by the hook that
 # took it: locked flips to 1 once the mkdir and the owner claim both succeed, and back to 0 on the
 # normal release.
@@ -727,7 +816,7 @@ errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 locked=0
 allow_lock=/dev/null
 keep=""
-trap '[ "$errf" = /dev/null ] || rm -f "$errf"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+trap '[ -n "$run_d" ] && rm -rf "${run_d:?}"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -763,7 +852,10 @@ err_detail() {
   ed_r=""
   # CHE-331: the unredacted line and the run's stderr go in a private cheapshot-read.* folder, so
   # the sweep of old folders above removes them if the hook is killed before the rm below.
-  if ed_d=$(mktemp -d "$tmp/cheapshot-read.XXXXXX"); then
+  # CHE-915: inside the run folder in read-copies, not $TMPDIR, where the hook shell's own opens of
+  # the line and the error file (> and 2>) could be made to block on a swapped-in FIFO. errf is a
+  # file here, so run_d is set.
+  if ed_d=$(mktemp -d "$run_d/line.XXXXXX"); then
     ed_f="$ed_d/line"; ed_e="$ed_d/err"
     printf '%s\n' "$ed_l" > "$ed_f"
     ed_r=$(bounded cheapshot --all-rules --no-ledger --text "$ed_f" 2>"$ed_e"); ed_rc=$?
@@ -878,13 +970,13 @@ failed() {
     # pixels would skip the built-in redaction too.
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
+         "cheapshot: $1 The hook could not make a temp file in $errf_where to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix that folder, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
   elif [ "$errf" = /dev/null ] && [ -n "${pages:-}" ] && [ "${ed_none:-0}" != 1 ]; then
     # CHE-822: no temp file, so the out-of-range check above could not see the binary's error. A
     # failed run with pages may be a range past the PDF's end, so it must not fail open either. Not
     # for unreadable output from a run that exited 0 (ed_none): a range past the end never gets one.
     deny "cheapshot could not read pages $pages of $path. Tell the user; do not retry another way." \
-         "cheapshot: $1 The hook could not make a temp file in $tmp to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix TMPDIR, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
+         "cheapshot: $1 The hook could not make a temp file in $errf_where to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix that folder, or run cheapshot --pages $pages $(qp) in a terminal to see the error."
   else
     range_hint=
     [ -n "$pages" ] || range_hint=' For redacted text instead, answer no and ask the agent to Read a page range (for example pages: "1-5").'
@@ -977,8 +1069,9 @@ std_rpath=$(jq -rn --arg p "$rpath" '
   ) | "/" + join("/")' 2>/dev/null) || std_rpath=""
 # Only default masked copies and terminal --out copies are redemption
 # candidates. Redeeming an original would spend the copy's ticket too.
-# The match is on any cheapshot-masked folder, not only this hook's $TMPDIR: a terminal's
-# $TMPDIR differs from Claude Code's, so a narrower test would let a refused real copy take the
+# The match is on any cheapshot-masked folder, not only the default one (<home>/cheapshot-masked
+# since CHE-916, $TMPDIR/cheapshot-masked before): older copies and a terminal's own folder
+# differ from it, so a narrower test would let a refused real copy take the
 # blank-photo pass-through. The cost, kept on purpose: a text-free image the user keeps in a
 # folder named cheapshot-masked is denied, not passed as pixels (test-hook.sh pins both).
 masked_path=0
@@ -991,15 +1084,14 @@ mask_note=""
 # made in "<home>/read-copies", not $TMPDIR. A same-uid agent can write $TMPDIR, so a copy there
 # could be swapped after the hook hashed it and before Claude Code's Read opened it; a sandboxed
 # agent cannot write the cheapshot home (the CHE-798 premise). The hook makes the folder itself,
-# with mkdir -m 700 (never -p: the home must already exist, as it does once the binary has written
-# a grant or a ticket; made under umask 077, so a second hook never sees it before its mode is
-# set), and then trusts it only as a plain folder (not a link) it owns with mode exactly 700, the
+# with mkdir -m 700 (never -p: since CHE-915 the hook makes the home itself before errf, else it
+# exists once the binary has written a grant or a ticket; made under umask 077, so a second hook
+# never sees it before its mode is set), and then trusts it only as a plain folder (not a link) it owns with mode exactly 700, the
 # grants folder's checks; it never repairs one. If the folder fails, nothing is
 # copied: the allow entry is kept for a later Read, no ticket is redeemed, and the Read gets the
 # normal redacted handling, with a note for the user. Checked once per run, and only when a copy
-# is about to be made. read_copies sets $readdir.
+# is about to be made. read_copies sets $readdir (through priv_dir, above, which holds the checks).
 # The note is kept in rc_note too, so a later failed rewrite (which clears mask_note) keeps it.
-readdir=""
 readdir_ok=""
 rc_note=""
 read_copies() {
@@ -1010,14 +1102,12 @@ read_copies() {
     rc_note="(cheapshot has no cheapshot folder to make the copy a Read is shown in: HOME and CHEAPSHOT_HOME are unset or not absolute paths. Set CHEAPSHOT_HOME to an absolute path, then try again.)"
     mask_note=$rc_note; return 1
   fi
-  readdir="${grants%/grants}/read-copies"
-  [ -e "$readdir" ] || [ -L "$readdir" ] || (umask 077; mkdir "$readdir") 2>/dev/null
-  if [ ! -L "$readdir" ] && [ -d "$readdir" ] \
-     && [ -n "$(find "$readdir" -maxdepth 0 -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
-    readdir_ok=1; return 0
-  fi
+  priv_dir && { readdir_ok=1; return 0; }
   # The fix depends on what is there, as for the grants folder (grants_fix).
-  if [ ! -e "$readdir" ] && [ ! -L "$readdir" ]; then
+  if in_tmp; then
+    # CHE-920: priv_dir refuses a read-copies inside $TMPDIR or /tmp before it looks at what is there.
+    rc_fix="it is inside \$TMPDIR ($tmp) or /tmp, which other programs you run can write: set CHEAPSHOT_HOME to a folder outside them"
+  elif [ ! -e "$readdir" ] && [ ! -L "$readdir" ]; then
     rc_fix="it could not be made: the cheapshot folder ${grants%/grants} must exist and be yours to write (running cheapshot allow or mask once in a terminal makes it)"
   elif [ -L "$readdir" ] || [ ! -d "$readdir" ] || [ ! -O "$readdir" ]; then
     rc_fix="it is a symlink, not a folder, or another user's: remove it"
@@ -1341,22 +1431,30 @@ fi
 # ordinary blank-photo pass-through, even when OCR finds no readable text.
 if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
   strict=1
-  # CHE-855: the masked copy sits in $TMPDIR, which an agent can write, so it is capped like an
-  # allow copy before it is hashed or copied (both already run under bounded).
+  rc=""
+  # CHE-855: the masked copy may sit where an agent can write ($TMPDIR before CHE-916, or a
+  # terminal's --out folder), so it is capped like an allow copy before it is copied or hashed
+  # (both run under bounded).
   if [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] && pixel_session && [ -n "$std_rpath" ] &&
-     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap" && read_copies; then
-    # Snapshot the digest before redemption. A replacement after the
-    # binary checked the path must not become the bytes sent to Read.
-    before=$(bounded shasum -a 256 "$rpath" 2>/dev/null) || before=""
-    before=${before%% *}
-    redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" 2>/dev/null)
-    rc=$?
-    if [ "$rc" = 0 ] && [ "$redeemed" = "$std_rpath" ] &&
-       [ -f "$redeemed" ] && [ ! -L "$redeemed" ] &&
-       rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
-      f="$rd/masked.png"
-      if [ -n "$before" ] && bounded cp "$redeemed" "$f" 2>/dev/null && chmod 600 "$f" &&
-         after=$(bounded shasum -a 256 "$f" 2>/dev/null) && [ "${after%% *}" = "$before" ] &&
+     [ -f "$rpath" ] && [ ! -L "$rpath" ] && small_file "$rpath" "$copy_cap" && read_copies &&
+     rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
+    # CHE-916: copy first into the private folder and hash that copy, then redeem with --sha256
+    # and allow only when the copy's hash is the ticket's. The copy is the only read of the file
+    # the Read sees, so bytes swapped in before or after the binary's own check (an A-B-A swap)
+    # never pass: they are not what the ticket was written with. A failed copy spends no ticket.
+    # An older binary refuses --sha256 as an unknown option (exit 2) before it opens the ticket
+    # store, so the ticket is kept and the Read is denied with an update note.
+    f="$rd/masked.png"
+    if bounded cp "$rpath" "$f" 2>/dev/null && chmod 600 "$f" &&
+       got=$(bounded shasum -a 256 "$f" 2>/dev/null); then
+      got=${got%% *}
+      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 2>/dev/null)
+      rc=$?
+      r_path=${redeemed%%"$nl"*}
+      r_hash=${redeemed#*"$nl"}
+      case "$r_hash" in *[!0-9a-f]*|'') r_hash="" ;; esac
+      if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ "${#r_hash}" = 64 ] &&
+         [ "$got" = "$r_hash" ] &&
          reply=$(printf '%s' "$input" | jq -ce --arg f "$f" '
            {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
              permissionDecisionReason: "cheapshot: one masked view",
@@ -1365,10 +1463,13 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
         printf '%s\n' "$reply"
         exit 0
       fi
-      rm -rf "${rd:?}"
+      if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ -n "$r_hash" ] && [ "$got" != "$r_hash" ]; then
+        mask_note="(The masked copy changed after cheapshot made it, so it was not shown and its one view is used up. Type #pixels again for a new copy.)"
+      fi
     fi
+    rm -rf "${rd:?}"
     if [ "$rc" = 2 ]; then
-      mask_note="(The binary rejected the redemption arguments. If it predates ticket support, update with brew upgrade all-caps-dev/tap/cheapshot.)"
+      mask_note="(The binary rejected the redemption arguments, so no masked copy was shown and its ticket is kept. This plugin needs a cheapshot that checks the masked copy against its ticket: update with brew upgrade all-caps-dev/tap/cheapshot, then ask for #pixels again.)"
     fi
   fi
 fi
@@ -1381,8 +1482,9 @@ fi
 # safe: an older binary cannot switch a built-in rule off at all (it reads only the array form,
 # which adds rules, and skips a version 2 default file with a warning, keeping every built-in).
 #
-# With no temp file (mktemp failed, errf is /dev/null), stderr is caught in a variable for the
-# retry check instead, so an old binary still gets its retry and a PDF is not passed as pixels.
+# With no temp file (no private run folder, CHE-915; errf is /dev/null), stderr is caught in a
+# variable for the retry check instead, so an old binary still gets its retry and a PDF is not
+# passed as pixels.
 # fd 3 carries stdout past the inner capture to the caller's $(...).
 #
 # Every run is bounded by the hook's budget (CHE-144). Exit 124: the budget ran out and the hook

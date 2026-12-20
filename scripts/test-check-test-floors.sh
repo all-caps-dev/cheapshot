@@ -159,6 +159,12 @@ export STUB_LIST_EXIT=1; expect fail "swift test list failed" $r; unset STUB_LIS
 expect fail "swift test list named no tests" $r
 /usr/bin/grep -q 'named no CheapshotPortableTests tests' "$stub/out" || { echo "FAIL: an empty test list failed for another reason"; fail=1; }
 list=
+# --log (linux-portable): the floors against the Portable tests step's log. The stub swift fails,
+# so a pass proves no second swift test ran.
+make_log redaction "GoldenTests.testGoldenCases" none
+if STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $r --log "$stub/log" >"$stub/out" 2>&1; then :; else echo "FAIL: redaction --log: every suite at its floor failed"; sed 's/^/    /' "$stub/out" | tail -n 5; fail=1; fi
+make_log redaction "GoldenTests.testGoldenCases" IPAddressTests:drop
+if STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $r --log "$stub/log" >"$stub/out" 2>&1; then echo "FAIL: redaction --log: a whole suite missing passed"; fail=1; fi
 
 p=scripts/check-redact-portable-tests.sh
 gate="-[CheapshotPortableTests.RedactOutcomeTests testNoWritableOutcomeWithoutAllThreeGates]"
@@ -174,7 +180,7 @@ make_log redact-portable "RedactOutcomeTests.testOther" none; expect fail "the t
 make_log redact-portable "$gate" BlankCheckTests:skip
 expect fail "a skipped test counted toward a floor" $p
 
-# --log (macOS test-core): the same checks against a saved swift test log, with no swift test of
+# --log (macOS test-portable): the same checks against a saved swift test log, with no swift test of
 # its own. The stub swift exits 1 here, so a run that called it would fail every case.
 expect_log() {
   if STUB_LOG=/dev/null STUB_EXIT=1 PATH="$stub:$PATH" sh $p --log "$3" >"$stub/out" 2>&1; then got=pass; else got=fail; fi
