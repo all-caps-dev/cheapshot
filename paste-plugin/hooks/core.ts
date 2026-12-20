@@ -77,8 +77,8 @@ export type Deps = {
 type Next = (e: PromptSubmitInput) => Promise<PromptSubmitResult>
 
 /**
- * Typed in the prompt, it sends the images as pixels. A whole word: it ends at whitespace or
- * the end of the text, so `#pixels-grid` is not the marker.
+ * Typed in the prompt, it sends a masked copy of each image (never the raw paste). A whole
+ * word: it ends at whitespace or the end of the text, so `#pixels-grid` is not the marker.
  */
 export const PIXELS_MARKER = /(^|\s)#pixels(?=\s|$)/gi
 
@@ -184,6 +184,9 @@ case $d in /*/cheapshot-paste.*) ;; *) exit 64 ;; esac
 export function keepArgv(dir: string): string[] {
   return [PERL, '-e', SETSID_EXEC, '/bin/sh', '-c', KEEP_SCRIPT, 'cheapshot-paste', dir, String(PIXELS_KEEP_S)]
 }
+
+/** A refused #pixels resubmit: the marker is not put back in the box, so the toast says to retype it. */
+const PIXELS_AGAIN = 'paste the image again and type #pixels'
 
 /** One masked copy for #pixels: the image's label and the copy's path. */
 export type MaskedCopy = { label: string; masked: string }
@@ -1622,7 +1625,7 @@ export function createHandler(deps: Deps) {
 
     // A refused resubmit: the person's typed words go back in the prompt box, so nothing
     // they typed is lost.
-    const rescue = (why: string) => {
+    const rescue = (why: string, again = 'paste the image again') => {
       // Someone else's prompt never goes in the person's box: Enter would send it as theirs.
       if (!person) {
         toast(`cheapshot: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
@@ -1632,7 +1635,7 @@ export function createHandler(deps: Deps) {
       // so nothing put there can carry a live #pixels or #cheapshot-allow.
       const words = heldWords(text)
       if (words === '') {
-        toast(`cheapshot: resubmit refused (${why}); paste the image again`)
+        toast(`cheapshot: resubmit refused (${why}); ${again}`)
         return
       }
       void deps
@@ -1641,8 +1644,8 @@ export function createHandler(deps: Deps) {
         .then(r =>
           toast(
             r.isFilled
-              ? `cheapshot: resubmit refused (${why}); your typed words are in the prompt box; paste the image again`
-              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; paste the image again`,
+              ? `cheapshot: resubmit refused (${why}); your typed words are in the prompt box; ${again}`
+              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; ${again}`,
           ),
         )
     }
@@ -1669,8 +1672,8 @@ export function createHandler(deps: Deps) {
         // the copy while its 5-minute ticket and the kept original are still good.
         const midTurn = e.turnId !== undefined && !e.wait
         void deps.submit({ text: maskedText(text, copies), ...asUserOf(e), ...(midTurn ? { wait: false } : {}) }).then(
-          r => (r.drop !== undefined ? rescue(r.drop) : undefined),
-          err => rescue(short(err)),
+          r => (r.drop !== undefined ? rescue(r.drop, PIXELS_AGAIN) : undefined),
+          err => rescue(short(err), PIXELS_AGAIN),
         )
         const line = `cheapshot: #pixels, sending a masked copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (secrets painted black)`
         toast(line)
