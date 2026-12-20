@@ -44,23 +44,21 @@ the rest, such as `#pixels to show the agent shot.png, a.png +2`.
 
 ## Attached images
 
+To paste, drag or attach a screenshot in a Claude thread, install
+[`cheapshot-paste`](/cheapshot/claude-code/#pasted-images) at user scope
+alongside `cheapshot`. Start a new thread. By default Claude gets redacted
+text and layout hints. T3 Code shows the result in a `Prompt dropped by a
+hook:` notice when the plugin replaces the image with text.
+
 :::caution
-An image you paste, drag, or attach in T3 Code can go to Claude as pixels, with
-nothing covered. cheapshot never gets a chance to read it first.
+Without `cheapshot-paste`, an attached image can go straight to Claude,
+secrets included. Save the screenshot as a file and type its path instead.
 :::
-
-T3 Code sends the attached image directly (unless it is too large for the
-message) and adds a line saying where it saved the file. The plugin only runs
-when Claude opens a file with its Read tool. By then, the picture has already
-been sent.
-
-Don't paste, drag, or attach a screenshot in T3 Code. Save it as a file and
-type its path instead.
 
 ## Show Claude the picture
 
-Some questions are about layout or colour, where words are not enough. After
-Claude reads the image:
+For a masked copy that shows layout or colour, start with a
+[Read by path](#read-a-screenshot).
 
 1. Type `#pixels` and nothing else.
 2. Press **Escape** if a list of pull requests opens. T3 Code uses `#` for pull
