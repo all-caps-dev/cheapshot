@@ -1752,6 +1752,9 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
 /** An OCR block header buildText wrote; group 1 is the redaction count when there was one. */
 const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted)\]$/gm
 
+/** A pendingNotice or emptyNotice block: an image of the paste that was NOT sent. */
+const NOT_SENT_HEADER = /^\[Image #\d+[^\n]*?: (?:still being read on device by cheapshot|cheapshot found no readable text)/gm
+
 /** The savings line the model is asked to repeat, at the very end: groups 1 and 2 are text and image tokens. */
 const REPEAT_FIGURES = new RegExp(
   `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}cheapshot: [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
@@ -1765,7 +1768,9 @@ const REPEAT_FIGURES = new RegExp(
  * neutralise escapes headers in the OCR itself, so every header after it is
  * the mod's. Image #1 can be empty even when a later image has text. The line
  * is read back from the stored text, so a resumed session shows it too; with
- * no savings line in the text (notice off) only the typed words show.
+ * no savings line in the text (notice off) only the typed words show. Images of
+ * the paste that were NOT sent (cold or empty) are counted on the line, since
+ * their notices are hidden too.
  */
 export function visiblePaste(text: string): string {
   const first = /(?:^|\n\n)\[Image #1(?: \([^()\n]*\))?[:,] /g
@@ -1775,10 +1780,12 @@ export function visiblePaste(text: string): string {
   const rest = text.slice(start)
   const headers = [...rest.matchAll(OCR_HEADER)]
   const figures = REPEAT_FIGURES.exec(rest)
+  const notSent = [...rest.matchAll(NOT_SENT_HEADER)].length
   const num = (s: string) => Number(s.replace(/,/g, ''))
+  const tail = notSent > 0 ? `${notSent} image${notSent === 1 ? '' : 's'} NOT sent` : ''
   const line = figures
-    ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), headers.reduce((a, m) => a + Number(m[1] ?? 0), 0))
-    : ''
+    ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), headers.reduce((a, m) => a + Number(m[1] ?? 0), 0)) + (tail && `, ${tail}`)
+    : tail && `cheapshot: ${tail}`
   return [text.slice(0, start), line].filter(s => s !== '').join('\n\n') || '[Image read as text by cheapshot]'
 }
 

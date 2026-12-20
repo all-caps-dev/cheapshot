@@ -9,9 +9,13 @@ import { attachmentShapedCount, createHandler, hasNoBox, heldBack, heldWords, is
 export const register: Register = on => {
   // UserMessage rewrites only the displayed row. Keep the model's text and
   // the original drop decision independent of the surface drawing it.
+  // The terminal's ctrl+o view (isExpanded) shows the full text, so the person
+  // can still read what the model got. Other surfaces have no ctrl+o and may
+  // report every row expanded, so they keep the compact row.
   on('ui.render', { component: 'UserMessage' }, (_$, e, next) => {
-    const { origin, text } = e.props
+    const { origin, text, isExpanded } = e.props
     if (origin.kind !== 'plugin' || origin.name !== 'cheapshot-paste') return next(e)
+    if (isExpanded && e.surface === 'terminal') return next(e)
     const visible = visiblePaste(text)
     return visible === text ? next(e) : next({ ...e, props: { ...e.props, text: visible } })
   })

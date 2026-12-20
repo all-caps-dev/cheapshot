@@ -22,7 +22,7 @@ import {
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 import { register } from '../hooks/register'
@@ -2195,10 +2195,12 @@ describe('layout', () => {
         shown.push(e.props.text)
         return next(e)
       })
-      for (const surface of ['terminal', 'desktop'] as const) {
+      // The terminal row, the desktop row (which may report expanded), then the terminal's ctrl+o view.
+      const rows = [['terminal', false], ['desktop', true], ['terminal', true]] as const
+      for (const [surface, isExpanded] of rows) {
         await $.ui.render({
-          component: 'UserMessage', surface, requestId: surface,
-          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded: true },
+          component: 'UserMessage', surface, requestId: `${surface}-${isExpanded}`,
+          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded },
         })
       }
       // One short savings and redaction line stays visible, in the toast's words.
@@ -2206,9 +2208,17 @@ describe('layout', () => {
       const line = shortLine(1, Number(txt), Number(img), 0)
       expect(line).toMatch(/^cheapshot [-+]\d+% \(\d+→\d+ tok\), 0 secrets$/)
       const visible = question ? `${question}\n\n${line}` : line
-      expect(shown).toEqual([visible, visible])
+      expect(shown).toEqual([visible, visible, sent.text])
     })
   }
+
+  test('the row counts an image that was NOT sent, since its notice is hidden too', () => {
+    const text = buildText('two shots', [
+      { label: 'Image #1', text: 'hello', textTokens: 5, imageTokens: 100, redactions: 1 },
+      { label: 'Image #2', text: '', textTokens: 0, imageTokens: 0, redactions: 0, pending: true },
+    ]) + `\n\n${REPEAT_LINE_REQUEST}${savingsLine(100, 5)}`
+    expect(visiblePaste(text)).toBe('two shots\n\ncheapshot -95% (100→5 tok), 1 secret redacted, 1 image NOT sent')
+  })
 
   test('size not in the header: sips answers; sips fails too: no layout block, the paste still goes on', async () => {
     const sips = '/x/image-1.png\n  pixelWidth: 1200\n  pixelHeight: 600\n'
