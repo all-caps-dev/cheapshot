@@ -83,7 +83,7 @@ then send this by itself.
 
 Claude gets a copy of the image with secrets covered. Send `#pixels` within
 five minutes of the Read (each image has its own five-minute window). You need
-plugin 0.2.0 and cheapshot 0.7.1 or later.
+plugin 0.2.1 and cheapshot 0.7.2 or later.
 
 - **Several images.** One `#pixels` shows up to four images, newest first. It
   lists their names and says how many are left. Send `#pixels` again for the
