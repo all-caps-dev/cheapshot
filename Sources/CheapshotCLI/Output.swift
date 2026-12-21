@@ -72,7 +72,9 @@ public enum Output {
           --raw             do not redact (redaction is ON by default)
           --json            emit JSON
           --stats           print token savings to stderr. Image tokens count at Claude 4.7+ limits;
-                            $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier
+                            $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier.
+                            A PDF page counts as its image, at most 1,568 tokens on every
+                            model, plus the page's own text
           --min-conf <f>    confidence floor, default 0.3
           --rules <file>    rules file: a JSON array of extra rules [{name, pattern, caseInsensitive}],
                             or (0.6.5 and later) a version 2 object that can also switch built-in
@@ -88,7 +90,8 @@ public enum Output {
                             stderr, in a "rules" key in --json and as rules_off in the ledger
           --pages <N|N-M>   PDF page range, default all
           --cost-of <file>  with --text: the image or PDF the text came from. Writes one ledger
-                            line priced from its pixel sizes (no render, no OCR; --pages applies);
+                            line pricing it with no render and no OCR (--pages applies): an
+                            image by its pixel size, a PDF by its page sizes and own text;
                             text tokens are the 4-chars-per-token estimate. If the file cannot be
                             priced, the text still prints, stderr warns, no line, exit 3
           --force-ocr       OCR every PDF page, even one whose text layer checks out

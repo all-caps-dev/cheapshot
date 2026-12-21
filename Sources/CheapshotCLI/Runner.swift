@@ -983,8 +983,8 @@ public enum CLI {
         let markup = path == "-" ? nil : Pipeline.markupFormat(ofPath: path)
         let read = Pipeline.readText(raw, redaction: redaction(redactor), markup: markup)
         let (text, report, tt) = (read.text, read.report, read.textTokens)
-        // --cost-of: what the file the text came from would have cost as images, from its sizes
-        // alone (no render, no OCR). A cost that cannot be given never holds back the redacted
+        // --cost-of: what the file the text came from would have cost to send as it is
+        // (no render, no OCR). A cost that cannot be given never holds back the redacted
         // text: the text is still printed, no ledger line is written, stderr says why, exit 3. Exit 1
         // keeps meaning "no redacted text was printed", so a caller can branch on the code alone.
         var cost: Pipeline.ImageCost? = nil

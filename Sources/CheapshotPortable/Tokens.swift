@@ -9,6 +9,10 @@ public enum Tokens {
     // (older models: 1568 px, 1568 tokens). cheapshot cannot see which model reads the image,
     // so it defaults to the tier of current Claude models; CHEAPSHOT_IMAGE_TIER=standard picks
     // the other.
+    //
+    // A PDF page is billed differently (platform.claude.com/docs/en/build-with-claude/pdf-support,
+    // "Estimate your costs"): its image fits the standard tier on every model, and the text extracted
+    // from the page is sent and billed beside it. See `pdfPage(width:height:text:)`.
 
     /// Pixel edge of one visual token (patch).
     static let patch = 28
@@ -49,6 +53,16 @@ public enum Tokens {
         guard width > 0, height > 0 else { return 0 }
         let size = resizedSize(width: width, height: height, maxEdge: tier.maxEdge, maxTokens: tier.maxTokens)
         return patches(size.width, size.height)
+    }
+
+    /// What sending one PDF page to Claude costs: its image, always at the standard tier (the API
+    /// fits page images there on every model, so `CHEAPSHOT_IMAGE_TIER` does not apply), plus the
+    /// page's extracted text. `text` is the PDF's own text layer; a page with none, or a blank one,
+    /// adds nothing.
+    public static func pdfPage(width: Int, height: Int, text layer: String?) -> Int {
+        let page = image(width: width, height: height, tier: .standard)
+        guard let layer, layer.contains(where: { !$0.isWhitespace }) else { return page }
+        return page + text(layer)
     }
 
     /// ceil(w / 28) * ceil(h / 28): one token per 28x28 patch, partial patches included.

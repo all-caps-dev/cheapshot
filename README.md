@@ -21,7 +21,7 @@ Four high-resolution screenshots cost 9,072 tokens as images and 733 as text. Cl
 | 20 | 181,440 | 14,660 | 166,780 |
 | 30 | 272,160 | 21,990 | 250,170 |
 
-An image costs `ceil(width / 28) × ceil(height / 28)` tokens after Claude shrinks it to fit its limits, up to 4,784 tokens on Claude 4.7 and later. It stays in the conversation and is sent again on every later turn, at the cache-read rate when prompt caching hits. Text tokens are estimated at four characters per token.
+An image costs `ceil(width / 28) × ceil(height / 28)` tokens after Claude shrinks it to fit its limits, up to 4,784 tokens on Claude 4.7 and later. It stays in the conversation and is sent again on every later turn, at the cache-read rate when prompt caching hits. Text tokens are estimated at four characters per token. A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text.
 
 Text is also the only way some models can see at all. Models served through an Anthropic-compatible endpoint, such as Claude Code pointed at DeepSeek, GLM or a local model, may not have vision. Cheapshot turns screenshots, PDFs and recordings into text they can read.
 

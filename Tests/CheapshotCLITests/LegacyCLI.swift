@@ -11,6 +11,9 @@
 //
 // Only the commands step 2 touches are here: image and PDF files, --newest and --text.
 //
+// One line follows today's code on purpose: a PDF's image_tokens is the page cost PDFSource reports,
+// so a change to the PDF estimate is not a parity failure.
+//
 // Deleted after the v0.7.0 release, together with PipelineParityTests (its only caller), which then no longer needs a "before" side.
 import Foundation
 import AppKit
@@ -189,7 +192,7 @@ enum LegacyCLI {
                     continue
                 }
                 let (text, report) = apply(redactor, PDFSource.text(of: doc))
-                let it = doc.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
+                let it = doc.pages.reduce(0) { $0 + $1.costTokens }
                 let tt = Tokens.text(text)
                 pdfs.add(imageTokens: it, textTokens: tt, redactions: report.total)
                 results.append(["file": f, "text": text, "redactions": report.counts, "image_tokens": it, "text_tokens": tt,
