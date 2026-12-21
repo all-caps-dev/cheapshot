@@ -1,7 +1,7 @@
 // TypeScript. Run the generated shell file with the same fake engines as the proxy tests.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -46,6 +46,37 @@ test('generated agy runs the proxy and forwards one image as redacted text only'
   assert.deepEqual(prompt.map((block: { type: string }) => block.type), ['text'])
   assert.match(prompt[0].text, /\[AWS_KEY\]/)
   assert.match(readFileSync(log, 'utf8'), /session\/prompt: .*image items forwarded: 0/)
+})
+
+test('the launcher follows the node link on PATH through an upgrade', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-launcher-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const link = join(dir, 'path', 'node')
+  mkdirSync(dirname(link))
+  symlinkSync(process.execPath, link)
+  const launcher = join(dir, 'bin', 'agy')
+  const made = spawnSync(process.execPath, [
+    generator, dirname(launcher), '--agy', join(fakes, 'agy'), '--cheapshot', join(fakes, 'cheapshot'),
+  ], { env: { PATH: dirname(link) }, encoding: 'utf8' })
+  assert.equal(made.status, 0, made.stderr)
+
+  // An upgrade points the link at a new binary. This stand-in only says that it ran.
+  const upgraded = join(dir, 'upgraded-node')
+  writeFileSync(upgraded, '#!/bin/sh\necho "upgraded node: $2"\n', { mode: 0o755 })
+  rmSync(link)
+  symlinkSync(upgraded, link)
+  const env = { PATH: '/usr/bin:/bin' } // Clients may start the launcher with a minimal PATH.
+  const run = spawnSync(launcher, ['acp'], { env, encoding: 'utf8' })
+  assert.equal(run.stdout, 'upgraded node: acp\n', run.stderr)
+
+  // With the link gone, the launcher runs the binary it was generated with.
+  rmSync(link)
+  const fallback = spawnSync(launcher, ['acp'], {
+    env: { PATH: dirname(process.execPath), FAKE_AGY_LOG: join(dir, 'agy.jsonl') }, // The PATH is for the fake agy.
+    input: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":2}}\n',
+    encoding: 'utf8',
+  })
+  assert.match(fallback.stdout, /cheapshot-agy-proxy\/1/, fallback.stderr)
 })
 
 test('a non-executable --agy fails without writing a launcher', t => {
