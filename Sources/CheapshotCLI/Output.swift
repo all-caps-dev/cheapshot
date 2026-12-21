@@ -54,6 +54,13 @@ public enum Output {
                                            seconds in all) and prints one JSON line. Each masked copy
                                            gets a one-time ticket; nothing is allowed raw.
                                            CHEAPSHOT_NO_PIXELS=1 turns #pixels off
+          cheapshot prompt-originals --list | --copy <path> --sha256 <hex> --out <file>  plumbing
+                                           for the plugin's #originals hooks: --list reads
+                                           {"paths":[...]} on stdin (1 to 4) and prints what the
+                                           masker holds back in each, names and counts only; --copy
+                                           writes the image, unchanged since it was listed, as a
+                                           0600 PNG with no metadata. CHEAPSHOT_NO_ORIGINALS=1 turns
+                                           #originals off
           cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]  plumbing for the
                                            plugin's view hooks: use the ticket for <path> once, print
                                            its masked copy's path (with --sha256, the ticket's SHA-256

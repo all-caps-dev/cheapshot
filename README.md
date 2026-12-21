@@ -72,8 +72,8 @@ Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.i
 >
 > What can't happen:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
 
 These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` too: typed in a prompt that carries a pasted image, it sends a masked copy of that paste (secrets painted black) through the same one-view ticket, for that one prompt.
 

@@ -16,6 +16,10 @@ public struct Options: Equatable {
         case redeem(path: String)
         /// `prompt-pixels`: read a prompt on stdin and make the masked copies `#pixels` asks for.
         case promptPixels(cwd: String?, tool: String)
+        /// `prompt-originals --list`: what the masker holds back in each image (CHE-903).
+        case promptOriginals
+        /// `prompt-originals --copy <path> --sha256 <hex> --out <file>`: the checked original.
+        case promptOriginalsCopy(path: String, sha256: String, out: String)
         case notePassthrough(reason: String)  // the hook records a pass-through in the ledger (#290 item 4); --via, --session optional
         case text(path: String)          // "-" means stdin
         case video(path: String)
@@ -313,6 +317,28 @@ public struct Options: Equatable {
         return o
     }
 
+    /// `prompt-originals --list` or `prompt-originals --copy <path> --sha256 <hex> --out <file>`
+    /// (CHE-903). Plumbing for the plugin hooks; neither writes a ledger line.
+    static func parsePromptOriginals(_ args: [String]) throws -> Options {
+        let usage = UsageError(message: "prompt-originals takes --list, or --copy <path> --sha256 <hex> --out <file>")
+        if args == ["--list"] {
+            var o = Options(command: .promptOriginals)
+            o.noLedger = true
+            return o
+        }
+        guard args.count == 6, args[0] == "--copy", args[2] == "--sha256", args[4] == "--out" else { throw usage }
+        let hex = args[3]
+        guard hex.count == 64, hex.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+            throw UsageError(message: "prompt-originals: --sha256 takes 64 hex digits")
+        }
+        guard args[1].hasPrefix("/"), args[5].hasPrefix("/") else {
+            throw UsageError(message: "prompt-originals: --copy and --out take absolute paths")
+        }
+        var o = Options(command: .promptOriginalsCopy(path: args[1], sha256: hex, out: args[5]))
+        o.noLedger = true
+        return o
+    }
+
     public static func parse(_ args: [String]) throws -> Options {
         // Only tokens before "--" can be options, so a file named "--help" after it stays a file (#290).
         let flags = args.firstIndex(of: "--").map { Array(args[..<$0]) } ?? args
@@ -326,6 +352,7 @@ public struct Options: Equatable {
         }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
         if args.first == "prompt-pixels" { return try parsePromptPixels(Array(args.dropFirst())) }
+        if args.first == "prompt-originals" { return try parsePromptOriginals(Array(args.dropFirst())) }
         if args.first == "redact" { return try parseRedact(Array(args.dropFirst())) }
         if args.first == "--note-passthrough" { return try parseNotePassthrough(Array(args.dropFirst())) }
 

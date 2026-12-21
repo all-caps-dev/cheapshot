@@ -60,6 +60,17 @@ public enum ImageLoader {
     /// `.unreadable` (no image), so it is still refused, as "cannot read image".
     public static func decodeFileRefusingPDF(path: String) -> FileDecode {
         guard let src = source(path: path) else { return .unreadable }
+        return decodeRefusingPDF(src)
+    }
+
+    /// ``decodeFileRefusingPDF(path:)`` for bytes already read (CHE-903): a caller that hashes
+    /// a file's bytes decodes those same bytes, so the hash and the pixels describe one picture.
+    public static func decodeRefusingPDF(data: Data) -> FileDecode {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return .unreadable }
+        return decodeRefusingPDF(src)
+    }
+
+    static func decodeRefusingPDF(_ src: CGImageSource) -> FileDecode {
         if CGImageSourceGetType(src).map({ $0 as String }) == pdfTypeIdentifier { return .pdf }
         guard let image = decode(src) else { return .unreadable }
         return .image(image, frames: CGImageSourceGetCount(src))

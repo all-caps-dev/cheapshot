@@ -111,10 +111,55 @@ plugin 0.2.1 and cheapshot 0.7.2 or later.
 >
 > What can't happen:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
 
 See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+
+## Originals
+
+`#originals` sends Claude the unredacted image, once, after two prompts you type.
+Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
+
+1. After Claude reads an image, type `#originals` and nothing else. Claude gets
+   nothing. You see what cheapshot held back in each recent image (up to four,
+   newest first), by type and count, never the values, and a 4-digit code:
+
+   ```text
+   cheapshot: these would be sent out:
+     shot.png: [AWS_KEY] [IPV4] x3 [LOW_CONFIDENCE] x3 lines (at least 7 lines hidden)
+     menu.png: [UNCHECKED] cheapshot could not read all of it, so it may hold more
+   This list includes keys or passwords.
+   To send this image once, type #originals 4827 within 5 minutes. Any other message cancels.
+   ```
+
+2. To send them, type `#originals` and the code, such as `#originals 4827`. Claude
+   is told it may Read each listed image once, within 5 minutes, and gets the
+   picture with no location or camera data. A second Read gets text again.
+
+Any other message cancels the list; `#pixels` does not. A wrong code cancels it
+too, so type `#originals` for a new one. An image cheapshot could not finish
+reading is listed as `[UNCHECKED]` and never offered; an image that changed
+since Claude read it is not offered. Each view writes one `originals` line to
+the [ledger](/cheapshot/ledger/).
+
+The code is there because a hook cannot tell a prompt you typed from one Claude
+scheduled or another session sent. Claude does not see the code until you type it,
+and by then it is spent. Limits, in plain words:
+
+- The code stops a prompt replayed blind. It holds only while the agent cannot read
+  cheapshot's state folder (`recent/` in the cheapshot folder), which keeps a digest of
+  the code: with 10,000 codes, anything that reads the digest can work the code out in
+  under a second and send it from a scheduled prompt or another session. The plugin's
+  Read hook denies every Read in that folder. Bash is not covered by the hook: with
+  Claude Code's sandbox, add the folder to `sandbox.filesystem.denyRead`
+  (`~/Library/Application Support/cheapshot/recent`, or `$CHEAPSHOT_HOME/recent`). An
+  unsandboxed shell can read the image itself anyway.
+- The code may also sit in Claude Code's local session transcript, which cheapshot
+  does not cover.
+
+`CHEAPSHOT_STRICT=1` turns `#originals` off (use `cheapshot allow`), and so do
+`CHEAPSHOT_NO_ORIGINALS=1` and `CHEAPSHOT_NO_PIXELS=1`. PDFs are not covered.
 
 ## Pasted images
 
@@ -186,8 +231,8 @@ For good:
 claude plugin uninstall cheapshot@all-caps-dev
 ```
 
-`CHEAPSHOT_NO_PIXELS=1` turns off only `#pixels`, and `CHEAPSHOT_NO_WARM=1` only
-the warm-up.
+`CHEAPSHOT_NO_PIXELS=1` turns off only `#pixels` and `#originals`, `CHEAPSHOT_NO_ORIGINALS=1`
+only `#originals`, and `CHEAPSHOT_NO_WARM=1` only the warm-up.
 
 ## Status line
 

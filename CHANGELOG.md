@@ -6,6 +6,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Added
 
+- `#originals` in the Claude Code plugin (CHE-903): a person types `#originals` to see what cheapshot held back in each recent image (rule names and counts, never values) and a 4-digit code shown only to the person (it stops a blind replay, not a shell that can read the cheapshot folder; see the docs' limits); `#originals <code>` then lets the agent Read each listed image once, within 5 minutes, as a PNG with no metadata. Any other prompt cancels. Off under `CHEAPSHOT_STRICT=1`, `CHEAPSHOT_NO_ORIGINALS=1` or `CHEAPSHOT_NO_PIXELS=1`. New plumbing command `cheapshot prompt-originals` and ledger reason `originals`.
 - `scripts/selfcheck/selfcheck.mjs`: one command that compares every installed cheapshot piece (Claude Code plugins, `--plugin-dir` copies, the Antigravity plugin, the Codex image guard, proxy clones, the binary, the cheapshot-mcp pin) with the checkout it runs from, then runs the paste plugin and `#pixels` hook tests and, with `--live`, the Codex and agy checks with a synthetic fake-key image. One PASS/FAIL table; a stale piece fails with its fix command ([README](scripts/selfcheck/README.md)).
 - Generate an `agy` launcher that runs Antigravity through cheapshot's ACP proxy (CHE-927). The [setup guide](agy-proxy/clients.md) covers T3 Code, Zed and JetBrains. Start each T3 thread with text only because its title request can send the first message's attachments outside the proxy.
 ### Changed

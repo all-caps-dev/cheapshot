@@ -75,6 +75,13 @@ Without cheapshot-paste, typing `#pixels` in the same message as an attached
 image does not hide it: the original image still goes with that message. With
 cheapshot-paste 0.1.3 or later, it sends a masked copy instead.
 
+## Send Claude the original
+
+To send the unredacted image once, type `#originals` (press **Escape** if the
+pull request list opens), read the list of what would go out, then type
+`#originals` and the code it shows, such as `#originals 4827`. Any other message
+cancels. See [Originals](/cheapshot/claude-code/#originals) for the limits.
+
 ## A second Claude account
 
 A Claude provider in T3 Code can have its own **CLAUDE_CONFIG_DIR path**. Plugins

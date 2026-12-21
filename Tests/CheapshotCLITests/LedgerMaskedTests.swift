@@ -130,7 +130,7 @@ final class LedgerMaskedTests: XCTestCase {
                      ["--note-passthrough", "pixels", "--via", "read_hook"]] {
             let r = await run(args)
             XCTAssertEqual(r.code, 2, "\(args)")
-            XCTAssertTrue(r.err.contains("--note-passthrough takes one of: allow, passthrough_env, error, over_cap, no_text, masked"), r.err)
+            XCTAssertTrue(r.err.contains("--note-passthrough takes one of: allow, passthrough_env, error, over_cap, no_text, masked, originals"), r.err)
         }
         XCTAssertEqual(try ledgerEntries().count, 0)
     }

@@ -100,7 +100,10 @@ Settings the user controls (never set or unset them yourself):
    such as faces and QR codes may still show. If masking fails, Read the original for redacted text.
    The keyword is unavailable in MCP-only setups. `#pixels raw` requests the
    original and gives the user the approval command. It grants no raw access.
-   If you really need the raw pixels, ask the user. They run
+   If you really need the raw pixels of an image, you may ask the user to type `#originals`.
+   Never type, schedule or relay `#originals` yourself, and never ask for its code: the user
+   reads the list and decides. Once they approve, Read each path the prompt hook names once.
+   Otherwise they run
    `cheapshot allow <path>` in a terminal (it refuses to run without a foreground terminal), then
    you Read the same path again. For an image, that Read returns a copy: the pixels re-encoded as
    an 8-bit sRGB PNG, first frame only (an animated GIF or multi-page TIFF loses the rest), turned

@@ -258,10 +258,16 @@ public enum RowRedaction {
         mutating func redact(_ text: String) -> String {
             let range = NSRange(text.startIndex ..< text.endIndex, in: text)
             if RowRedaction.bankCue.firstMatch(in: text, options: [], range: range) != nil {
-                if bank == nil { bank = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) || bankBuiltins.contains(builtinKey($0)) }) }
+                if bank == nil {
+                    bank = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) || bankBuiltins.contains(builtinKey($0)) })
+                    bank!.tally = full.tally   // CHE-903: a join's hits are named too
+                }
                 return bank!.redact(text).text
             }
-            if plain == nil { plain = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) }) }
+            if plain == nil {
+                plain = Redactor(rules: full.rules.filter { keyedBuiltins.contains(builtinKey($0)) })
+                plain!.tally = full.tally
+            }
             return plain!.redact(text).text
         }
     }

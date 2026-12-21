@@ -30,7 +30,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = os.homedir();
 const MARKET = 'all-caps-dev';
 // The binary subcommands the plugins and proxies call. A binary without one of them is stale.
-const SUBCOMMANDS = ['mask', 'warm', 'prompt-pixels', 'allow', '--text', '--ledger'];
+const SUBCOMMANDS = ['mask', 'warm', 'prompt-pixels', 'prompt-originals', 'allow', '--text', '--ledger'];
 
 const USAGE = `usage: node scripts/selfcheck/selfcheck.mjs [--repo <dir>] [--live] [--no-local] [--log-dir <dir>]
 
