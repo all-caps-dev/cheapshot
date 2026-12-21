@@ -20,6 +20,17 @@ function findCheapshot(): string {
   throw new Error('cheapshot not found on PATH. Supply --cheapshot <bin>.')
 }
 
+// process.execPath is the resolved binary. Under Homebrew that sits in a versioned folder which the
+// next Node upgrade deletes, so prefer a PATH entry (/opt/homebrew/bin/node) that leads to it.
+function findNode(): string {
+  const real = realpathSync(process.execPath)
+  for (const dir of process.env.PATH?.split(delimiter) ?? []) {
+    const file = resolve(dir, 'node')
+    if (file !== real && executable(file) && realpathSync(file) === real) return file
+  }
+  return process.execPath
+}
+
 // A single quote in a POSIX shell literal needs to be quoted separately.
 function quote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`
@@ -54,7 +65,10 @@ function makeLauncher(): void {
 export CHEAPSHOT_AGY_BIN=${quote(agy)}
 export CHEAPSHOT_BIN=${quote(cheapshot)}
 export CHEAPSHOT_AGY_PROXY_LOG=${quote(log)}
-exec ${quote(process.execPath)} ${quote(proxy)} "$@"
+node=${quote(findNode())}
+# Some version managers put a temporary link on PATH. Without it, use the binary it led to.
+[ -x "$node" ] || node=${quote(process.execPath)}
+exec "$node" ${quote(proxy)} "$@"
 `
 
   // Replace the launcher in one step so clients never start a partially written script.

@@ -63,4 +63,4 @@ cheapshot agy-proxy: session/prompt: 2 image item(s) sent as redacted text; imag
 cd agy-proxy && npm test
 ```
 
-Four tests use synthetic bytes, a fake `agy acp` and a fake cheapshot (`test/fake-bin/`). The proxy tests cover conversion, removal of T3's path line and rejection of a failed read. The launcher tests check an image prompt through the generated executable and refusal to generate it with a non-executable `--agy`.
+The tests use synthetic bytes, a fake `agy acp` and a fake cheapshot (`test/fake-bin/`). The proxy tests cover conversion, removal of T3's path line and rejection of a failed read. The launcher tests check an image prompt through the generated executable, a Node upgrade under it and refusal to generate it with a non-executable `--agy`.
