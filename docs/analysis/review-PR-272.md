@@ -1,6 +1,6 @@
 # Review: PR #272 (a0fd800b): warm-hook retry, token rule docs and Tokens docs-table note
 
-Advisory review of merged PR #272, squash commit a0fd800b on main. Read only; no file outside this doc was changed. Line numbers are from the commit's tree (`git show a0fd800b:<path>`). Two later commits touched the site docs: 76401235 (docs cleanup) and 359cfeb1 (ledger `--text`) changed `site/src/content/docs/use.md` and `site/src/content/docs/introduction.mdx`, so their current line numbers may differ. The six other files cited here are unchanged since the merge (checked with `git log a0fd800b..HEAD --` over the eight changed paths). The commit changes 8 files, +168/-29.
+Advisory review of merged PR #272, squash commit a0fd800b on main. Read only; no file outside this doc was changed. Line numbers are from the commit's tree (`git show a0fd800b:<path>`). Later commits changed the two site docs (`site/src/content/docs/use.md`, `site/src/content/docs/introduction.mdx`) and three of the plugin files (`plugin/hooks/cheapshot-read.sh`, `plugin/hooks/cheapshot-warm.sh`, `plugin/tests/test-warm.sh`), so read each cited line at a0fd800b, not on today's main. The commit changes 8 files, +168/-29.
 
 ## Summary
 

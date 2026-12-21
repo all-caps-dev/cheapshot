@@ -4,9 +4,9 @@ Advisory review of merged PR #262, squash commit a1d4c4606271ac8fa911187b3a990b4
 main. Read only; no file outside this doc was changed. Line numbers for the new tests and for the
 tested source are from that commit (`git show a1d4c460:<path>`). One later commit changed
 `Tests/CheapshotPortableTests/LedgerContractPinTests.swift:25`, which now pins five `viaValues`
-after the `auto_ocr` addition in PR #282; the reviewed commit pins four. Bands.swift, Layout.swift,
-ReadCoverage.swift and LedgerMigration.swift are unchanged between the commit and this branch's
-base, origin/main 53c6b837. Ledger.swift changed after the commit, so its citations below are the
+after the `auto_ocr` addition in PR #282; the reviewed commit pins four. ReadCoverage.swift and
+LedgerMigration.swift were unchanged between the commit and origin/main 53c6b837, the base when this
+review was written; Bands.swift and Layout.swift have changed since. Ledger.swift changed after the commit, so its citations below are the
 commit's lines. The full test suite was not run, per the repo rule; the seven new suites were run
 filtered.
 
@@ -19,10 +19,11 @@ message names: ledger read and append failures (CHE-671), ledger migration failu
 ledger contract pins (CHE-673), Layout explicit-run edges (CHE-674), Layout ordering and fallback
 arms (CHE-675), ReadCoverage edges (CHE-676), and Bands edge inputs (CHE-706).
 
-The Neon review fixes are visible in the shipped shape: the `1..<99` and start-in-range-end-past
-runs (LayoutExplicitRunTests.swift:19, :29), the root skip (LedgerMigrationFailureTests.swift:50,
-:76, :108), the narrowed zero-cell message (LayoutRenderFallbackTests.swift:71), the 4-character
-zero-width case (LayoutExplicitRunTests.swift:49), and the two floor files.
+The review fixes are visible in the shipped shape. From the Neon review: the `1..<99` and
+start-in-range-end-past runs (LayoutExplicitRunTests.swift:19, :29), the root skip
+(LedgerMigrationFailureTests.swift:50, :76, :108) and the narrowed zero-cell message
+(LayoutRenderFallbackTests.swift:71). From the Claude bot review: the 4-character zero-width case
+(LayoutExplicitRunTests.swift:49). The two floor files came with the windows-core gating commit.
 
 I ran the seven new suites filtered at this branch's base: 25 tests executed, 0 failures (22 in
 CheapshotPortableTests, 3 in CheapshotCoreTests). Because the commit changes no source and no
@@ -106,13 +107,14 @@ Floor files: scripts/test-floors/redaction/LedgerContractPinTests is 5, matching
 LedgerContractPinTests.swift:24, :30, :40, :52 and :66; scripts/test-floors/redaction/
 LedgerFailurePathTests is 2, matching the 2 methods at LedgerFailurePathTests.swift:25 and :39.
 Both suites are in CheapshotPortableTests, so scripts/check-redaction-tests.sh runs them in the
-windows-core gate (its batch filter is built only from CheapshotPortableTests names,
-scripts/check-redaction-tests.sh:44-46).
+windows-core gate (its filter is built only from CheapshotPortableTests names,
+scripts/check-redaction-tests.sh:16-17 at a1d4c460).
 
 LedgerMigrationFailureTests has no floor file. scripts/check-workflows.sh:279 collects
 `Ledger*Tests` only from Tests/CheapshotPortableTests, and no scripts/test-floors group carries
 this suite, so deleting one of its three tests does not fail a floor. It still runs in the macOS
-test job, which runs the whole CheapshotCoreTests target.
+test job, which runs the CheapshotCoreTests target except three skipped Vision-heavy suites
+(ci.yml:86 at a1d4c460).
 
 Nit: BandsEdgeInputTests.swift:11 declares `let h = Bands.height` and never uses it, so a change to
 `Bands.height` is not observed by this suite.

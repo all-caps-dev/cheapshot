@@ -13,8 +13,9 @@ tests at that commit; no test was run for it, and no file outside this one was c
   JSONEmitFailureTests, LedgerRecordWarningTests, RedactSummaryWordingTests and
   PasteboardImageTypeTests.
 - The gap items each file header names are actually reached at this commit. The pinned strings
-  match the code: Options.swift:72, :193, :210, :214, :229, :249, :256-258, :313, :359, :378,
-  :387-396, :404-410 and Output.swift:139-162 at 2fa5326b. The refusal and summary tables match
+  match the code. (The line numbers first written here, Options.swift:72 to :410 and
+  Output.swift:139-162, are origin/main 53c6b837 lines; at 2fa5326b the same messages sit at
+  Options.swift:69, :186-196, :213-237, :277, :322, :334-366 and Output.swift:129-153.) The refusal and summary tables match
   Output.redactRefusal and Output.redactSummary exactly, including the `Redact.maxRounds` value
   of 3.
 - Isolation is good. Every run is given a temp home, so the real ledger, rules file and allow file
@@ -90,9 +91,9 @@ below is an addition.
 
 | File | Tests added | Branch or claim pinned |
 |---|---|---|
-| OptionsMessageTests.swift | `testModeCombinationMessages` (13 messages), `testAllowMessages`, `testPagesMessage`, `testMissingValueMessages`, `testNumericParseMessages`, `testViaRejectedValueListsEveryAllowedValue` | Gap items 11, 12, 13 and 17 of test-gaps-cli-options.md: the exact `UsageError.message` for combination refusals, `allow`, `--note-passthrough`, numeric and page parse errors, and the `--via` allowed list |
+| OptionsMessageTests.swift | `testModeCombinationMessages` (18 cases, 15 distinct messages), `testAllowMessages`, `testPagesMessage`, `testMissingValueMessages`, `testNumericParseMessages`, `testViaRejectedValueListsEveryAllowedValue` | Gap items 11, 12, 13 and 17 of test-gaps-cli-options.md: the exact `UsageError.message` for combination refusals, `allow`, `--note-passthrough`, numeric and page parse errors, and the `--via` allowed list |
 | MaskFailureMessageTests.swift | `testMaskMissingFileExits1WithNoSuchFile`, `testMaskPDFExits1WithNotAnImageMessage`, `testMaskUndecodableImageExits1WithCannotReadImage` | Mask failure rows 1, 2 and 3 of test-gaps-cli-runner.md: exit 1 and the exact message for a missing file, a PDF and an undecodable image |
-| LedgerReadFailureCLITests.swift | `testLedgerResolvesToTheTempFile`, `testNonUTF8LedgerExits1WithCheapshotPrefix`, `testNonUTF8LedgerWithJSONStillExits1`, `testLedgerPathThatIsADirectoryExits1`, `testUndecodableStdinPrintsTheFullDecodeSuffix`, `testStdinReadErrorKeepsThePlainMessage` | Rows 27 and 15: a strict ledger read failure (non-UTF-8 bytes and a directory) and the full stdin decode suffix, with the plain read-error message kept apart |
+| LedgerReadFailureCLITests.swift | `testLedgerResolvesToTheTempFile`, `testNonUTF8LedgerExits1WithCheapshotPrefix`, `testNonUTF8LedgerWithJSONStillExits1`, `testLedgerPathThatIsADirectoryExits1`, `testUndecodableStdinPrintsTheFullDecodeSuffix`, `testStdinReadErrorKeepsThePlainMessage` | Items 5 and 15 of test-gaps-cli-options.md: a strict ledger read failure (non-UTF-8 bytes and a directory) and the full stdin decode suffix, with the plain read-error message kept apart |
 | RedactRefusalTextTests.swift | `testEveryReasonHasItsExactSentence`, the five per-reason tests, `testPinnedTableMatchesEveryCase`, `testEverySentenceSaysNothingWasWrittenAndNeverCleanOrSafe` | Rows 44 to 47: every `RefusedReason` sentence, with a completeness check over `allCases` and the "nothing was written" rule |
 | OutPathSpellingTests.swift | `testPrivatePrefixCollapsesForTopFoldersThatSymlinkIntoPrivate`, `testStableSpellingLeavesOtherPathsAlone`, `testStableSpellingIsTheSameForTheShortAndLongSpellingOfOneFolder`, the three `resolvedPath` tests, the four `missingFolders` tests | Gaps 5 and 6 of cli-test-map.md: `CLI.stableSpelling`, `CLI.resolvedPath` and `CLI.missingFolders` (RedactCommand.swift:501, :563 and :597 at the commit) |
 | ClipboardFileFailureTests.swift | `testCorruptCopiedPDFExits1WithThePDFMessage`, `testTextFileNamedPNGExits1WithTheImageMessage` | Rows 9 and 10: a copied PDF that cannot be read and a copied `.png` that is not an image, with the path and the file bytes kept off stderr |
@@ -113,7 +114,8 @@ Branches in the targeted code that still have no test after this commit:
   and the ledger through the injected serialize failure in RunnerTests.
 - The generic `--clipboard` read catches, Runner.swift:877 (`file copied to the clipboard: <error>`)
   and Runner.swift:898 (`clipboard image: <error>`), gap rows 11 and 14. ClipboardFileFailureTests
-  pins only the typed `ReadError` branches.
+  pins the typed `ReadError` image branch and the corrupt-PDF untyped catch (Runner.swift:862 at
+  2fa5326b), not these two generic catches.
 - `CLI.stableSpelling` with a top folder that does not exist (RedactCommand.swift:563-570 at the
   commit). Every collapse case in OutPathSpellingTests uses a top folder that exists (/private/var,
   /private/tmp, /private/etc, /private/Users), so the `resolvedPath(top)` failure path is not

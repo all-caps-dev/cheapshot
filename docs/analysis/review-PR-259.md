@@ -2,12 +2,14 @@
 
 Advisory review of merged commit f66762d5 ("tests: FFmpeg, video, text, pipeline, image and OCR
 edge cases (8 cards)"). Read-only: no source, test or expected output was changed. Every line
-number below is a line the commit adds, or the current source line it drives.
+number below is a line the commit adds, or the source line it drives at f66762d5; later commits have
+moved some of the source lines.
 
 ## Summary
 
-The commit adds eight test files (674 lines, no production code) and targets 24 items named in the
-commit messages across four gap documents: video items 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 14 and 15;
+The commit adds eight test files (674 lines, no production code) and targets 24 items across four gap
+documents (the squash message numbers the 12 video items; the other ids come from the test file
+headers): video items 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 14 and 15;
 clipboard and pipeline G11, G12, G13 and G7, G8, G10; image L4, E1 and E17; OCR G1, G4 and G10.
 Twenty-three are fully closed; video item 7 is closed only in part (see F1).
 The tests use stub ffmpeg shell scripts, synthetic images and pure functions, so none needs a real
@@ -66,7 +68,7 @@ than wrong.
 | `Tests/CheapshotCoreTests/FFmpegExtractEdgeTests.swift` | `testTempBaseThatIsAFileThrowsAndLeavesNothingBehind` (:49), `testInvalidUTF8StdoutParsesNoTimes` (:72), `testNoiseStdoutLineWithoutPtsIsSkipped` (:96), `testNoJPEGFilesGivesEmptyResultAndNoWarning` (:121), `testNonZeroExitWithEmptyStderr` (:142) | a temp base that is a regular file throws the file system error and launches nothing; an invalid UTF-8 byte drops the whole stdout buffer and the frame takes its index with a warning; `lavfi.scene_score=` noise lines are skipped and the surrounding pts lines are kept; zero `.jpg` files give an empty result and no warning; exit 3 with empty stderr gives exactly `"ffmpeg exited 3\n"` |
 | `Tests/CheapshotCoreTests/FFmpegSeekEmptyTests.swift` | `testEmptyTimesYieldsNoFramesAndRemovesTempDir` (:63), `testEveryTimePastTheEndYieldsNoFramesAndRemovesTempDir` (:82) | `times: []` yields nothing and removes the temp dir without running ffmpeg; a past-the-end seek runs with `-ss 99.000`, is dropped, yields nothing and removes the temp dir |
 | `Tests/CheapshotCoreTests/VideoTranscriberGapTests.swift` | `testMaxFramesIsPassedThroughToTheFrameSource` (:41), `testAnEmptyFrameStreamReturnsAnEmptyTranscriptWithoutThrowing` (:54), `testSimilarityOfTwoDisjointNonEmptySetsIsZero` (:74) | the transcriber forwards each `maxFrames` value unchanged; an empty stream returns an empty transcript and never calls OCR; two disjoint non-empty token sets score 0 |
-| `Tests/CheapshotCoreTests/TextFileEdgeTests.swift` | `testMissingTextFileThrowsUnreadableText` (:19), `testDirectoryUnderATextNameIsUnreadableText` (:32), `testEmptyTextFileReadsAsEmptyText` (:45) | a missing path and a directory under a `.txt` name both throw `unreadableText` through `readTextFile` and `read(path:)`; a zero-byte file reads as empty text under raw and redaction, with an empty report and empty token count |
+| `Tests/CheapshotCoreTests/TextFileEdgeTests.swift` | `testMissingTextFileThrowsUnreadableText` (:19), `testDirectoryUnderATextNameIsUnreadableText` (:32), `testEmptyTextFileReadsAsEmptyText` (:45) | a missing path and a directory under a `.txt` name both throw `unreadableText` through `readTextFile` and `read(path:)`; a zero-byte file reads as empty text under raw and redaction, with an empty report and the empty string's token count (1) |
 | `Tests/CheapshotCoreTests/PipelineHelperEdgeTests.swift` | `testPlaceholderNamesIsEmptyForRaw` (:10), `testPiecesKeepsAnUnclosedBracketLiteral` (:17), `testOverlapsHalfRefusesAZeroAreaIntersection` (:30) | `placeholderNames(.raw)` is empty; an unclosed bracket keeps the rest of the line literal and claims no token, with a known name in the case; a zero-area intersection is refused while a positive-area control overlaps |
 | `Tests/CheapshotCoreTests/ImageHelperEdgeTests.swift` | `testPixelSizeOfUnreadableDataIsNil` (:16), `testNonFiniteQualityUsesTheDefault` (:22), `testFailureDescriptionsNameTheFormat` (:31) | `ImageLoader.pixelSize(data:)` is nil for junk bytes; NaN, positive infinity and negative infinity all clamp to `RedactDefaults.quality`; the unsupported-format and encode failure descriptions are exact |
 | `Tests/CheapshotCoreTests/OCRRegionFailureTests.swift` | `testABandRectPastTheImageHeightFailsTheRead` (:19), `testARunRegionThatCannotBeCutFailsTheRead` (:38), `testWidthsThatUnderflowToZeroCellsAreNoEvidence` (:56) | a clipped band throws "could not cut the band" without a timeout or spent budget; a region outside the image throws "could not cut a run region" before the spent budget is asked; three zero cells give nil, with a nonzero-subnormal control that is still evidence |

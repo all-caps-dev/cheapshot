@@ -1,7 +1,9 @@
 # Review of PR #271: tests for CLI, validators, rule files, the masker and PDF guards
 
 Commit 4394c1c8, merged to main. Advisory review of a tests-only change. This document is the
-only file the review writes.
+only file the review writes. Test file lines are from 4394c1c8. `Runner.swift` line numbers below
+are origin/main 53c6b837 lines; at 4394c1c8 the cited :414, :417, :421, :423, :451 and :498 are
+:412, :415, :419, :421, :449 and :496.
 
 ## Summary
 
@@ -64,12 +66,12 @@ only file the review writes.
    this honestly.
 
 5. `Tests/CheapshotPortableTests/ValidatorsBoundaryTests.swift:27` pins one IBAN refusal (dashes)
-   and one valid 18-character number, but the `15...34` window at `Validators.swift:28` has no
+   and one valid 22-character number, but the `15...34` window at `Validators.swift:28` has no
    edge case in any test: `ValidatorsTests.swift:34` pins only a 12-character too-short value.
    State: a 35-character alphanumeric string in IBAN shape. If the window were widened, this file
    and the existing one stay green. The Luhn test at `:14` does pin both edges of `13...19`, but
-   all four inputs are all zeros, so the checksum loop at `Validators.swift:9-12` is not exercised
-   there; `ValidatorsTests.swift:7-8` covers the checksum, so the suite as a whole is covered.
+   all four inputs are all zeros, so the checksum loop at `Validators.swift:9-12` runs but its
+   arithmetic is not pinned there; `ValidatorsTests.swift:7-8` covers the checksum, so the suite as a whole is covered.
 
 ## Test coverage
 

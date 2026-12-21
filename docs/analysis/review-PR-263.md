@@ -3,13 +3,13 @@
 Advisory review of merged PR #263, squash commit 6b581787 on main, which carries four cards
 (CHE-653, CHE-355, CHE-481, CHE-365) and the review fixes from the pre-push, Neon, Claude bot and
 rebase rounds. Read only; no source file was changed for this review. Line numbers are from commit
-6b581787. Later commits on main have moved them: after this merge `Sources/CheapshotCore/Pipeline/Pipeline.swift`
-gained 71 lines, `Sources/CheapshotPortable/Ledger/Ledger.swift` changed 31/-7 and `CHANGELOG.md`
-gained 8, so a citation below is the commit's line, not today's HEAD line.
+6b581787. Later commits on main have moved them (by origin/main 6947794c, `Sources/CheapshotCore/Pipeline/Pipeline.swift`
+is +168/-27, `Sources/CheapshotPortable/Ledger/Ledger.swift` +50/-10 and `CHANGELOG.md` +149/-5
+against the commit), so a citation below is the commit's line, not today's line.
 
 ## Summary
 
-The commit makes four product changes and one test-harness change:
+The commit makes three product changes and one test-harness change:
 
 1. `Sources/CheapshotCore/OCR/OCR.swift` adds a `transient` flag to `OCR.Failure` (OCR.swift:18-29),
    set only by `performUnbounded` for a Vision `perform` throw (OCR.swift:493-495), and gives
@@ -26,8 +26,9 @@ The commit makes four product changes and one test-harness change:
    with the path loader kept as the fallback for what ImageIO cannot decode (Pipeline.swift:379-381).
 3. `Sources/CheapshotPortable/Ledger/Ledger.swift` adds `sessionLabel` (Ledger.swift:512-524), which
    quotes a tagged session id in the `--by-session` table when it would read like the real `TOTAL`
-   row or the real `(untagged)` bucket, when it already starts with a quote, or when it holds any
-   scalar outside printable ASCII. The real rows stay bare (Ledger.swift:536-541), and the change is
+   row or the real `(untagged)` bucket, when it already starts with a quote, or when, after control and format scalars are shown as `?`
+   and the id is trimmed, it still holds a scalar outside printable ASCII (so `a\nb` prints bare as
+   `a?b`). The real rows stay bare (Ledger.swift:536-541), and the change is
    display only; the stored id and the JSON `session` field are untouched (Ledger.swift:160,
    Ledger.swift:442-462).
 4. `Tests/CheapshotCoreTests/OCRBandingTests.swift` adds a class-level Vision warm-up with three
@@ -39,7 +40,7 @@ invariant holds: the cold-retry path only sets `retried` true, and `Redact` and 
 `retried` as an extra fail-closed signal (`Sources/CheapshotCore/Redact/Redact.swift:267`,
 `Sources/CheapshotCore/Mask/Masker.swift:1032`), so the new path can add refusals, never remove
 paint. The ledger change is display only. The image decode is pinned pixel-equal to the path loader
-across PNG, JPEG, HEIC and TIFF orientations and a multi-frame TIFF
+across PNG, JPEG and HEIC at EXIF orientations 1 to 8, plus one two-frame TIFF at orientation 6
 (Tests/CheapshotCoreTests/PipelineFIFOTests.swift:193). No existing expected output was edited; the
 new by-session labels leave the plain-ASCII ids in the existing `LedgerTests` table pins bare
 (`Tests/CheapshotPortableTests/LedgerTests.swift:242`, :294).
@@ -49,15 +50,15 @@ new by-session labels leave the plain-ASCII ids in the existing `LedgerTests` ta
 1. **The cold retry does not reach the ~25 s CRImageReaderError that the changelog names, under the
    default read budget.** `checked` retries only a transient failure (OCR.swift:321), and
    `bounded` converts any request failure into `Failure(outOfBudget: true)` once
-   `budget.remaining <= 0` (VisionGate.swift:479-483, `spent()` at VisionGate.swift:468-474). A
+   `budget.remaining <= 0` (OCR.swift:479-483, `spent()` at OCR.swift:468-474). A
    default user read has a 25 s read budget and a 25 s request deadline (OCR.swift:39, :53), so a
    cold Vision start that throws `CRImageReaderError` 1 at about 25 s arrives at or after the budget
    is spent, or the gate's cut deadline fires first (VisionGate.swift:66-80, the deadline is
-   `min(requestDeadline, remaining)` at VisionGate.swift:478). In either case `checked`'s first
+   `min(requestDeadline, remaining)` at OCR.swift:478). In either case `checked`'s first
    catch rethrows the failure (OCR.swift:309-312) and no retry runs. Input or state that shows it:
-   a first read with no `CHEAPSHOT_READ_BUDGET`, a cold compile that throws at 24 to 25 s. The
-   retry fires only when the error lands with enough budget left for a warm pass (roughly under
-   24 s), or when `CHEAPSHOT_READ_BUDGET` raises the total (OCR.swift:55-74). The changelog claim
+   a first read with no `CHEAPSHOT_READ_BUDGET`, a cold compile that throws at about 25 s. The
+   retry fires whenever the error lands with any budget left (at 24 s it still starts, with about
+   1 s to run), or when `CHEAPSHOT_READ_BUDGET` raises the total (OCR.swift:55-74). The changelog claim
    "such as `CRImageReaderError` error 1 at about 25 s" (CHANGELOG.md:21) and the test note "before
    any cheapshot budget is spent" (Tests/CheapshotCoreTests/OCRColdRetryTests.swift:5-7) describe
    the raised-budget case, not the default one. The new tests cannot catch this: their stub `run`
@@ -141,7 +142,7 @@ Changed branches with no test:
 
 1. The new retry against a real `ReadBudget`. The `OCRColdRetryTests` stub `run`
    (OCRColdRetryTests.swift:37-46) never reads a budget, so the `bounded` conversion of a transient
-   error to `outOfBudget` when the budget is spent (VisionGate.swift:482-483) and a retry with a
+   error to `outOfBudget` when the budget is spent (OCR.swift:482-483) and a retry with a
    nearly spent budget are not exercised. Finding 1 lives in that gap.
 2. Unix **socket** paths. `openNonBlocking`'s S_IFSOCK branches (Pipeline.swift:839, :846, :852)
    have no test; the FIFO suite covers S_IFIFO only, and no test in the tree passes a socket path to

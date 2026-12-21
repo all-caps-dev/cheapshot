@@ -1,10 +1,11 @@
 # Review: PR #266 (ddfbbda4): CLI VisionWarmUp stops waiting on a stuck gate (CHE-738)
 
 Advisory review of merged PR #266, squash commit ddfbbda4 on main. Read only; no source file was
-changed. Line numbers are anchored at the commit's own tree (`git show ddfbbda4:<path>`). No later
-commit on this branch's base touched either file (`git log ddfbbda4..HEAD --
-Tests/CheapshotCLITests/VisionWarmUp.swift Tests/CheapshotCoreTests/VisionWarmUp.swift` is empty),
-so the same lines hold on origin/main 53c6b837.
+changed. Line numbers in the two VisionWarmUp.swift files are anchored at the commit's own tree
+(`git show ddfbbda4:<path>`); a later commit, 4fe19c7a (PR #313), has since changed them. Citations
+into OCR.swift and ci.yml, and the list of callers, were read on origin/main 53c6b837 when this
+review was written; at ddfbbda4 the default gate is OCR.swift:427, `OCR.readBudget` :48,
+`OCR.warmBudget` :80 and the `swift test` step ci.yml:63.
 
 ## Summary
 
@@ -96,13 +97,15 @@ is uncovered by a test that targets it:
 - latch reset on a free sighting: VisionWarmUp.swift:54, CLI
 - failure print with an error text: VisionWarmUp.swift:34-36, CLI
 
-What exercises the helper is indirect. Eleven CLI test classes call `VisionWarmUp.ensure()` in
-setUp (PipelineParityTests.swift:26, MaskTests.swift:15, RunnerTests.swift:23,
+What exercises the helper is indirect. At 53c6b837 eleven CLI test classes call
+`VisionWarmUp.ensure()` in setUp (nine at ddfbbda4: ClipboardBlankFileTests and TextCostOfTests
+came later) (PipelineParityTests.swift:26, MaskTests.swift:15, RunnerTests.swift:23,
 RulesFlagsTests.swift:15, LedgerViaTests.swift:14, StripMetadataTests.swift:18, WarmTests.swift:12,
 ClipboardModeTests.swift:15, ClipboardOutTests.swift:16, ClipboardBlankFileTests.swift:14,
 TextCostOfTests.swift:188), and one core class does (PDFSourceTests.swift:10). All of them walk only
 the free-gate path: no committed test wedges `VisionGate.shared`, because `VisionGateTests` makes
-its own gates (`makeStuck` uses `VisionGate()`, VisionGateTests.swift:33-39). So lines 54, 55 and 58
+its own gates (`makeStuck` uses `VisionGate()`, VisionGateTests.swift:33-39). So line 54 runs only its
+free-gate return, and the reset from a latched state, the skip at line 55 and the latch at line 58
 are never entered by a test. `WarmUpTests` covers `WarmUp.run()` and the budgets
 (WarmUpTests.swift:19-32), not the helper. The format fix is uncovered too: no test feeds an error
 whose text contains a `%`.
