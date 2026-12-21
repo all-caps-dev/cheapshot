@@ -68,8 +68,9 @@ new by-session labels leave the plain-ASCII ids in the existing `LedgerTests` ta
    three seconds is retried once and fails again.** `performUnbounded` throws
    `Failure(..., transient: true)` for any `handler.perform` error (OCR.swift:493-495), and
    `checked` retries any transient failure at or past `coldSeconds` (OCR.swift:321). Input or state
-   that shows it: an image that Vision rejects deterministically (a corrupt or unsupported file) at
-   4 s. `transient` is true, the elapsed time is past `coldSeconds` (OCR.swift:256), so the retry
+   that shows it: a decoded image whose `perform` fails deterministically at 4 s, for example a
+   Vision-side failure on a valid but unusual bitmap under load (a corrupt or unsupported file never
+   gets this far: it fails at ImageIO decode in `Pipeline.readImage`, before Vision runs). `transient` is true, the elapsed time is past `coldSeconds` (OCR.swift:256), so the retry
    runs, throws the same error at about 4 s, and the read fails (OCR.swift:324) after roughly 8 s
    and two request slots instead of 4 s and one. The commit deliberately keeps only a failure
    `perform` did not throw, such as a band that could not be cut, out of the retry

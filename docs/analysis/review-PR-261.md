@@ -13,9 +13,9 @@ tests at that commit; no test was run for it, and no file outside this one was c
   JSONEmitFailureTests, LedgerRecordWarningTests, RedactSummaryWordingTests and
   PasteboardImageTypeTests.
 - The gap items each file header names are actually reached at this commit. The pinned strings
-  match the code. (The line numbers first written here, Options.swift:72 to :410 and
-  Output.swift:139-162, are origin/main 53c6b837 lines; at 2fa5326b the same messages sit at
-  Options.swift:69, :186-196, :213-237, :277, :322, :334-366 and Output.swift:129-153.) The refusal and summary tables match
+  match the code. (At 2fa5326b the messages sit at
+  Options.swift:69, :186-196, :213-237, :277, :322, :334-366 and Output.swift:129-153; on origin/main 53c6b837 they had moved to
+  Options.swift:72 to :410 and Output.swift:139-162.) The refusal and summary tables match
   Output.redactRefusal and Output.redactSummary exactly, including the `Redact.maxRounds` value
   of 3.
 - Isolation is good. Every run is given a temp home, so the real ledger, rules file and allow file

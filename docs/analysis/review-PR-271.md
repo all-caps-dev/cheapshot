@@ -68,8 +68,11 @@ are origin/main 53c6b837 lines; at 4394c1c8 the cited :414, :417, :421, :423, :4
 5. `Tests/CheapshotPortableTests/ValidatorsBoundaryTests.swift:27` pins one IBAN refusal (dashes)
    and one valid 22-character number, but the `15...34` window at `Validators.swift:28` has no
    edge case in any test: `ValidatorsTests.swift:34` pins only a 12-character too-short value.
-   State: a 35-character alphanumeric string in IBAN shape. If the window were widened, this file
-   and the existing one stay green. The Luhn test at `:14` does pin both edges of `13...19`, but
+   State: a valid 15-character Norwegian IBAN with the lower bound raised to 16. Narrowing the window
+   is the direction that lets text through unredacted (widening only redacts more), and nothing pins
+   a valid 15-character or 32 to 34-character IBAN, so every Norwegian IBAN would go out in clear
+   while this file and the existing one stay green. Positive edge pins (a 15-character NO IBAN and
+   the longest real IBAN) would catch it, alongside 14 and 35-character negatives. The Luhn test at `:14` does pin both edges of `13...19`, but
    all four inputs are all zeros, so the checksum loop at `Validators.swift:9-12` runs but its
    arithmetic is not pinned there; `ValidatorsTests.swift:7-8` covers the checksum, so the suite as a whole is covered.
 

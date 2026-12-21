@@ -43,7 +43,7 @@ Tests added or changed by the commit:
 Changed branches with no test:
 
 - `cheapshot-warm.sh:115`, the `[ "$d" -ge 0 ]` false branch: no case sets a negative `FAKE_SKEW`, so a clock that steps back is not exercised. A regression that retries on a negative `d` would pass every test.
-- `cheapshot-warm.sh:115`, the boundary `d == 20`: 19c uses 25, so a `-le` instead of `-lt` would pass; the run would then be 20 + 2 + 62 = 84 s, still under 90, so no test catches it.
+- `cheapshot-warm.sh:115`, the boundary `d == 20`: 19c uses 25, so a `-le` instead of `-lt` would pass; with whole-second rounding `d` = 20 is up to about 21 s of real time, so the run would then be 21 + 1 + 2 + 62 = 86 s, still under 90, so no test catches it.
 - `cheapshot-warm.sh:121`, a second try that exits with a non-zero status other than 3: no test. `Warm.run` only returns 0, 2 with arguments, or 3 on failure (`Tests/CheapshotCLITests/WarmTests.swift:2`), so the state needs a crash or a signal exit; the branch removes the stamp and skips the fallback.
 - `cheapshot-warm.sh:122`, the fallback branch's stamp removal with a later run's stamp: case 18 (`test-warm.sh:254-259`) covers the removal, but the branch has no epoch guard, so the later-run state cannot be tested there.
 - The read hook comment (`cheapshot-read.sh:89-93`) is a comment; nothing tests it. `WarmUpTests.swift:82-91` pins the inequality, so a later change to `retry_under` or `retry_pause` that keeps the sum under 90 passes while the comment's "85 s" goes stale. With the shipped values, `retry_under` can move from 20 down to 1 and `retry_pause` from 2 up to 6 without a test failing, while the comments say 20, 2 and 85.
