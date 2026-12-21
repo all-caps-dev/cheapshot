@@ -58,7 +58,9 @@ public enum Tokens {
     /// What sending one PDF page to Claude costs: its image, always at the standard tier (the API
     /// fits page images there on every model, so `CHEAPSHOT_IMAGE_TIER` does not apply), plus the
     /// page's extracted text. `text` is the PDF's own text layer; a page with none, or a blank one,
-    /// adds nothing.
+    /// adds nothing. The API does not publish the size it renders a page at ("dimensions you don't
+    /// control", vision-coordinates docs); callers pass cheapshot's own 2x size, an assumption that
+    /// puts a Letter page near the cap. A smaller API render would cost less than this says.
     public static func pdfPage(width: Int, height: Int, text layer: String?) -> Int {
         let page = image(width: width, height: height, tier: .standard)
         guard let layer, layer.contains(where: { !$0.isWhitespace }) else { return page }

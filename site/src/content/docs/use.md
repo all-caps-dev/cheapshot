@@ -167,11 +167,14 @@ The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
 falls back to counting images and video at high.
 
-A PDF page counts the way Anthropic bills it
+A PDF page counts by Anthropic's rule for PDFs
 ([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)):
 the page's image, at most 1,568 tokens on every model, plus the text extracted
 from the page. Cheapshot estimates that text from the PDF's own text layer, at
-four characters per token; a page with no text layer adds only its image.
+four characters per token; a page with no text layer adds only its image. The
+image is an estimate too: Anthropic does not publish the size it renders a page
+at, so cheapshot assumes twice the page's size in points, which puts a Letter
+page at 1,496 tokens. If the API renders pages smaller, the real saving is lower.
 `CHEAPSHOT_IMAGE_TIER` does not change PDF figures.
 
 ### JSON output
