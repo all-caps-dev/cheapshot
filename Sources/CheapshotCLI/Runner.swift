@@ -47,7 +47,7 @@ public enum CLI {
         // After the rules load, so a rules error stays the first "cheapshot: " line on exit 2:
         // the Read hook and the MCP server build their error message from that line.
         if let v = Tokens.Tier.unrecognised(in: io.environment) {
-            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting image tokens at high\n")
+            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting images and video at high\n")
         }
 
         switch opts.command {

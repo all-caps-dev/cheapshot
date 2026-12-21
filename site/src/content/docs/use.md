@@ -165,7 +165,7 @@ Image and video token figures count at the high tier by default: an image costs
 counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
 The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
-falls back to counting at high.
+falls back to counting images and video at high.
 
 A PDF page counts the way Anthropic bills it
 ([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)):
