@@ -5,12 +5,24 @@ on:
     branches: [main]
     paths: ['site/**', '.github/workflows/pages.yml', 'scripts/check-site.sh',
             'scripts/contrast-ratio.sh', 'docs/site-colors.txt', 'docs/research/**']
+  # A pull request runs only the check job. Keep this list equal to the push one;
+  # scripts/check-workflows.sh compares them.
+  pull_request:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml', 'scripts/check-site.sh',
+            'scripts/contrast-ratio.sh', 'docs/site-colors.txt', 'docs/research/**']
   workflow_dispatch:
 
+# Deploying runs share one group, so they go one at a time and an older push cannot deploy over a
+# newer one. A run in progress finishes; a waiting one gives way to the newest. Each pull request
+# has its own group, where a new push cancels the old check.
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The check job also runs a pull request's code, so only build and deploy get the Pages rights.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   check:
@@ -27,7 +39,12 @@ jobs:
 
   build:
     needs: check
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: withastro/action@v6
@@ -37,7 +54,12 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

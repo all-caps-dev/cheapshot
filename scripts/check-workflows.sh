@@ -69,6 +69,23 @@ grep -q 'actions/deploy-pages@v5' $p || { echo "pages.yml must use deploy-pages@
 grep -q "path: ./site" $p || { echo "pages.yml must point withastro/action at ./site"; exit 1; }
 grep -q "'site/\*\*'" $p || { echo "pages.yml must include site/** in its paths"; exit 1; }
 grep -q 'check-site.sh' $p || { echo "pages.yml must gate the deploy on scripts/check-site.sh"; exit 1; }
+# A pull request that touches the site runs the check and never builds for or deploys to Pages, and
+# deploying runs share one concurrency group that lets a deploy finish.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  on = y["on"] || y[true] # YAML 1.1 reads the bare key `on` as true
+  bad = []
+  bad << "pull_request paths must equal the push paths" unless on.dig("push", "paths") && on.dig("pull_request", "paths") == on.dig("push", "paths")
+  bad << "the check job must run on pull requests" if y.dig("jobs", "check").key?("if")
+  %w[build deploy].each do |j|
+    bad << "#{j} must skip pull requests" unless y.dig("jobs", j, "if") == "github.event_name != \x27pull_request\x27"
+  end
+  pr = "github.event_name == \x27pull_request\x27"
+  bad << "deploys must share one concurrency group" unless y.dig("concurrency", "group") == "pages-${{ #{pr} && github.ref || \x27deploy\x27 }}"
+  bad << "a running deploy must not be cancelled" unless y.dig("concurrency", "cancel-in-progress") == "${{ #{pr} }}"
+  bad << "pull requests must not get Pages write rights" unless y["permissions"] == { "contents" => "read" }
+  abort("pages.yml: " + bad.join("; ")) unless bad.empty?
+' $p
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
 for s in check-license check-workflows check-readme check-codex-doc check-plugin check-codex-plugin check-mcp check-mask check-antigravity-plugin check-plugin-pin-bump test-check-plugin-pin-bump; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
