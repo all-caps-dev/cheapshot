@@ -8,33 +8,39 @@ When you show an agent a screenshot, the words are often all it needs. Cheapshot
 
 ## Where it works
 
-Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-caps-dev.github.io/cheapshot/install/#supported-apps) has the versions and setup, and says which "not protected" rows follow from how the app works, not from a test.
-
 | Agent | App | Paste | Drag | `#pixels` |
 | --- | --- | --- | --- | --- |
 | Claude Code | Terminal, VS Code, desktop app's Code tab, T3 Code, Orca, Herdr | ✅ Text | ✅ Text | ✅ Masked copy |
 | Claude | Desktop app's Chat tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
 | Codex | Command line | ✅ Blocked | ✅ Text | ✅ Blocked |
 | Codex | ChatGPT app, started through codex-proxy | ✅ Text | ✅ Text | ✅ Blocked |
-| Codex | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
 | Codex | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
 | Codex | Orca chat | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
-| Codex | Orca terminal | ✅ Text | ✅ Text | Untested |
-| Codex | Herdr | ✅ Blocked | Untested | Untested |
 | Antigravity | T3 Code and Orca chat, through agy-proxy | ✅ Text | ✅ Text | Not available |
-| Antigravity | Zed and JetBrains, through agy-proxy | Untested | Untested | Not available |
-| Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
-| Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
+| Antigravity | Command line, Antigravity app, VS Code extension, Orca terminal | ❌ Not protected | ❌ Not protected (Orca untested) | Not available |
 
+- Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-caps-dev.github.io/cheapshot/install/#supported-apps) has versions, setup, more apps (Codex in Herdr, in Orca's terminal and in the ChatGPT app opened normally; Zed and JetBrains), and which "not protected" rows follow from how the app works, not from a test.
 - **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image. **Inferred:** nothing in cheapshot stops the image; the row relies on the guard marking every model text-only, and token counts gave no sign that the image was sent.
-- Every Codex row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/); Orca chat also needs the MCP server. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
-- In T3 Code, send text first in each Codex or Antigravity thread. T3 can send the first message's attachments to the model that writes the thread title.
+- **Codex:** every row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/), which blocks images. [codex-proxy](codex-proxy/README.md) turns them into text in the ChatGPT app. Orca chat also needs the MCP server; the [Codex page](https://all-caps-dev.github.io/cheapshot/codex/) covers that and the plugin. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
+- **Antigravity:** [agy-proxy](agy-proxy/README.md) covers pastes in T3 Code and Orca chat. [agy-plugin](agy-plugin/README.md) covers files read by path.
+- **T3 Code:** Claude threads use the Claude Code plugins. In each Codex or Antigravity thread, send text first: T3 can send the first message's attachments to the model that writes the thread title. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/).
 
 ## Why
 
-An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. The image is sent again on every later turn, so the saving repeats (at the lower cache-read rate when prompt caching hits).
+Four high-resolution screenshots cost 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 91% less:
 
-Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor). Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
+| Turns/Enters | Tokens read: images | Tokens read: cheapshot text | Tokens saved |
+| --- | --- | --- | --- |
+| 1 | 9,072 | 733 | 8,339 |
+| 5 | 45,360 | 3,665 | 41,695 |
+| 10 | 90,720 | 7,330 | 83,390 |
+| 15 | 136,080 | 10,995 | 125,085 |
+| 20 | 181,440 | 14,660 | 166,780 |
+| 30 | 272,160 | 21,990 | 250,170 |
+
+The 9,072 and 733 token figures were measured by the maintainer. Each later row is those two figures times the number of turns.
+
+An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. On the API, later turns bill at the lower cache-read rate when prompt caching hits. Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor). Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
 
 ## Install
 
@@ -95,12 +101,6 @@ claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
 Then start a new session. `cheapshot` reads a path you give Claude, such as `Read /Users/you/Desktop/shot.png`. `cheapshot-paste` handles screenshots you paste or drag into a prompt; see [paste-plugin/README.md](paste-plugin/README.md).
-
-## Codex, Antigravity and T3 Code
-
-- **Codex:** the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/) blocks images, and [codex-proxy](codex-proxy/README.md) turns them into text in the ChatGPT app. The [Codex page](https://all-caps-dev.github.io/cheapshot/codex/) covers the MCP server and plugin.
-- **Antigravity:** [agy-proxy](agy-proxy/README.md) covers pastes in T3 Code and Orca chat. [agy-plugin](agy-plugin/README.md) covers files read by path.
-- **T3 Code:** Claude threads use the plugins above. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/) for Codex and Antigravity threads.
 
 ## MCP server
 
