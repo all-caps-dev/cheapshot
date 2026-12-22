@@ -87,8 +87,8 @@ disk, have Claude read it by path, then send this by itself.
 
 Claude gets a copy of the image with secrets covered. Send `#pixels` within
 five minutes of the Read (each image has its own five-minute window). You need
-plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs the cheapshot
-release after 0.7.2.
+plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
+0.7.3 or later.
 
 - **Several images.** One `#pixels` shows up to four images, newest first. It
   lists their names and says how many are left. Send `#pixels` again for the
@@ -123,7 +123,7 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including what a sh
 
 `#originals` sends Claude the unredacted image, once, after two prompts you type.
 Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
-It needs plugin 0.3.1 and the cheapshot release after 0.7.2.
+It needs plugin 0.3.1 and cheapshot 0.7.3 or later.
 
 1. After Claude reads an image, type `#originals` and nothing else. Claude gets
    nothing. You see what cheapshot held back in each recent image (up to four,

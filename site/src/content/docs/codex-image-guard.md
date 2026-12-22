@@ -159,7 +159,7 @@ updates. A model's answer alone cannot establish what the client uploaded.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude
   Code paste plugin's whole-word marker, any case) is blocked before any
-  read (on `main`, not in the v0.7.2 tag): Codex gets images only as
+  read (in v0.7.3, not in v0.7.2): Codex gets images only as
   redacted text, never as pixels. Remove
   `#pixels` to send the image as text. Without an image the marker is
   ordinary text.

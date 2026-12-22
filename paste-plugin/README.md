@@ -17,7 +17,7 @@ It is not for visual work on its own. From text alone the model cannot see colou
 | Need | Why |
 | --- | --- |
 | macOS 13 or newer | Vision OCR runs on the Mac |
-| The cheapshot binary, 0.7.1 or newer (0.7.2 or newer, with the `cheapshot` plugin 0.2.1, for `#pixels`): `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction, and says in its output that it redacted. An older binary does not say so, and every paste is held back. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
+| The cheapshot binary, 0.7.1 or newer (0.7.3 or newer, with the `cheapshot` plugin 0.3.1, for `#pixels`): `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction, and says in its output that it redacted. An older binary does not say so, and every paste is held back. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
 | A Claude Code build that runs hooks modules | hand-tested on Claude Code 2.1.346 and 2.1.353 |
 | The `cheapshot` plugin from this same marketplace (recommended) | its Read hook redacts a Read of T3's saved file, which the model could still try on its own. Without it, nothing stops such a Read: use level 02 or 04 (see "Levels"). |
 

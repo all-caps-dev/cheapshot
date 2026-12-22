@@ -74,7 +74,7 @@ in step 2.
    brew install all-caps-dev/tap/cheapshot
    ```
 
-   Check that it worked. This prints version 0.7.2 or later.
+   Check that it worked. This prints version 0.7.3 or later.
 
    ```bash
    cheapshot --version
@@ -147,7 +147,7 @@ Now [try it](#try-it).
    brew install all-caps-dev/tap/cheapshot
    ```
 
-   Check that it worked. This prints version 0.7.2 or later.
+   Check that it worked. This prints version 0.7.3 or later.
 
    ```bash
    cheapshot --version
@@ -391,18 +391,18 @@ brew upgrade all-caps-dev/tap/cheapshot
 ```
 
 Start a new session after updating. Masked copies need the `cheapshot`
-plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs the cheapshot
-release after 0.7.2.
+plugin 0.2.1 and cheapshot 0.7.2 or later. Plugin 0.3.1 needs cheapshot 0.7.3
+or later for them, for `cheapshot allow` and for `#originals`.
 
 ## After updates
 
 Updates to other tools can switch protection off. After one, do this:
 
-- **Node:** if you use agy-proxy and made its launcher before
-  2026-12-21, update your cheapshot checkout and
+- **Node:** if you use agy-proxy and made its launcher from
+  a checkout older than #397 (2026-12-21), update your cheapshot checkout and
   [make the launcher again](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md#generate-the-launcher).
   The old launcher stops working when Homebrew upgrades Node. The fix (#397) is
-  on `main`, not in the v0.7.2 tag.
+  in v0.7.3 and on `main`, not in v0.7.2.
 - **Codex CLI:** [make the image guard's model list
   again](/cheapshot/codex-image-guard/#install) and restart the Codex daemon.
 - **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a
