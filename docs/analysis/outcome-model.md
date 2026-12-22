@@ -29,8 +29,7 @@ The matching row gives the reason.
 | blank | B = 0, not R, A = 0, P, blank, blank policy allows writing |
 
 The separate P in the last row matters. A retried, uniform photo with no lines
-or boxes, passes
-the blank exception when blank writing is allowed. A no-text refusal policy
+or boxes passes the blank exception when blank writing is allowed. A no-text refusal policy
 still refuses that photo. This is a counterexample to the stronger claim that a
 blank exception alone suffices when the three gates pass.
 
