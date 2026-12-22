@@ -4,8 +4,8 @@
 // (after #79 and #80), and `CookieChainMainAF48CE4`, main at af48ce4 (after #112, so with
 // CHE-180 and CHE-181's 13g and 13h), which every test checks, and `CookieChainMainB86E4E0`, main at
 // b86e4e0 (with rule 15). The attached-flag tests also check main deea99e, after CHE-402.
-// (`CookieChainMain2B15CBE`, main at 2b15cbe, before CHE-180, is no longer an oracle: af48ce4
-// took its place in PR #135's review, so 13g and 13h are guarded too.) Rule 10b (a cue kept
+// (Main at 2b15cbe, before CHE-180, was an oracle until af48ce4 took its place in PR #135's
+// review, so 13g and 13h are guarded too; its copy was removed after 0.7.3.) Rule 10b (a cue kept
 // inside an accepted head reads its own value), rule 13 (loose pairs, with 13g in every region
 // and 13h), rule 14 (curl flags and call arguments) and rule 15 (JSON values) are all unioned with main's reading, so the live scanner
 // should hide everything either copy hid by construction; this file is the tripwire that proves
@@ -18,6 +18,7 @@
 //
 // 60,000 strings per fuzz test by default (40,000 for the JSON test, which checks af48ce4
 // and b86e4e0); 400,000 with CHEAPSHOT_LARGE_FUZZ=1 (the size PR #72's review used).
+// Each loop runs on several cores (Sharded.swift): the same seed, the same strings, each checked once.
 // Floor of 6 in two places, so CI fails when this suite stops running: on macOS in
 // scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in windows-weekly.yml's windows-cookie-fuzz
 // job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
@@ -119,7 +120,18 @@ final class CookieChainDifferentialTests: XCTestCase {
     }
 
     /// Swift: what one fuzz run counts.
-    private struct Tally { var rangesWidened = 0, outputsWidened = 0, losses = 0 }
+    private struct Tally {
+        var rangesWidened = 0, outputsWidened = 0, losses = 0
+        static func + (a: Tally, b: Tally) -> Tally {
+            Tally(rangesWidened: a.rangesWidened + b.rangesWidened, outputsWidened: a.outputsWidened + b.outputsWidened,
+                  losses: a.losses + b.losses)
+        }
+    }
+
+    /// Swift: the shards' tallies added up, one per oracle.
+    private static func total(_ shards: [[Tally]]) -> [Tally] {
+        shards.dropFirst().reduce(shards[0]) { sum, t in zip(sum, t).map { $0 + $1 } }
+    }
 
     /// Swift: the live side of one string, computed once and shared by every oracle (CHE-402).
     /// Before, each oracle recomputed the live scanner, ranges(in:) and the whole live redactor,
@@ -137,11 +149,12 @@ final class CookieChainDifferentialTests: XCTestCase {
                              _ ts: inout [Tally]) -> Live? {
         let liveScan = CookieChain.scannerRanges(in: s), liveAll = CookieChain.ranges(in: s)
         if let p = CookieChainTests.shapeProblem(liveScan, in: s) ?? CookieChainTests.shapeProblem(liveAll, in: s) {
-            ts[0].losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return nil
+            ts[0].losses += 1; Sharded.report { XCTFail("case \(i): \(p): \(s.debugDescription)") }; return nil
         }
         // The token guard of check 2 below, once per string: it reads only the input.
-        XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
-                     "case \(i): the input holds a token shape, the comparison would be unsound")
+        if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
+            Sharded.report { XCTFail("case \(i): the input holds a token shape, the comparison would be unsound") }
+        }
         return Live(scan: liveScan, all: liveAll, text: live.redact(s).text)
     }
 
@@ -166,10 +179,10 @@ final class CookieChainDifferentialTests: XCTestCase {
         let mainScan = oracle.scan(s), liveScan = l.scan
         let mainAll = oracle.all(s), liveAll = l.all
         if let w = uncovered(mainScan, by: liveScan) {
-            t.losses += 1; XCTFail("case \(i): \(oracle.name) scanner range \(w) not covered by \(liveScan): \(s.debugDescription)"); return false
+            t.losses += 1; Sharded.report { XCTFail("case \(i): \(oracle.name) scanner range \(w) not covered by \(liveScan): \(s.debugDescription)") }; return false
         }
         if let w = uncovered(mainAll, by: liveAll) {
-            t.losses += 1; XCTFail("case \(i): \(oracle.name) ranges(in:) \(w) not covered by \(liveAll): \(s.debugDescription)"); return false
+            t.losses += 1; Sharded.report { XCTFail("case \(i): \(oracle.name) ranges(in:) \(w) not covered by \(liveAll): \(s.debugDescription)") }; return false
         }
         if liveScan != mainScan { t.rangesWidened += 1 }
 
@@ -192,7 +205,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         let re = try NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
         if re.firstMatch(in: a, range: NSRange(location: 0, length: (a as NSString).length)) == nil {
             t.losses += 1
-            XCTFail("case \(i): the live output shows text \(oracle.name) hid\n in:   \(s.debugDescription)\n old:  \(a.debugDescription)\n live: \(b.debugDescription)")
+            Sharded.report { XCTFail("case \(i): the live output shows text \(oracle.name) hid\n in:   \(s.debugDescription)\n old:  \(a.debugDescription)\n live: \(b.debugDescription)") }
             return false
         }
         return true
@@ -250,19 +263,23 @@ final class CookieChainDifferentialTests: XCTestCase {
                           String(repeating: "x1,", count: 1400), "\u{301}"]
         let frags = chainFrags + lateFrags + looseFrags + missedFrags + commaFrags + accepted + refused
 
-        var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
-        func next(_ n: Int) -> Int {
-            state ^= state << 13; state ^= state >> 7; state ^= state << 17
-            return Int(state % UInt64(n))
-        }
-
         let count = Self.large ? 400_000 : 60_000
-        var ts = oracles.map { _ in Tally() }
-        cases: for i in 0..<count {
-            var s = ""
-            for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
-            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+        let shards = try Sharded.run { shard, of -> [Tally] in
+            var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
+            func next(_ n: Int) -> Int {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17
+                return Int(state % UInt64(n))
+            }
+            var ts = oracles.map { _ in Tally() }
+            cases: for i in 0..<count {
+                var s = ""
+                for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
+                guard i % of == shard else { continue }
+                if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+            }
+            return ts
         }
+        let ts = Self.total(shards)
         for (k, o) in oracles.enumerated() {
             print("cookie differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
             XCTAssertEqual(ts[k].losses, 0)
@@ -306,43 +323,49 @@ final class CookieChainDifferentialTests: XCTestCase {
         // Followers for the escaped-quote shape below: WS, `;` and every closer.
         let follows = [" ", ";", ",", ")", "]", "}", "\"", ""]
 
-        var state: UInt64 = 0x150_4B_C00C1E   // fixed seed
-        func next(_ n: Int) -> Int {
-            state ^= state << 13; state ^= state >> 7; state ^= state << 17
-            return Int(state % UInt64(n))
-        }
-
-        var ts = oracles.map { _ in Tally() }
-        var run3 = 0
-        cases: for i in 0..<count {
-            var s = ""
-            for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
-                // One time in six JSON inside a string literal with a run of 0 to 8 backslashes
-                // before a `"` (CHE-146 item 4b review: a run of 3 ended the value), then a
-                // later key holding a value; one time in three a cue, an opening and a value.
-                let pick = next(6)
-                if pick == 0 {
-                    // Drawn in the order the corpus has always used: run, follower, value.
-                    let run = next(9), follow = follows[next(follows.count)], value = accepted[next(accepted.count)]
-                    let frag = "document.cookie = \"prefs={\\\"q\\\":\\\"a" + String(repeating: "\\", count: run) + "\""
-                        + follow + "\\\",\\\"sid\\\":\\\"" + value + "\\\"}\";"
-                    // Swift: a run of 3, 7 is JSON's escaped quote, so `sid`'s value is inside the
-                    // JSON and must go. The af48ce4 oracle masks nothing here, so the differential
-                    // alone would pass a regression; this checks the live redactor directly
-                    // (PR #135 review).
-                    if run % 4 == 3 {
-                        run3 += 1
-                        XCTAssertFalse(live.redact(frag).text.contains(value), "case \(i): run \(run) showed the value: \(frag.debugDescription)")
-                    }
-                    s += frag
-                } else if pick < 3 {
-                    s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
-                } else {
-                    s += frags[next(frags.count)]
-                }
+        let shards = try Sharded.run { shard, of -> (ts: [Tally], run3: Int) in
+            var state: UInt64 = 0x150_4B_C00C1E   // fixed seed
+            func next(_ n: Int) -> Int {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17
+                return Int(state % UInt64(n))
             }
-            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+            var ts = oracles.map { _ in Tally() }
+            var run3 = 0
+            cases: for i in 0..<count {
+                var s = ""
+                for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
+                    // One time in six JSON inside a string literal with a run of 0 to 8 backslashes
+                    // before a `"` (CHE-146 item 4b review: a run of 3 ended the value), then a
+                    // later key holding a value; one time in three a cue, an opening and a value.
+                    let pick = next(6)
+                    if pick == 0 {
+                        // Drawn in the order the corpus has always used: run, follower, value.
+                        let run = next(9), follow = follows[next(follows.count)], value = accepted[next(accepted.count)]
+                        let frag = "document.cookie = \"prefs={\\\"q\\\":\\\"a" + String(repeating: "\\", count: run) + "\""
+                            + follow + "\\\",\\\"sid\\\":\\\"" + value + "\\\"}\";"
+                        // Swift: a run of 3, 7 is JSON's escaped quote, so `sid`'s value is inside the
+                        // JSON and must go. The af48ce4 oracle masks nothing here, so the differential
+                        // alone would pass a regression; this checks the live redactor directly
+                        // (PR #135 review).
+                        if run % 4 == 3, i % of == shard {
+                            run3 += 1
+                            if live.redact(frag).text.contains(value) {
+                                Sharded.report { XCTFail("case \(i): run \(run) showed the value: \(frag.debugDescription)") }
+                            }
+                        }
+                        s += frag
+                    } else if pick < 3 {
+                        s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
+                    } else {
+                        s += frags[next(frags.count)]
+                    }
+                }
+                guard i % of == shard else { continue }
+                if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+            }
+            return (ts, run3)
         }
+        let ts = Self.total(shards.map(\.ts)), run3 = shards.reduce(0) { $0 + $1.run3 }
         for (k, o) in oracles.enumerated() {
             print("cookie JSON differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
             XCTAssertEqual(ts[k].losses, 0)
@@ -376,27 +399,31 @@ final class CookieChainDifferentialTests: XCTestCase {
         let pieces = ["\"", "'", " ", "\u{A0}", "\t", ";", "; ", ",", "=", "\n", " tail", "?", "x://"]
         let frags = cues + openings + pieces + accepted + refused
 
-        var state: UInt64 = 0xC0_0C1E_175D   // fixed seed
-        func next(_ n: Int) -> Int {
-            state ^= state << 13; state ^= state >> 7; state ^= state << 17
-            return Int(state % UInt64(n))
-        }
-
         let count = Self.large ? 400_000 : 60_000
-        var ts = oracles.map { _ in Tally() }
-        cases: for i in 0..<count {
-            var s = ""
-            for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
-                // One time in three a cue, an opening and a value in a row, so the nested shapes
-                // (an accepted head with a cue inside it) come up often.
-                if next(3) == 0 {
-                    s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
-                } else {
-                    s += frags[next(frags.count)]
-                }
+        let shards = try Sharded.run { shard, of -> [Tally] in
+            var state: UInt64 = 0xC0_0C1E_175D   // fixed seed
+            func next(_ n: Int) -> Int {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17
+                return Int(state % UInt64(n))
             }
-            if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+            var ts = oracles.map { _ in Tally() }
+            cases: for i in 0..<count {
+                var s = ""
+                for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
+                    // One time in three a cue, an opening and a value in a row, so the nested shapes
+                    // (an accepted head with a cue inside it) come up often.
+                    if next(3) == 0 {
+                        s += cues[next(cues.count)] + openings[next(openings.count)] + accepted[next(accepted.count)]
+                    } else {
+                        s += frags[next(frags.count)]
+                    }
+                }
+                guard i % of == shard else { continue }
+                if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+            }
+            return ts
         }
+        let ts = Self.total(shards)
         for (k, o) in oracles.enumerated() {
             print("cookie nested-cue differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
             XCTAssertEqual(ts[k].losses, 0)

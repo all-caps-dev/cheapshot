@@ -119,6 +119,7 @@ jobs:
     # Measured on the mini (run 50401213932, #376): the Portable step took 18.7 minutes, 12.8 of them
     # CookieChainDifferentialTests; the build was warm. Fork PRs run this job on macos-latest with a
     # cold build, where the whole target has not been timed alone (the fuzz took 1551 s on Linux).
+    # Those figures are from before the fuzz loops ran on up to four cores (Tests/*/Sharded.swift).
     # 60, not test-core's 90: this job never waits for the Vision lock.
     timeout-minutes: 60
     steps:
