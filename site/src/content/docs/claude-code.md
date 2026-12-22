@@ -314,6 +314,26 @@ the file starts with image magic bytes (PNG, JPEG, GIF, WebP, TIFF or
 HEIC/HEIF), which Claude Code would otherwise send as pixels. SVG is left out
 on purpose: Read shows it as XML text.
 
+macOS puts a narrow no-break space before AM or PM in a screenshot's name. A
+name typed with a plain space there still finds the screenshot: the hook reads
+the file under the name macOS gave it. If that screenshot has no text in it,
+the Read is denied and the message gives the file's exact name to ask for.
+
+It also checks Jupyter notebooks (`.ipynb`), since Read shows the image
+outputs saved in a notebook as pixels. A notebook with no image in it is read
+as usual. One that has any is denied, in every mode. The hook counts every
+image entry, in saved outputs and in images pasted into cells, which is more
+than Read shows today. The system message says how many it found and how to
+let the agent read the notebook: clear the outputs
+(`jupyter nbconvert --clear-output --inplace <notebook>`, or the editor's
+"Clear All Outputs") and take out any pasted image, or set
+`CHEAPSHOT_PASSTHROUGH=1` for the session. Clearing deletes the saved outputs
+from the file, so work on a copy to keep them. The agent is told neither. A
+notebook the hook cannot read as one JSON document is denied too. The check uses `jq`, not the binary, and without `jq` a notebook is
+denied like an image. The notebook is checked and then read in place, so one
+that changes between the check and the Read, such as an editor's autosave, is
+not checked again.
+
 ### When the `#pixels` hint shows
 
 The keyword hint requires a valid session marker, enabled masking and a
@@ -412,11 +432,17 @@ binary or no `jq`, `cheapshot allow` cannot help, so the message offers
 `brew install jq` or the binary's install, and `CHEAPSHOT_PASSTHROUGH=1` for the
 session. The agent is told none of these.
 
+An image Read whose file is not there is denied too, in every mode, and the
+message says only that the file does not exist.
+
 ### Slow reads
 
 A read that does not finish in time is never passed as pixels. Claude Code stops
-a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
-if the hook had said nothing, so the hook keeps its own budget for every
+a hook after the 120 s timeout in `hooks.json`. From plugin 0.3.2 the hook sets
+`"onFailure": "block"`, so on Claude Code 2.1.295 or later a hook that times
+out, crashes or cannot start blocks the Read. An older Claude Code lets the
+Read go ahead as if the hook had said nothing, so update it. The hook also
+keeps its own budget for every
 run of the binary it makes (30 s for an image, 100 s for a PDF, whose pages are
 each read in turn), and stops the binary when that is spent. Then a `.pdf` name
 that is not a link to an image, including when the binary itself reports that

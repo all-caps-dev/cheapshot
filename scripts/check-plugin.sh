@@ -25,6 +25,10 @@ test "$(jq -r '.hooks.PreToolUse[0].matcher' plugin/hooks/hooks.json)" = "Read" 
 jq -e '.owner.name | type == "string" and length > 0' .claude-plugin/marketplace.json >/dev/null || { echo "marketplace.json needs a non-empty owner.name"; exit 1; }
 jq -e '.hooks.PreToolUse[0].hooks[0].type == "command"' plugin/hooks/hooks.json >/dev/null || { echo "hook type must be command"; exit 1; }
 jq -e '.hooks.PreToolUse[0].hooks[0].timeout | type == "number"' plugin/hooks/hooks.json >/dev/null || { echo "hook timeout must be a number"; exit 1; }
+# A Read hook that cannot start, crashes or runs past its timeout must block the Read, not let it
+# through (Claude Code 2.1.295 and later; code.claude.com/docs/en/hooks, "Block the action when a
+# hook fails").
+jq -e '.hooks.PreToolUse[0].hooks[0].onFailure == "block"' plugin/hooks/hooks.json >/dev/null || { echo "the Read hook must set onFailure to block"; exit 1; }
 cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' plugin/hooks/hooks.json)
 case "$cmd" in
   *'${CLAUDE_PLUGIN_ROOT}'*/hooks/cheapshot-read.sh) ;;
