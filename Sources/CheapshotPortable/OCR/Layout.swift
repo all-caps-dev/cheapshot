@@ -173,45 +173,8 @@ public enum Layout {
     /// exactly the old whole-frame row sort.
     static func columns(_ lines: [OCRLine]) -> [[Int]] {
         guard !lines.isEmpty else { return [] }
-        let gap = columnGap * rowPitch(lines)
-        // A non-finite box has no span to place with. Those lines ride along with the rightmost
-        // column and take their row position there; within the row a line with a finite left edge
-        // sorts by it, and one without sorts last (`readingOrder`). A non-finite row parks at the
-        // end besides.
-        var spans: [(i: Int, lo: CGFloat, hi: CGFloat)] = []
-        var unplaced: [Int] = []
-        for (i, l) in lines.enumerated() {
-            let (lo, hi, _) = edges(l.bbox)                          // not minX/maxX: CHE-140
-            if lo.isFinite, hi.isFinite, hi >= lo { spans.append((i, lo, hi)) } else { unplaced.append(i) }
-        }
-        var groups: [(idx: [Int], lo: CGFloat, hi: CGFloat)] = []
-        // Sorted by left edge, so `s.lo - last.hi` is the gap to the group so far; a negative
-        // value is an overlap.
-        for s in spans.sorted(by: { $0.lo != $1.lo ? $0.lo < $1.lo : $0.hi < $1.hi }) {
-            if var last = groups.last, s.lo - last.hi < gap {
-                last.idx.append(s.i); last.hi = max(last.hi, s.hi)
-                groups[groups.count - 1] = last
-            } else {
-                groups.append(([s.i], s.lo, s.hi))
-            }
-        }
-        let real = groups.indices.filter { groups[$0].idx.count >= minimumColumnLines }
-        guard real.count >= 2 else { return [readingOrder(Array(lines.indices), in: lines)] }
-        let isColumn = Set(real)
-        var buckets: [[Int]] = real.map { groups[$0].idx }       // already left to right
-        for (g, group) in groups.enumerated() where !isColumn.contains(g) {
-            var best = 0
-            var bestDistance = CGFloat.infinity
-            // Strictly closer wins, so a group exactly as far from two columns merges into the
-            // leftmost of them: `real` is already left to right.
-            for (k, c) in real.enumerated() {
-                let d = max(0, max(groups[c].lo - group.hi, group.lo - groups[c].hi))
-                if d < bestDistance { bestDistance = d; best = k }
-            }
-            buckets[best].append(contentsOf: group.idx)
-        }
-        buckets[buckets.count - 1].append(contentsOf: unplaced)
-        return buckets.map { readingOrder($0, in: lines) }
+        let (placed, unplaced) = placement(lines)
+        return group(placed, riders: unplaced, in: lines, gap: columnGap * rowPitch(lines))
     }
 
     /// Column-major: the columns left to right, each one in its own reading order.
@@ -221,8 +184,8 @@ public enum Layout {
 
     // MARK: - Display order (CHE-933, CHE-934, CHE-935)
     //
-    // Everything above is main's layout, and every caller that decides what is a secret or which
-    // pixels to paint reads it: `sorted`, `columns`, `monospaceRuns`, `render`. Changing that order
+    // Every caller that decides what is a secret or which
+    // pixels to paint uses `sorted`, `columns`, `monospaceRuns`, `render`. Changing that order
     // changes which lines a cross-line rule sees as neighbours, so a label and its value could part
     // and leave the value unredacted. The order below is only for the text shown to the model, and
     // it is applied to lines that were already redacted in main's order (`shown`).
@@ -300,9 +263,10 @@ public enum Layout {
         // Sorted by left edge, so `s.lo - last.hi` is the gap to the group so far; a negative
         // value is an overlap.
         for s in spans.sorted(by: { $0.lo != $1.lo ? $0.lo < $1.lo : $0.hi < $1.hi }) {
-            if var last = groups.last, s.lo - last.hi < gap {
-                last.idx.append(s.i); last.hi = max(last.hi, s.hi)
-                groups[groups.count - 1] = last
+            if let k = groups.indices.last, s.lo - groups[k].hi < gap {
+                // Mutate in place. Copying the tuple shares its array before each append.
+                groups[k].idx.append(s.i)
+                groups[k].hi = max(groups[k].hi, s.hi)
             } else {
                 groups.append(([s.i], s.lo, s.hi))
             }
@@ -391,9 +355,9 @@ public enum Layout {
         // band open until the lines beside it have passed it.
         var strips: [(idx: [Int], top: CGFloat, bottom: CGFloat)] = []
         for r in rows {
-            if var last = strips.last, r.top - last.bottom <= bandGap * pitch {
-                last.idx.append(r.i); last.bottom = max(last.bottom, r.bottom)
-                strips[strips.count - 1] = last
+            if let k = strips.indices.last, r.top - strips[k].bottom <= bandGap * pitch {
+                strips[k].idx.append(r.i)
+                strips[k].bottom = max(strips[k].bottom, r.bottom)
             } else {
                 strips.append(([r.i], r.top, r.bottom))
             }
