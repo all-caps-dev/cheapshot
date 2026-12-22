@@ -374,7 +374,7 @@ cat > "$ROOT/slowhelp/cheapshot" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "${1:-}" in
-  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; echo 'cheapshot mask --redeem <path> [--sha256]'; exit 0 ;;
+  --help) sleep "${HELP_SLEEP:-8}"; echo 'cheapshot prompt-pixels [--cwd <dir>]'; echo 'cheapshot mask --redeem <path> [--sha256] [--sealed]'; exit 0 ;;
 esac
 exit 0
 STUB
@@ -405,6 +405,10 @@ fresh
 BIN="$fake" run session "$(session)" FAKE_NO_SHA256=1
 settle
 [ ! -e "$(marker)" ] && pass "CHE-916: a binary without --sha256 gets no #pixels marker" || fail "CHE-916: marker written for a binary without --sha256"
+fresh
+BIN="$fake" run session "$(session)" FAKE_NO_SEALED=1
+settle
+[ ! -e "$(marker)" ] && pass "a binary without --sealed gets no #pixels marker" || fail "marker written for a binary without --sealed"
 # Both switches keep the marker on purpose (it names the #pixels handler, D1) and start no warm-up.
 for sw in CHEAPSHOT_PASSTHROUGH=1 CHEAPSHOT_NO_WARM=1; do
   fresh

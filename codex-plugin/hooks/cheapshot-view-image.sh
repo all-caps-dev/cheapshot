@@ -591,6 +591,37 @@ clear_stale_dir() {
   rmdir "$1" 2>/dev/null
   return 0
 }
+# The seal (Seal.swift): the SHA-256 of an approval file's bytes, in an extended attribute that
+# cheapshot sets when it writes the file. sealed_read reads the file once and leaves its bytes in
+# $sealed only when they match the seal; the caller uses those bytes and never opens the file
+# again. A file with no seal, or changed since it was sealed, holds no approval. A "._name" file
+# beside it means the disk keeps attributes as ordinary files, so the seal says nothing there.
+# The $(...; echo x) keeps trailing newlines; a NUL is dropped by the shell, so it never matches.
+seal_name=dev.all-caps.cheapshot.seal
+# macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
+seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
+seal_of() { so_h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && so_h=${so_h%% *} && [ "${#so_h}" = 64 ]; }
+sealed_read() {
+  sealed=""
+  sr_beside="${1%/*}/._${1##*/}"
+  [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
+  sr_all=$(cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
+  sr_seal=$("$seal_bin" -p "$seal_name" "$1" 2>/dev/null) || return 1
+  seal_of "$sr_all" && [ "$sr_seal" = "$so_h" ] || return 1
+  sealed=$sr_all
+}
+# seal_file: puts the seal for the bytes $2 on the file $1, which holds them.
+seal_file() { seal_of "$2" && "$seal_bin" -w "$seal_name" "$so_h" "$1" 2>/dev/null; }
+# next_record: takes one complete record off $sealed into exp, p, sum and copy. Fails at the end.
+# Split in the shell, not with a here-document, which some shells write to a file in $TMPDIR. A
+# last line with no newline is not a record.
+next_record() {
+  case "$sealed" in *"$nl"*) ;; *) return 1 ;; esac
+  nr=${sealed%%"$nl"*}; sealed=${sealed#*"$nl"}
+  exp=${nr%%"$tab"*}; nr=${nr#"$exp"}; nr=${nr#"$tab"}
+  p=${nr%%"$tab"*}; nr=${nr#"$p"}; nr=${nr#"$tab"}
+  sum=${nr%%"$tab"*}; nr=${nr#"$sum"}; copy=${nr#"$tab"}
+}
 if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
   clear_stale_dir "$allow_lock.break"
@@ -618,6 +649,17 @@ if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$
 fi
 # The rewrite is made inside the grants folder too (CHE-798), so nothing outside it can change the
 # file between the write and the mv, and the mv stays on one filesystem.
+tab=$(printf '\t')
+if [ "$locked" = 1 ] && ! sealed_read "$allow"; then
+  # Nothing in it is used and it is left as it is; the next `cheapshot allow` or `mask` replaces
+  # it. Told to the user only when an entry in it may be for this path, as for a busy file above.
+  locked=0; drop_dir "$allow_lock"
+  if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null \
+     || /usr/bin/grep -qF -e "$npath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${npath#/private}" "$allow" 2>/dev/null; then
+    echo "cheapshot: the allow file does not carry this version's seal, so no entry was used for $path." >&2
+    mask_note="(An allow or mask entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
+  fi
+fi
 if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling.
   case "$rpath" in /private/*) alt="${rpath#/private}" ;; /*) alt="/private$rpath" ;; *) alt="$rpath" ;; esac
@@ -627,7 +669,6 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   write_err=0
   spent_copies=""
   fresh=""
-  tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. Only a file directly in one of the two
   # folders `cheapshot allow` writes copies to, so a forged entry cannot point this at anything else:
   # "$grants/allowed" beside the allow file (cheapshot builds with PR #327, CHE-798: the allow file is
@@ -659,13 +700,11 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   # The entries to keep are gathered here and written in one go after the loop, so the write can be
   # checked once and read back (as the Claude Read hook does, PR #319 Astra review).
   kept=""
-  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
-  read_ok=0
+  # The records come from $sealed, the bytes sealed_read checked; the file is not opened again.
   # Only a line that ends in a newline is a record. A last line without one is a write that was cut
   # short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
   # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
-  { read_ok=1
-  while IFS="$tab" read -r exp p sum copy; do
+  while next_record; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       changed=1
       [ -n "$copy" ] && spent_copies="$spent_copies$copy$nl"
@@ -705,22 +744,22 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
     [ -n "$copy" ] && line="$line$tab$copy"
     kept="$kept$line
 "
-  done; } < "$allow"
+  done
   # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
   # a file size limit) must not be moved over the allow file, which would drop other grants while
   # this call is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
   # leaving its unwritten bytes in the shell's own stdout buffer, which here is the hook's reply.
   # The trailing x keeps $(...) from stripping the last newline.
-  if [ "$read_ok" = 1 ] && [ "$changed" = 1 ]; then
+  if [ "$changed" = 1 ]; then
     if ! { ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
-           && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; }; then
+           && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ] && seal_file "$keep" "$kept"; }; then
       write_err=1
     fi
   fi
   # The file is rewritten only when an entry was spent or expired. An allow is answered only once
   # the spent entry is gone from it; if the read, the write or the rewrite fails, the allow file is
   # left as it was, the copy is removed and the call is read as text.
-  if [ "$read_ok" = 1 ] && [ "$write_err" = 0 ] && [ "$changed" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
+  if [ "$write_err" = 0 ] && [ "$changed" = 1 ] && mv "$keep" "$allow" 2>/dev/null; then
     keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do drop_copy "$c"; done
   else

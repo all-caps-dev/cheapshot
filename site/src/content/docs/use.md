@@ -40,8 +40,9 @@ Two forms are plumbing for the plugin's `#pixels` hooks, not for typing:
 `cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
 prompt on stdin, writes a masked copy and a one-time ticket for each image it
 names after `#pixels`, and prints one JSON line; `cheapshot mask --redeem <path>
-[--via <how>] [--session <id>] [--sha256]` uses that ticket once and prints the copy's
-path (with `--sha256`, the ticket's hash of the copy on a second line). Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
+[--via <how>] [--session <id>] [--sha256] [--sealed]` uses that ticket once and prints the copy's
+path (with `--sha256`, the ticket's hash of the copy on a second line). It uses only a ticket
+that carries cheapshot's seal; `--sealed` makes a binary too old to check that refuse. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
 `cheapshot warm` is the plugin's too: it loads Vision's models ahead of a read.
 
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
@@ -305,12 +306,14 @@ on the [Claude Code page](/cheapshot/claude-code/#masked-images).
 > 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
 > 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
 >
-> What can't happen:
+> What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
+> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+>
+> These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
 
 ## Masked copy
 

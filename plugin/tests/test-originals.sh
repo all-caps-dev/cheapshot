@@ -6,6 +6,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 hooks="$here/../hooks"
+seal_dir="$here"; . "$here/seal.sh"
 # CHE-920: read-copies must live outside both /tmp and the hook's TMPDIR.
 root=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
 trap 'rm -rf "${root:?}"' EXIT
@@ -67,7 +68,19 @@ case "$code" in [0-9][0-9][0-9][0-9]) ;; *) echo "FAIL no code: $out"; exit 1 ;;
 if grep -q "$code" "$CHEAPSHOT_HOME/recent/batch.s1"; then echo "FAIL the code is readable in the state file"; exit 1; fi
 check "$(read_img "$CHEAPSHOT_HOME/recent/batch.s1")" '.hookSpecificOutput.permissionDecision == "deny"'
 check "$(read_img "$CHEAPSHOT_HOME/recent/../recent/batch.s1")" '.hookSpecificOutput.permissionDecision == "deny"'
-echo 'ok  step 1 blocks the prompt and shows only the person the list and a code; the state file holds a digest and a Read of it is denied'
+echo 'ok  step 1 blocks the prompt and shows only the person the list and a code; a Read of the state file is denied'
+
+# The state file's bytes hold no check value for the code, whatever name opens them.
+state="$CHEAPSHOT_HOME/recent/batch.s1"
+digest=$(printf 's1 %s' "$code" | shasum -a 256 | cut -d' ' -f1)
+ln -s "$state" "$root/link.txt"; ln "$state" "$root/hard.txt"
+for f in "$state" "$CHEAPSHOT_HOME/Recent/batch.s1" "$root/link.txt" "$root/hard.txt"; do
+  [ -e "$f" ] || continue   # a disk that tells letter case apart has no second spelling
+  grep -q '"offer"' "$f"
+  if grep -q "$digest" "$f"; then echo "FAIL a check value is in $f"; exit 1; fi
+done
+rm "$root/link.txt" "$root/hard.txt"
+echo 'ok  the state file holds no check value, by letter case or by link'
 
 # Wrong code burns the offer; the right code then fails too.
 wrong=$(printf '%04d' $(( (1$code + 1) % 10000 )))
@@ -105,12 +118,26 @@ test "$(grep -c '^--note-passthrough originals' "$FAKE_LOG")" = 1
 is_text "$(read_img "$root/shot.png")"
 echo 'ok  step 2 grants one view per image, another spelling of the path matches, the second Read is text'
 
+# State that changed after cheapshot wrote it, or that cheapshot did not write, holds no approval.
+fresh
+with_grant=$(jq -c '.grants = [.items[] | {path, hash, at}]' "$state")
+printf '%s' "$with_grant" > "$state"
+is_text "$(read_img "$root/shot.png")"
+echo 'ok  state changed after it was written is not used'
+rm "$state"; printf '%s' "$with_grant" > "$state"
+is_text "$(read_img "$root/shot.png")"
+echo 'ok  state cheapshot did not write is not used'
+fresh
+code=$(code_of "$(submit '#originals')"); submit "#originals $code" >/dev/null
+is_text "$(read_img "$root/shot.png")" && { echo "FAIL a real approval was refused"; exit 1; }
+echo 'ok  a real approval still works after that'
+
 # The other session sees no grant; a changed file is not shown and the approval is spent.
 is_text "$(read_img "$root/menu.png" s2)"
 printf 'x' >> "$root/menu.png"
 out=$(read_img "$root/menu.png")
 is_text "$out"
-test "$(grep -c '^--note-passthrough originals' "$FAKE_LOG")" = 1
+test "$(grep -c '^--note-passthrough originals' "$FAKE_LOG")" = 2
 echo 'ok  another session gets text; a changed file gets text and no ledger line'
 
 # Off switch, strict mode, old binary.

@@ -369,13 +369,16 @@ versions sent the original unmasked). The guarantees below apply only to the
 > 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
 > 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
 >
-> What can't happen:
+> What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
+> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+>
+> These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
 The ticket binds both paths and hashes for five minutes. A prompt event
-can come from a peer or schedule. A shell running as the same user outside
-a sandbox can forge a ticket. Keep the tickets folder outside the sandbox's
+can come from a peer or schedule. A ticket counts only with the seal cheapshot
+puts on it ([the seal](/cheapshot/claude-code/#the-seal)). A shell running as
+you outside a sandbox is not stopped by tickets. Keep the tickets folder outside the sandbox's
 writable paths. A redemption still records a `masked` ledger entry.
 These limits apply to the keyword. Ordinary photo and PDF handling is separate.

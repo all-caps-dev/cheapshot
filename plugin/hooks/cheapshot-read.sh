@@ -350,11 +350,11 @@ fi
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
-# CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer, which holds
-# a digest of the code) is never handed to the model. With 10,000 codes the digest is no secret,
-# so a Read of it would let an agent find the code and approve images itself. The folder is
-# compared by name and, when it exists, by its physical path, so a link or a /private spelling
-# does not get past. Sandboxed Bash needs the folder in sandbox.filesystem.denyRead too (docs).
+# CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer) is never
+# handed to the model. The folder is
+# compared by name and, when it exists, by its physical path. This deny is a second layer: a batch
+# file is used only with its seal, and the code's check value is not in the file (pixels-batch.pl).
+# Sandboxed Bash needs the folder in sandbox.filesystem.denyRead too (docs).
 if [ -n "$grants" ]; then
   o_state="${grants%/grants}/recent"
   o_dir="${rpath%/*}"
@@ -1226,6 +1226,37 @@ clear_stale_dir() {
   rmdir "$1" 2>/dev/null
   return 0
 }
+# The seal (Seal.swift): the SHA-256 of an approval file's bytes, in an extended attribute that
+# cheapshot sets when it writes the file. sealed_read reads the file once and leaves its bytes in
+# $sealed only when they match the seal; the caller uses those bytes and never opens the file
+# again. A file with no seal, or changed since it was sealed, holds no approval. A "._name" file
+# beside it means the disk keeps attributes as ordinary files, so the seal says nothing there.
+# The $(...; echo x) keeps trailing newlines; a NUL is dropped by the shell, so it never matches.
+seal_name=dev.all-caps.cheapshot.seal
+# macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
+seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
+seal_of() { so_h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && so_h=${so_h%% *} && [ "${#so_h}" = 64 ]; }
+sealed_read() {
+  sealed=""
+  sr_beside="${1%/*}/._${1##*/}"
+  [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
+  sr_all=$(cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
+  sr_seal=$("$seal_bin" -p "$seal_name" "$1" 2>/dev/null) || return 1
+  seal_of "$sr_all" && [ "$sr_seal" = "$so_h" ] || return 1
+  sealed=$sr_all
+}
+# seal_file: puts the seal for the bytes $2 on the file $1, which holds them.
+seal_file() { seal_of "$2" && "$seal_bin" -w "$seal_name" "$so_h" "$1" 2>/dev/null; }
+# next_record: takes one complete record off $sealed into exp, p, sum and copy. Fails at the end.
+# Split in the shell, not with a here-document, which some shells write to a file in $TMPDIR. A
+# last line with no newline is not a record.
+next_record() {
+  case "$sealed" in *"$nl"*) ;; *) return 1 ;; esac
+  nr=${sealed%%"$nl"*}; sealed=${sealed#*"$nl"}
+  exp=${nr%%"$tab"*}; nr=${nr#"$exp"}; nr=${nr#"$tab"}
+  p=${nr%%"$tab"*}; nr=${nr#"$p"}; nr=${nr#"$tab"}
+  sum=${nr%%"$tab"*}; nr=${nr#"$sum"}; copy=${nr#"$tab"}
+}
 if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
   allow_lock="$allow.lock"
   clear_stale_dir "$allow_lock.break"
@@ -1252,6 +1283,16 @@ if [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ]; then
 fi
 # The rewrite is made inside the grants folder too (CHE-798), so nothing outside it can change the
 # file between the write and the mv, and the mv stays on one filesystem.
+tab=$(printf '\t')
+if [ "$locked" = 1 ] && ! sealed_read "$allow"; then
+  # Nothing in it is used and it is left as it is; the next `cheapshot allow` or `mask` replaces
+  # it. Told to the user only when an entry in it may be for this path, as for a busy file above.
+  locked=0; drop_dir "$allow_lock"
+  if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
+    echo "cheapshot: the allow file does not carry this version's seal, so no entry was used for $path." >&2
+    mask_note="(An allow entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
+  fi
+fi
 if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # macOS /tmp and /var are /private/tmp and /private/var: match an entry in either spelling,
   # whichever one the entry or the Read used (CHE-799; the Codex hook matches the same way).
@@ -1261,7 +1302,6 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   fresh=""
   spent_copies=""
   stale=0
-  tab=$(printf '\t')
   # Delete an allow copy whose entry is used up or expired. `cheapshot allow` writes every copy to
   # one private root beside the allow file, "$grants/allowed" (Runner.allowedCopyFolder), not under
   # $TMPDIR: the allow file is shared by every TMPDIR (CHE-798), so a hook running with another
@@ -1289,13 +1329,11 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # The entries to keep are gathered here and written in one go after the loop, so the write can
   # be checked once and read back (PR #319 Astra review).
   kept=""
-  # read_ok is set inside the braces, so it stays 0 when the file cannot be opened for reading.
-  read_ok=0
+  # The records come from $sealed, the bytes sealed_read checked; the file is not opened again.
   # Only a line that ends in a newline is a record. A last line without one is a write that was
   # cut short (a full disk, a killed writer): never honoured, and left out of the rewrite, as
   # `cheapshot allow` and `mask` leave it out of theirs (PR #319 Astra review).
-  { read_ok=1
-  while IFS="$tab" read -r exp p sum copy; do
+  while next_record; do
     if ! [ "$exp" -ge "$now" ] 2>/dev/null; then
       [ -n "$copy" ] && drop_copy "$copy"
       continue
@@ -1351,8 +1389,8 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     [ -n "$copy" ] && line="$line$tab$copy"
     kept="$kept$line
 "
-  done; } < "$allow"
-  [ "$read_ok" = 1 ] && allow_read=1
+  done
+  allow_read=1
   # One write of the kept entries, then a read-back: a short or failed write (a full disk, a quota,
   # a file size limit) must not be moved over the allow file, which would drop other grants while
   # this Read is still allowed (PR #319 Astra review). The subshell keeps a failed printf from
@@ -1360,8 +1398,8 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # flush, which here would be the hook's reply). The trailing x keeps $(...) from stripping the
   # last newline.
   write_ok=0
-  if [ "$read_ok" = 1 ] && ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
-     && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ]; then
+  if ( printf '%s' "$kept" ) > "$keep" 2>/dev/null \
+     && [ "$(cat "$keep" 2>/dev/null; echo x)" = "${kept}x" ] && seal_file "$keep" "$kept"; then
     write_ok=1
   fi
   # An allow is answered only once the spent entry is gone from the file. If the read, the write or
@@ -1488,13 +1526,14 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
     # and allow only when the copy's hash is the ticket's. The copy is the only read of the file
     # the Read sees, so bytes swapped in before or after the binary's own check (an A-B-A swap)
     # never pass: they are not what the ticket was written with. A failed copy spends no ticket.
-    # An older binary refuses --sha256 as an unknown option (exit 2) before it opens the ticket
+    # --sealed asks for a binary that checks the ticket's seal (Seal.swift).
+    # An older binary refuses either flag as an unknown option (exit 2) before it opens the ticket
     # store, so the ticket is kept and the Read is denied with an update note.
     f="$rd/masked.png"
     if bounded cp "$rpath" "$f" 2>/dev/null && chmod 600 "$f" &&
        got=$(bounded shasum -a 256 "$f" 2>/dev/null); then
       got=${got%% *}
-      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 2>/dev/null)
+      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 --sealed 2>/dev/null)
       rc=$?
       r_path=${redeemed%%"$nl"*}
       r_hash=${redeemed#*"$nl"}

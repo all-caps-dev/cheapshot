@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+# Python. A stand-in for macOS's /usr/bin/xattr, for the hook tests on Linux only: the -p and -w
+# forms the hooks use, on Linux's "user." attributes. Never on PATH when /usr/bin/xattr exists.
+import os
+import sys
+
+try:
+    if sys.argv[1] == "-w":
+        os.setxattr(sys.argv[4], "user." + sys.argv[2], sys.argv[3].encode())
+    else:
+        print(os.getxattr(sys.argv[3], "user." + sys.argv[2]).decode())
+except OSError as e:
+    sys.exit(str(e))

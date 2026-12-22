@@ -110,10 +110,10 @@ probe_help() {
     if sleep 0.1 2>/dev/null; then i=$((i + 1)); else sleep 1; i=$((i + 10)); fi
   done
   wait "$hp" || { rm -f "$hf"; return 1; }
-  # CHE-916: the Read hook redeems with --sha256, which an older binary refuses, so with one
-  # every #pixels view would be denied after the mask ran and the queued page was spent. Mark
-  # #pixels only when --help shows both prompt-pixels and the --sha256 redeem.
-  grep -qF 'cheapshot prompt-pixels ' "$hf" && grep -qF '[--sha256]' "$hf"; hr=$?
+  # CHE-916: the Read hook redeems with --sha256 and --sealed, which an older binary refuses, so
+  # with one every #pixels view would be denied after the mask ran and the queued page was spent.
+  # Mark #pixels only when --help shows prompt-pixels and both redeem flags.
+  grep -qF 'cheapshot prompt-pixels ' "$hf" && grep -qF '[--sha256]' "$hf" && grep -qF '[--sealed]' "$hf"; hr=$?
   rm -f "$hf"
   return "$hr"
 }

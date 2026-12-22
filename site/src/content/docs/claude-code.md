@@ -109,18 +109,20 @@ plugin 0.2.1 and cheapshot 0.7.2 or later.
 > 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
 > 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
 >
-> What can't happen:
+> What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
+> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+>
+> These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
 
 ## Originals
 
 `#originals` sends Claude the unredacted image, once, after two prompts you type.
 Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
-It needs plugin 0.3.0 and the cheapshot release after 0.7.2.
+It needs plugin 0.3.1 and the cheapshot release after 0.7.2.
 
 1. After Claude reads an image, type `#originals` and nothing else. Claude gets
    nothing. You see what cheapshot held back in each recent image (up to four,
@@ -148,14 +150,11 @@ The code is there because a hook cannot tell a prompt you typed from one Claude
 scheduled or another session sent. Claude does not see the code until you type it,
 and by then it is spent. Limits, in plain words:
 
-- The code stops a prompt replayed blind. It holds only while the agent cannot read
-  cheapshot's state folder (`recent/` in the cheapshot folder), which keeps a digest of
-  the code: with 10,000 codes, anything that reads the digest can work the code out in
-  under a second and send it from a scheduled prompt or another session. The plugin's
-  Read hook denies every Read in that folder. Bash is not covered by the hook: with
-  Claude Code's sandbox, add the folder to `sandbox.filesystem.denyRead`
-  (`~/Library/Application Support/cheapshot/recent`, or `$CHEAPSHOT_HOME/recent`). An
-  unsandboxed shell can read the image itself anyway.
+- The code stops a prompt replayed blind. cheapshot keeps the code's check value where
+  Claude Code's file tools do not show it. A shell is not covered: with Claude Code's
+  sandbox, add cheapshot's state folder to `sandbox.filesystem.denyRead`
+  (`~/Library/Application Support/cheapshot/recent`, or `$CHEAPSHOT_HOME/recent`). A
+  shell outside a sandbox can read the image itself anyway.
 - The code may also sit in Claude Code's local session transcript, which cheapshot
   does not cover.
 
@@ -486,15 +485,32 @@ owns `#pixels` prompts, so an older handler never masks them for you.
 Read the original for redacted text in that case.
 
 **What it does not protect against.** A peer or scheduled prompt can trigger the keyword too. A process running
-as your user with write access can forge ticket files or replace a checked
+as your user is not stopped by tickets, and can replace a checked
 copy before Read opens it. These checks do not isolate an unsandboxed shell.
 Masked copies are written to `cheapshot-masked` in the cheapshot folder, not
 `$TMPDIR`. The Read hook copies a masked copy into the private `read-copies`
 folder first and shows it only when that copy's hash is the one its ticket was
-written with (`cheapshot mask --redeem --sha256`), so bytes swapped in before
+written with (`cheapshot mask --redeem --sha256 --sealed`), so bytes swapped in before
 or after the binary's own check are never shown. This plugin needs a binary
-that knows `--sha256`; with an older one, masked views are refused (the ticket
+that knows `--sha256` and `--sealed`; with an older one, masked views are refused (the ticket
 is kept) until you update.
+
+## The seal
+
+cheapshot puts a seal on the grants file, on each `#pixels` ticket and on the
+`#originals` state when it writes them: the SHA-256 of the file's contents, in an
+extended attribute (`dev.all-caps.cheapshot.seal`). The Read hook, the Codex
+`view_image` hook and `mask --redeem` read the contents once, compare them with
+the seal and use only what they compared. An approval with no seal, or changed
+after it was written, is not used: the Read gets redacted text, or a masked copy
+is refused.
+
+cheapshot 0.7.2 and older write no seal, so with plugin 0.3.1 their `allow`
+entries and tickets are not used and you are told to update
+(`brew upgrade all-caps-dev/tap/cheapshot`), then run the command again.
+A disk that cannot hold extended attributes cannot hold an approval; keep the
+cheapshot folder on a Mac-formatted disk. The seal is not a secret, and it does
+not isolate a shell that runs as you.
 
 ## The grants file
 

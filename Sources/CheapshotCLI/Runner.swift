@@ -698,10 +698,17 @@ public enum CLI {
         }
         let temp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         let written = contents.withUnsafeBytes { writeBytes(tfd, $0.baseAddress, contents.count) }
+        // Sealed before the rename (Seal): the hooks use only an allow file whose bytes match its seal.
+        let sealed = written == contents.count ? Seal.set(fd: tfd, data: contents) : 0
         let closed = close(tfd)
         guard written == contents.count, closed == 0 else {
             unlink(temp)
             io.err("cheapshot: short write to \(url.path)\n")
+            return nil
+        }
+        guard sealed == 0 else {
+            unlink(temp)
+            io.err("cheapshot: cannot seal \(url.path): \(String(cString: strerror(sealed))); nothing was allowed\n")
             return nil
         }
         guard rename(temp, url.path) == 0 else {
@@ -719,7 +726,8 @@ public enum CLI {
     /// it (PR #319 Astra review). Opened with O_NOFOLLOW, so a symlink at the allow path is refused
     /// rather than read (the rename would replace the link, but its target's records are not ours),
     /// and O_NONBLOCK, so a FIFO planted there cannot hang the open. Anything but a regular file
-    /// fails closed. nil means a line saying why was printed.
+    /// fails closed. nil means a line saying why was printed. A file whose bytes do not match its
+    /// seal (Seal) has no records: they are left out of the new file, never sealed into it.
     static func readCompleteAllowRecords(_ url: URL, _ io: CLIIO) -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
@@ -750,6 +758,7 @@ public enum CLI {
             io.err("cheapshot: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
             return nil
         }
+        guard Seal.matches(fd: fd, path: url.path, data: data) else { return Data() }
         guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return Data() }
         return Data(data[...lastNewline])
     }

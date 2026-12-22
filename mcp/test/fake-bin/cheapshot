@@ -38,7 +38,7 @@
 case "${1:-}" in
   --help)
     [ "${FAKE_NO_PIXELS:-0}" = 1 ] || echo 'cheapshot prompt-pixels [--cwd <dir>]'
-    [ "${FAKE_NO_PIXELS:-0}" = 1 ] || [ "${FAKE_NO_SHA256:-0}" = 1 ] || echo 'cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]'
+    [ "${FAKE_NO_PIXELS:-0}" = 1 ] || [ "${FAKE_NO_SHA256:-0}" = 1 ] || echo "cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]$([ "${FAKE_NO_SEALED:-0}" = 1 ] || echo ' [--sealed]')"
     exit 0 ;;
   prompt-pixels)
     [ "${FAKE_NO_PIXELS:-0}" != 1 ] || exit 2
@@ -66,8 +66,10 @@ case "${1:-}" in
     # CHE-916: --sha256 prints the ticket's hash of the copy on a second line. Every fake copy is
     # written as "masked", so that is the ticket's hash. FAKE_NO_SHA256=1 plays an older binary,
     # which refuses the flag as unknown (exit 2) before it touches a ticket.
-    sha=0
-    for a do shift; if [ "$a" = --sha256 ]; then sha=1; else set -- "$@" "$a"; fi; done
+    # --sealed is the same: FAKE_NO_SEALED=1 plays a binary that does not know it.
+    sha=0 sealed=0
+    for a do shift; case "$a" in --sha256) sha=1 ;; --sealed) sealed=1 ;; *) set -- "$@" "$a" ;; esac; done
+    [ "$sealed" = 1 ] && [ "${FAKE_NO_SEALED:-0}" = 1 ] && exit 2
     [ "$sha" = 1 ] && [ "${FAKE_NO_SHA256:-0}" = 1 ] && exit 2
     [ "${2:-}" = --redeem ] && [ "${FAKE_NO_PIXELS:-0}" != 1 ] || exit 2
     [ "${4:-}" = --via ] && [ "${5:-}" = read_hook ] || exit 2

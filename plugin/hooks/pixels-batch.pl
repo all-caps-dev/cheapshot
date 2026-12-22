@@ -13,6 +13,13 @@ use Time::HiRes qw(time alarm);
 my ($action, $dir, $sid) = splice @ARGV, 0, 3;
 die unless $sid =~ /\A[A-Za-z0-9._][A-Za-z0-9._-]*\z/ && $dir =~ m{\A/};
 my $file = "$dir/batch.$sid";
+# The seal (Seal.swift): the SHA-256 of the file's bytes, in an extended attribute set when this
+# helper writes the file. A file without it, or changed since, is no batch. The #originals code's
+# check value is in a second attribute, never in the file.
+my $seal = 'dev.all-caps.cheapshot.seal';
+my $check = 'dev.all-caps.cheapshot.check';
+# macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
+my $xattr = -x '/usr/bin/xattr' ? '/usr/bin/xattr' : 'xattr';
 my $json = JSON::PP->new->utf8->canonical;
 umask 0077;
 alarm 2;
@@ -20,12 +27,27 @@ sysopen(my $lock, $dir, O_RDONLY | O_NOFOLLOW) or die $!;
 die unless -d $lock && -O $lock && ((stat $lock)[2] & 07777) == 0700;
 flock($lock, LOCK_EX) or die $!;
 
+sub attribute {
+    my ($name) = @_;
+    open(my $fh, '-|', $xattr, '-p', $name, $file) or return '';
+    my $value = <$fh> // '';
+    close $fh or return '';
+    $value =~ s/\s+\z//;
+    return $value;
+}
+
 sub load_batch {
     return unless -f $file && !-l $file;
     sysopen(my $fh, $file, O_RDONLY | O_NOFOLLOW) or die $!;
     local $/;
-    my $batch = $json->decode(<$fh>);
+    my $bytes = <$fh> // '';
+    # A "._" file beside it means the disk keeps attributes as ordinary files: no seal there.
+    return if -e "$dir/._batch.$sid" || -l "$dir/._batch.$sid";
+    return unless attribute($seal) eq sha256_hex($bytes);
+    # Only the bytes that matched the seal are used from here on.
+    my $batch = $json->decode($bytes);
     die unless $batch->{sid} eq $sid;
+    $batch->{offer}{check} = attribute($check) if $batch->{offer};
     return $batch;
 }
 
@@ -33,8 +55,14 @@ sub save_batch {
     my ($batch) = @_;
     my ($fh, $tmp) = tempfile('write.XXXXXXXXXXXX', DIR => $dir, UNLINK => 1);
     $batch->{generation} //= substr($tmp, -12);
-    print $fh $json->encode($batch) or die $!;
+    my $value = $batch->{offer} && delete $batch->{offer}{check};
+    my $bytes = $json->encode($batch);
+    $batch->{offer}{check} = $value if $batch->{offer};
+    print $fh $bytes or die $!;
     close $fh or die $!;
+    # Both attributes go on before the rename, so the file is never seen without them.
+    system($xattr, '-w', $seal, sha256_hex($bytes), $tmp) == 0 or die;
+    if ($value) { system($xattr, '-w', $check, $value, $tmp) == 0 or die }
     rename $tmp, $file or die $!;
 }
 
@@ -89,7 +117,7 @@ if ($action eq 'approve' || $action eq 'redeem' || $action eq 'revoke') {
         my $offer = delete $batch->{offer};
         my $status = !$offer ? 'none'
             : time - $offer->{at} >= 300 || $offer->{at} > time ? 'expired'
-            : !defined $code || $code !~ /\A[0-9]{4}\z/ || sha256_hex("$sid $code") ne ($offer->{code_sha} // '') ? 'wrong'
+            : !defined $code || $code !~ /\A[0-9]{4}\z/ || sha256_hex("$sid $code") ne ($offer->{check} // '') ? 'wrong'
             : 'ok';
         if ($status ne 'ok') {
             # One try per code: anything but a match deletes the offer.
@@ -166,11 +194,10 @@ if ($action eq 'offer') {
         do { read($r, my $b, 2) == 2 or die; $n = unpack('n', $b) } while $n >= 60000;
         close $r;
         $code = sprintf('%04d', $n % 10000);
-        # Only a digest is kept, and it is no secret: 10,000 codes are searched
-        # in under a second. What keeps it from the agent is that it never
-        # sees this file: the Read hook denies Reads under recent/, and
-        # sandboxed Bash needs recent/ in denyRead (docs: claude-code.md).
-        $batch->{offer} = {code_sha => sha256_hex("$sid $code"), at => time, files => \@files};
+        # Only a check value is kept, and not in the file: save_batch puts it in
+        # an attribute, which file tools do not show. With 10,000 codes it is no
+        # secret from a shell; limits in the docs (claude-code.md, "Originals").
+        $batch->{offer} = {check => sha256_hex("$sid $code"), at => time, files => \@files};
     }
     save_batch($batch);
     print $json->encode({code => $code, offered => [map { $_->{path} } @files], changed => \@changed});

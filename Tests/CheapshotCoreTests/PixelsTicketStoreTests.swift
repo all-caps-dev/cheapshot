@@ -280,6 +280,26 @@ final class PixelsTicketStoreTests: XCTestCase {
         XCTAssertEqual(try entries(), [])
     }
 
+    /// A ticket whose bytes changed after it was sealed, or that has no seal, is refused and
+    /// removed. The same bytes with their seal are a ticket.
+    func testTicketWithoutItsSealIsRefusedAndRemoved() throws {
+        for changed in [true, false] {
+            let url = try store.write(original: original, copy: copy, now: t0)
+            let bytes = try Data(contentsOf: url)
+            if changed {
+                let h = try FileHandle(forWritingTo: url)
+                h.seekToEndOfFile(); h.write(Data(" ".utf8)); h.closeFile()
+            } else {
+                try fm.removeItem(at: url)
+                try bytes.write(to: url)
+            }
+            assertThrows(.noTicket) { _ = try self.store.redeem(path: self.original, now: self.t0) }
+            XCTAssertEqual(try entries(), [])
+        }
+        try store.write(original: original, copy: copy, now: t0)
+        XCTAssertEqual(try store.redeem(path: original, now: t0), copy)
+    }
+
     /// A malformed ticket beside a good one does not block the good one, and is swept too.
     func testMalformedTicketBesideAGoodOneIsSwept() throws {
         try store.write(original: original, copy: copy, now: t0)

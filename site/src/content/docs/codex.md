@@ -197,11 +197,13 @@ The MCP configuration and plugin hook were tried in Codex CLI 0.175.0 on
 > 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
 > 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
 >
-> What can't happen:
+> What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. Raw pixels go out only after the person runs `cheapshot allow` in a terminal.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal.
+> - `#pixels raw` sends nothing on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+>
+> These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
 The keyword above applies to Claude Code. Codex uses the explicit one-shot grants in the plugin section. The MCP server returns text.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including why an unsandboxed shell can forge a ticket.
+See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.

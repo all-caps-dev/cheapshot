@@ -32,7 +32,11 @@ stamp_pixels() {
   stamp_dir="$TMPDIR/cheapshot-$(id -u)"
   mkdir -m 700 "$stamp_dir" && : > "$stamp_dir/pixels.s1"
 }
+# The cases below write the allow file by hand. input() and run_hook() seal it as cheapshot would,
+# before the hook has read its stdin; NO_SEAL=1 leaves it as written.
+seal_dir="$here"; . "$here/seal.sh"
 input() {
+  [ "${NO_SEAL:-0}" = 1 ] || seal "$G/allow"
   # $1 file_path, $2 optional pages, $3 optional session id
   if [ -n "${2:-}" ]; then
     printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s","pages":"%s"}}' "${3:-s1}" "$1" "$2"
@@ -42,7 +46,7 @@ input() {
 }
 # HOOK_SH picks the shell that runs the hook (HOOK_SH=dash sh plugin/tests/test-hook.sh), so the
 # cases that go through run_hook also run under dash, as on Ubuntu where sh is dash.
-run_hook() { PATH="$fake:$PATH" ${HOOK_SH:-sh} "$hook"; }
+run_hook() { [ "${NO_SEAL:-0}" = 1 ] || seal "$G/allow"; PATH="$fake:$PATH" ${HOOK_SH:-sh} "$hook"; }
 # Octal permission bits of a file, on GNU (CI runs on Linux) or BSD/macOS stat. BSD `stat -f`
 # means "filesystem status" on Linux, so try GNU's `-c` first.
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -816,7 +820,7 @@ for how in unset empty; do
   fresh
   now=$(date +%s)
   hg="$TMPDIR/h/Library/Application Support/cheapshot/grants"; mkdir -p "$hg" && chmod 700 "$hg"
-  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$hg/allow"
+  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$hg/allow"; seal "$hg/allow"
   if [ "$how" = unset ]; then
     out=$(input /tmp/shot.pdf | (unset CHEAPSHOT_HOME; HOME="$TMPDIR/h" run_hook 2>/dev/null))
   else
@@ -2933,7 +2937,7 @@ for kind in terminal bound; do
   o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
   f=$(printf '%s' "$o" | jq -r 'select(.hookSpecificOutput.permissionDecision == "allow") | .hookSpecificOutput.updatedInput.file_path // empty')
   [ -n "$f" ] && [ "$(cat "$f" 2>/dev/null)" = masked ] && pass "$kind: s1 sees copy" || fail "$kind: $o"
-  grep -Fxq "mask --redeem $mt --via read_hook --session s1 --sha256" "$FAKE_LOG" && pass "$kind: session passed" || fail "$kind: missing --session"
+  grep -Fxq "mask --redeem $mt --via read_hook --session s1 --sha256 --sealed" "$FAKE_LOG" && pass "$kind: session passed" || fail "$kind: missing --session"
   o=$(input "$mt" "" s1 | run_hook 2>/dev/null)
   denied "$kind: one view only"
 done
@@ -3384,6 +3388,32 @@ o=$( (FAKE_NO_SHA256=1; export FAKE_NO_SHA256; input "$m" | run_hook 2>/dev/null
 denied "CHE-916: a masked copy with an older binary"
 [ ! -e "$m.claim" ] && pass "CHE-916: an older binary keeps the ticket" || fail "CHE-916: older binary spent the ticket"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "CHE-916: older binary: the user is told to update";; *) fail "CHE-916: older binary: no note: $o";; esac
+# The same for a binary that does not know --sealed, and for an allow entry with no seal, which is
+# what such a binary writes: not used, left in the file, and the user is told to update.
+fresh
+mkdir -p "$TMPDIR/cheapshot-masked"
+m="$TMPDIR/cheapshot-masked/old.png"; printf masked > "$m"; printf 's1\n' > "$m.session"
+o=$( (FAKE_NO_SEALED=1; export FAKE_NO_SEALED; input "$m" | run_hook 2>/dev/null) )
+denied "seal: a masked copy with a binary that does not check it"
+[ ! -e "$m.claim" ] && pass "seal: that binary keeps the ticket" || fail "seal: ticket spent"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: ticket: the user is told to update";; *) fail "seal: ticket: no note: $o";; esac
+fresh; NO_SEAL=1
+for f in /tmp/shot.pdf /tmp/shot.png; do
+  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$f" > "$G/allow"; cp "$G/allow" "$T/allow.before"
+  o=$(input "$f" | run_hook 2>/dev/null)
+  denied "seal: an unsealed entry is not used, $f"
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: $f: the user is told to update";; *) fail "seal: $f: no note: $o";; esac
+  cmp -s "$G/allow" "$T/allow.before" && pass "seal: $f: the file is left as it was" || fail "seal: $f: file changed"
+done
+# An entry changed after it was sealed is not used either; the sealed one works once.
+now=$(date +%s)
+printf '%s\t/tmp/other.pdf\n' "$((now + 200))" > "$G/allow"; seal "$G/allow"
+printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an entry changed after it was sealed"
+seal "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); [ -z "$o" ] && pass "seal: a sealed entry is used" || fail "seal: sealed entry refused: $o"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: a sealed entry works once"
+unset NO_SEAL
 
 # CHE-915: no file the hook shell opens itself sits in $TMPDIR, where a same-uid agent could swap
 # it for a FIFO that blocks the open until Claude Code's 120 s timeout runs the Read raw.

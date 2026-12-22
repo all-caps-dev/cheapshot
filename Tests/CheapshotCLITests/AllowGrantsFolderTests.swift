@@ -65,6 +65,59 @@ final class AllowGrantsFolderTests: XCTestCase {
         (try? fm.contentsOfDirectory(atPath: grants.appendingPathComponent("allowed").path)) ?? []
     }
 
+    // MARK: the seal (Seal.swift)
+
+    /// One Read of `path` through the plugin's real Read hook, with the hook tests' fake binary.
+    private func readHook(_ path: String) throws -> [String: Any]? {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let hookTmp = tmp.appendingPathComponent("hook-tmp")
+        try fm.createDirectory(at: hookTmp, withIntermediateDirectories: true)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [repo.appendingPathComponent("plugin/hooks/cheapshot-read.sh").path]
+        p.environment = ["PATH": repo.appendingPathComponent("plugin/tests/fake-bin").path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                         "TMPDIR": hookTmp.path, "HOME": tmp.path, "CHEAPSHOT_HOME": home.path,
+                         "FAKE_LOG": tmp.appendingPathComponent("fake.log").path]
+        let stdin = Pipe(), stdout = Pipe()
+        p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
+        try p.run()
+        stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: [
+            "session_id": "s1", "cwd": "/", "tool_name": "Read", "tool_input": ["file_path": path]]))
+        try stdin.fileHandleForWriting.close()
+        let out = stdout.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard !out.isEmpty else { return nil }
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: out) as? [String: Any])
+        return try XCTUnwrap(reply["hookSpecificOutput"] as? [String: Any])
+    }
+
+    /// A real `cheapshot allow` still works through the real hook: an image once, by its stripped
+    /// copy, then a PDF once, by its path, with the hook's own rewrite of the file in between.
+    func testTheReadHookUsesARealAllowOnce() async throws {
+        let png = try makePNG(named: "shot.png").path
+        let image = await run(["allow", png])
+        XCTAssertEqual(image.code, 0, image.err)
+        let pdf = await run(["allow", "/a/shot.pdf"])
+        XCTAssertEqual(pdf.code, 0, pdf.err)
+        let first = try XCTUnwrap(readHook(png))
+        XCTAssertEqual(first["permissionDecision"] as? String, "allow", "\(first)")
+        XCTAssertNil(try readHook("/a/shot.pdf"), "the other entry survives the hook's rewrite")
+        XCTAssertEqual(try XCTUnwrap(readHook(png))["permissionDecision"] as? String, "deny")
+        XCTAssertEqual(try XCTUnwrap(readHook("/a/shot.pdf"))["permissionDecision"] as? String, "deny")
+    }
+
+    /// Records with no seal are left out of the file the next allow writes.
+    func testUnsealedRecordsAreNotCarriedForward() async throws {
+        _ = await run(["allow", "/a/one.pdf"])
+        let kept = try String(contentsOfFile: allowPath, encoding: .utf8)
+        try (kept + "4102444800\t/a/unsealed.pdf\n").write(toFile: allowPath, atomically: true, encoding: .utf8)
+        let r = await run(["allow", "/a/two.pdf"])
+        XCTAssertEqual(r.code, 0, r.err)
+        let after = try String(contentsOfFile: allowPath, encoding: .utf8)
+        XCTAssertEqual(after.split(separator: "\n").count, 1, after)
+        XCTAssertTrue(after.hasSuffix("\t/a/two.pdf\n"), after)
+    }
+
     // MARK: the normal path
 
     func testAllowCreatesThePrivateGrantsFolderAndWritesOnlyThere() async throws {
