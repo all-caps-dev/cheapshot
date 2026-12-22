@@ -333,19 +333,21 @@ Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
 | ChatGPT app, started through [codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md) | ✅ Text | ✅ Text | ✅ Blocked |
 | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
 | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
-| Orca native chat, with the [MCP server](/cheapshot/codex/#config) | ✅ Text | ✅ Text | ✅ Text |
+| Orca native chat, with the [MCP server](/cheapshot/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
 | Orca terminal | ✅ Text | ✅ Text | Untested |
 | Herdr app, local pane | ✅ Blocked | Untested | Untested |
 
 - **When an app hands Codex the image, Codex keeps the original** in its session
   file on your Mac, even if the model never gets it.
-- In Orca native chat, Orca hands Codex the image. The guard marks every model as
-  text-only, and Codex got the words by calling the `cheapshot_ocr` tool. Codex's
-  token counts gave no sign that the image reached the model. That is not a
-  capture of what was sent.
+- **Inferred:** in Orca native chat, Orca hands Codex the image and nothing in
+  cheapshot stops it. The guard marks every model as text-only, and Codex got the
+  words by calling the `cheapshot_ocr` tool. Codex's token counts gave no sign that
+  the image reached the model. That is not a capture of what was sent. Keep the
+  guard's [model list](/cheapshot/codex-image-guard/) current.
 - Orca with codex-proxy as its Codex command is untested.
-- In T3 Code, send text first in each thread. T3 can send the first message's
-  attachments to the model that writes the thread title.
+- In T3 Code, the message still goes through without the image: in testing, the
+  model saw only the file name. Send text first in each thread. T3 can send the
+  first message's attachments to the model that writes the thread title.
 
 ### Antigravity
 

@@ -18,7 +18,7 @@ Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-cap
 | Codex | ChatGPT app, started through codex-proxy | ✅ Text | ✅ Text | ✅ Blocked |
 | Codex | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
 | Codex | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
-| Codex | Orca chat | ✅ Text | ✅ Text | ✅ Text |
+| Codex | Orca chat | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
 | Codex | Orca terminal | ✅ Text | ✅ Text | Untested |
 | Codex | Herdr | ✅ Blocked | Untested | Untested |
 | Antigravity | T3 Code and Orca chat, through agy-proxy | ✅ Text | ✅ Text | Not available |
@@ -26,13 +26,13 @@ Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-cap
 | Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
 | Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
 
-- **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image.
+- **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image. **Inferred:** nothing in cheapshot stops the image; the row relies on the guard marking every model text-only, and token counts gave no sign that the image was sent.
 - Every Codex row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/); Orca chat also needs the MCP server. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
 - In T3 Code, send text first in each Codex or Antigravity thread. T3 can send the first message's attachments to the model that writes the thread title.
 
 ## Why
 
-An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. The image is sent again on every later turn, so the saving repeats.
+An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. The image is sent again on every later turn, so the saving repeats (at the lower cache-read rate when prompt caching hits).
 
 Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
