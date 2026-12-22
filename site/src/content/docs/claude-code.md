@@ -5,8 +5,9 @@ description: How the plugin reads screenshots for you, how to show Claude a pict
 
 With the cheapshot plugin, Claude Code reads the words in a screenshot or PDF
 instead of the pixels, with secrets covered first. It works the same in the
-Claude desktop app's **Code** tab, in the terminal, and in
-[T3 Code](/cheapshot/t3-code/).
+Claude desktop app's **Code** tab, in the terminal, in VS Code, in
+[T3 Code](/cheapshot/t3-code/), and in Orca and Herdr. See
+[supported apps](/cheapshot/install/#supported-apps) for what was tested.
 
 :::note
 In the desktop app, cheapshot works only in the **Code** tab. "In the Claude
@@ -61,12 +62,11 @@ cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent t
 
 The desktop app folds this line into a collapsed **used plugin cheapshot**
 row, so for those images Claude also repeats it near the end of its reply,
-above any closing line your own rules ask for. Current limits: Claude repeats
-no line for a PDF or another image type, and none when it calls the plugin's
-`cheapshot_ocr` tool instead of Read until the plugin picks up the next
-cheapshot-mcp release. Either way the text is still redacted, and
-the `cheapshot_ledger` tool reports the running total (ask Claude "How many
-tokens has cheapshot saved?").
+above any closing line your own rules ask for. It does the same when it uses
+the plugin's `cheapshot_ocr` or `cheapshot_video` tool (cheapshot-mcp 0.1.8 or
+later). It repeats no line when it uses Read on a PDF or another image type.
+Either way the text is still redacted, and the `cheapshot_ledger` tool reports
+the running total (ask Claude "How many tokens has cheapshot saved?").
 
 When more than one image is waiting, the end of that line names the two newest
 and counts the rest. For example, `#pixels to show the agent shot.png, a.png +2` means four
@@ -120,6 +120,7 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including why an un
 
 `#originals` sends Claude the unredacted image, once, after two prompts you type.
 Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
+It needs plugin 0.3.0 and the cheapshot release after 0.7.2.
 
 1. After Claude reads an image, type `#originals` and nothing else. Claude gets
    nothing. You see what cheapshot held back in each recent image (up to four,
@@ -164,9 +165,10 @@ and by then it is spent. Limits, in plain words:
 ## Pasted images
 
 The `cheapshot` plugin handles file paths. Screenshots you paste or drag into
-the terminal or a local session in the desktop **Code** tab go through
-`cheapshot-paste`, the second plugin the [install](#install) adds. Without it,
-the original image goes to Claude, secrets included.
+the terminal, VS Code, a local session in the desktop **Code** tab, T3 Code,
+Orca or Herdr go through `cheapshot-paste`, the second plugin the
+[install](#install) adds. Without it, the original image goes to Claude, secrets
+included.
 
 Start a new session. In the desktop app, quit with **Command-Q** and reopen
 first. You can also [install both plugins in the app](/cheapshot/install/).
@@ -188,8 +190,28 @@ Typing `#pixels` in the prompt with the screenshot sends a
 [masked copy](#masked-images) instead of the text: secrets are painted black,
 and Claude opens the copy with Read once, within five minutes. If masking
 fails, Claude gets the text as usual. Needs cheapshot-paste 0.1.3 or later;
-older versions sent the original unmasked.
+older versions sent the original unmasked. [Update the
+plugins](/cheapshot/install/#update) to get it.
 :::
+
+### Layout hints and when to use `#pixels`
+
+With each pasted image, `cheapshot-paste` also sends a short layout block, worked
+out from the box around each line of text.
+
+| The model can tell | The model can't tell |
+|---|---|
+| The image's size in pixels | Colour or contrast |
+| Where each block of text sits, and its margins | Icons, photos, charts or diagrams |
+| Roughly whether text is left, centred or right | Borders, cards or dividers |
+| How many columns of text there are | Font style or weight |
+
+The block covers up to 10 blocks of text. When something in the right-hand column
+matters, add `#pixels` to the prompt with the paste.
+
+Only `cheapshot-paste` adds this block. A Read by path, the MCP tools, and the
+Codex and Antigravity proxies don't. `cheapshot --json` and `cheapshot_ocr` give
+each line's box as raw numbers instead ([JSON output](/cheapshot/use/#json-output)).
 
 ## The escape hatch
 

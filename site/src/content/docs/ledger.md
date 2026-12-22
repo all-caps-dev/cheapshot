@@ -299,10 +299,19 @@ If an import stops part way (a full disk, say), run `--migrate` again: it
 skips every line already in the ledger, says how many, and adds only the rest.
 TSV lines that do not parse are skipped and counted in the output.
 
-## PDF savings are estimates
+## What the numbers can't tell you
 
-For a PDF, the ledger counts what an agent would have paid to be sent the pages:
-each page's image, from its size, plus its extracted text. Lines written before
-this rule priced a page as an image alone and stay as they were recorded. Nobody
-actually sent those pages, so treat the PDF total as an estimate of avoided cost rather than
-a measurement of tokens saved. Image and video totals come from real frames.
+- **Every image is priced for Claude**, even when Codex or Antigravity read it.
+  The ledger keeps token counts, not image sizes, so past totals can't be
+  converted to Gemini or OpenAI prices. See
+  [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
+- **Large images before 2026-12-08 are undercounted.** Until then cheapshot used
+  an older rule, pixels divided by 750, after shrinking the image to 1,568 px.
+  Old lines stay as they were recorded.
+- **PDF savings are estimates.** For a PDF, the ledger counts what an agent would
+  have paid to be sent the pages: each page's image, from its size, plus its
+  extracted text ([how it is counted](/cheapshot/use/#output)). cheapshot 0.7.2 and
+  earlier priced a page as an image alone, and those lines stay as they were
+  recorded. Nobody actually sent those pages, so treat the PDF total as an
+  estimate of avoided cost rather than a measurement of tokens saved. Image and
+  video totals come from real frames.

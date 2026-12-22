@@ -161,21 +161,27 @@ tokens, as the ledger does (the `--stats` input count still includes text files)
 
 Image and video token figures count at the high tier by default: an image costs
 `ceil(width / 28) x ceil(height / 28)` tokens after Claude's downscale, up to
-4,784 tokens on Claude 4.7 and later models. `CHEAPSHOT_IMAGE_TIER=standard`
+4,784 tokens on Claude 4.7 and later models
+([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)).
+`CHEAPSHOT_IMAGE_TIER=standard`
 counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
 The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
-falls back to counting images and video at high.
+falls back to counting images and video at high. Gemini and OpenAI count images
+differently: see [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
 
 A PDF page counts by Anthropic's rule for PDFs
-([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)):
+([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs), pages read 2026-12-21):
 the page's image, at most 1,568 tokens on every model, plus the text extracted
 from the page. Cheapshot estimates that text from the PDF's own text layer, at
 four characters per token; a page with no text layer adds only its image. The
-image is an estimate too: Anthropic does not publish the size it renders a page
-at, so cheapshot assumes twice the page's size in points, which puts a Letter
+image is an estimate too: Anthropic says pages are drawn "at dimensions you don't
+control" ([source](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#oversized-image-error)),
+so cheapshot assumes twice the page's size in points, which puts a Letter
 page at 1,496 tokens. If the API renders pages smaller, the real saving is lower.
-`CHEAPSHOT_IMAGE_TIER` does not change PDF figures.
+`CHEAPSHOT_IMAGE_TIER` does not change PDF figures. This rule is on `main` and
+comes with the release after 0.7.2 (#398); 0.7.2 and earlier count a page as an
+image alone.
 
 ### JSON output
 
@@ -263,7 +269,8 @@ always `1`. On a scan lane page, `bbox` is in pixels of the 2x render. See
 Layout question, no pixels? Compare `lines[].bbox`: find the line you care
 about, then the lines whose boxes sit next to it or under it. Arrows and shapes
 are not text, so this is inference from word positions, not sight. Say so when
-you answer.
+you answer. [What line boxes can and can't
+show](/cheapshot/claude-code/#layout-hints-and-when-to-use-pixels) has the list.
 :::
 
 A run with any built-in rule switched off adds a top-level

@@ -9,8 +9,11 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
 - **Run live on agy 1.5.28 and 1.5.30 (macOS) only.** agy updates itself and its hook doc has
   changed between versions; `scripts/agy-schema-drift.sh` says when to re-check
   (`tests/SOURCE.md` has the live records).
-- **Pasted or dropped images bypass hooks.** An image pasted into the prompt (CLI, App or T3 Code)
-  reaches the model before any tool runs. Give the agent a file path instead.
+- **Pasted or dropped images bypass hooks.** An image pasted or dragged into the prompt in
+  the agy CLI, the Antigravity app, the VS Code extension or Orca's terminal reaches the model
+  before any tool runs (hand-tested: paste and drag in the app on 2026-12-20, paste only in Orca's
+  terminal on 2026-12-21). Give the agent a file path instead: in the app, that came back redacted
+  on 2026-12-20. For pastes in T3 Code and Orca chat, use [agy-proxy](../agy-proxy/README.md).
 - **Browser subagent screenshots are not seen.** Only `read_file` (and `view_file`) are hooked.
 - **Never run `agy plugin import claude` or `agy plugin install ./plugin`.** Those convert the
   Claude Code plugin, whose hook reads Claude's input shape and lets every image through in agy.

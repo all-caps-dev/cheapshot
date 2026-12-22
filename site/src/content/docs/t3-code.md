@@ -71,9 +71,11 @@ such as `#pixels /Users/you/Desktop/shot.png`. See [Masked
 images](/cheapshot/claude-code/#masked-images) for the rest, including what a
 masked copy can miss.
 
-Without cheapshot-paste, typing `#pixels` in the same message as an attached
+Without `cheapshot-paste`, typing `#pixels` in the same message as an attached
 image does not hide it: the original image still goes with that message. With
-cheapshot-paste 0.1.3 or later, it sends a masked copy instead.
+`cheapshot-paste` 0.1.3 or later, it sends a masked copy instead. If T3 loads the
+plugin from its own `--plugin-dir` folder, update that copy too: in testing, an old
+copy there sent the original image.
 
 ## Send Claude the original
 
@@ -102,9 +104,22 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-
 
 ## Other models in T3 Code
 
-The plugin works only in Claude threads. For other providers in T3 Code, such
-as Codex, add the [MCP server](/cheapshot/mcp/). `#pixels` is not available
-there.
+The Claude Code plugin works only in Claude threads. `#pixels` is not available in
+the others.
+
+- **Antigravity:** make cheapshot's
+  [agy-proxy launcher](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md)
+  and set it as the **Binary path** in **Settings → Providers → Antigravity**.
+  Pasted and dragged images then arrive as redacted text.
+- **Codex:** install the [Codex image guard](/cheapshot/codex-image-guard/). Pasted
+  and dragged images are blocked; the model sees only the file names.
+- **Any other provider:** add the [MCP server](/cheapshot/mcp/) and give the agent
+  a file path instead of attaching the image.
+
+**In Antigravity and Codex threads, send text first.** T3 can send the first
+message's attachments to the model that writes the thread title, and cheapshot
+can't stop that. [Supported apps](/cheapshot/install/#supported-apps) has the test
+results.
 
 ## Sources
 

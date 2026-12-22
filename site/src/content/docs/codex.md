@@ -10,7 +10,10 @@ Codex's own image reading off.
 
 To block native image attachments and automatically read image paths in prompts,
 install the [managed Codex image guard](/cheapshot/codex-image-guard/).
-It includes the same `view_image` hook as the plugin.
+It includes the same `view_image` hook as the plugin. To turn pasted and dragged
+images into redacted text in the ChatGPT desktop app, start it through
+[codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md).
+[Supported apps](/cheapshot/install/#codex-and-chatgpt) shows what each setup does.
 
 ## Limits
 
@@ -33,6 +36,9 @@ These routes can still send pixels with the MCP or plugin setup alone.
   can bring a system prompt for the app that started the server. Approve it for
   Codex or ChatGPT, or point `newest` at a folder the app can already read. A
   denied prompt comes back as a tool error that names the path.
+
+When an app hands Codex an image, Codex keeps the original in its session file on
+your Mac, even if the model never gets it.
 
 ## Config
 

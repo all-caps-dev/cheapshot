@@ -1,6 +1,8 @@
 # cheapshot agy-proxy
 
-A stdio pass-through in front of `agy acp`, the Agent Client Protocol (ACP) server in Google's Antigravity CLI. An ACP client (T3, Zed, JetBrains) that starts agy through it can take a pasted or dragged image, and agy gets cheapshot's redacted OCR text in its place. The image itself is never forwarded.
+A stdio pass-through in front of `agy acp`, the Agent Client Protocol (ACP) server in Google's Antigravity CLI. An ACP client (T3 Code, Orca native chat, Zed, JetBrains) that starts agy through it can take a pasted or dragged image, and agy gets cheapshot's redacted OCR text in its place. The image itself is never forwarded.
+
+> **Status.** Hand-tested on macOS with agy 1.6.1 in T3 Code (2026-12-20) and Orca 1.4.317 native chat (2026-12-21). Zed and JetBrains are untested.
 
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked.
 
@@ -23,7 +25,9 @@ The error code is `1001` on purpose: ACP uses `-32000` for "authentication requi
 
 ## Setup
 
-[Generate an `agy` launcher and connect T3, Zed or JetBrains](clients.md). The guide includes the limits and manual checks. **Send text first in each T3 thread** because its title request can send the first message's attachments outside this proxy.
+[Generate an `agy` launcher and connect T3 Code, Orca native chat, Zed or JetBrains](clients.md). The guide includes the limits and manual checks. **Send text first in each T3 thread** because its title request can send the first message's attachments outside this proxy.
+
+The proxy always sends text. There is no `#pixels` here.
 
 For a direct launch, use Node 22.18 or newer. The proxy runs as TypeScript with no build step or dependencies. Set `CHEAPSHOT_AGY_BIN` to the real agy binary. The client's arguments (`acp` and its flags) go through unchanged.
 
@@ -50,8 +54,8 @@ cheapshot agy-proxy: session/prompt: 2 image item(s) sent as redacted text; imag
 
 ## What it does not close
 
-1. agy's own CLI and the Antigravity app: a paste or drag there is inline media and never crosses ACP.
-2. Any launch that skips the proxy: the ACP Registry one-click entries in Zed and JetBrains, the VS Code extension, and T3 with its binary path blank.
+1. agy's own CLI, agy in Orca's terminal, and the Antigravity app: a paste or drag there is inline media and never crosses ACP.
+2. Any launch that skips the proxy: the ACP Registry one-click entries in Zed and JetBrains, the VS Code extension, T3 with its binary path blank, and Orca chat with its default `agy` command.
 3. T3's own thread-title call sends the first message's attachments outside this proxy. Start a thread with text before the first image.
 4. PDF, audio and video pass unchanged. Old sessions saved with an image, browser-subagent screenshots and agy's own MCP tool results never cross the proxy.
 5. Redaction is best-effort, and a cold read holds the connection for up to 45 s.

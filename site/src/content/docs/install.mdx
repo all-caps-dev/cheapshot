@@ -235,10 +235,10 @@ cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent t
 ```
 
 The desktop app folds this line into a collapsed **used plugin cheapshot**
-row, so for those images Claude also repeats it near the end of its reply. For
-a PDF or another image type, or when Claude used the cheapshot tool instead of
-Read, Claude repeats no line for now; there, a secret in the screenshot coming
-back as a label such as `[AWS_KEY]` is the sign.
+row, so for those images Claude also repeats it near the end of its reply. It
+does the same when it uses the cheapshot tool instead of Read. When it uses Read
+on a PDF or another image type, it repeats no line; there, a secret in the
+screenshot coming back as a label such as `[AWS_KEY]` is the sign.
 
 If the savings line appears, Claude repeats it, or a secret comes back as a
 label, it worked. To see the running total, ask Claude "How many tokens has
@@ -292,6 +292,84 @@ path](#read-a-file-by-path) and send `#pixels` on its own after the Read.
 
 Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/#attached-images).
 
+## Supported apps
+
+Tested on macOS on 2026-12-20 and 2026-12-21 with a made-up AWS key in a
+screenshot. Each result means:
+
+- **Text:** the model gets redacted text instead of the image.
+- **Masked copy:** the model gets the image with secrets painted black.
+- **Blocked:** the image or the prompt is refused, so the model gets no image.
+- **Not protected:** the model gets the original image, secrets included.
+- **Untested:** nobody has checked it. Try a made-up key first.
+
+### Claude
+
+Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
+
+| App | Paste | Drag | `#pixels` |
+|---|---|---|---|
+| Terminal | ✅ Text | ✅ Text | ✅ Masked copy |
+| VS Code extension | ✅ Text | ✅ Text | ✅ Masked copy |
+| Desktop app, **Code** tab | ✅ Text | ✅ Text | ✅ Masked copy |
+| T3 Code | ✅ Text | ✅ Text | ✅ Masked copy |
+| Orca 1.4.317, terminal and native chat | ✅ Text | ✅ Text | ✅ Masked copy |
+| Herdr app 0.1.21, local pane | ✅ Text | ✅ Text | ✅ Masked copy |
+| Desktop app **Chat** tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
+
+- The Chat tab, claude.ai and mobile run no local plugins, so cheapshot can't
+  help there. That row was not tested.
+- Herdr shows the image on your screen before you send it. Claude doesn't get
+  that preview. Herdr `--remote` and the command-line Herdr are untested.
+
+### Codex and ChatGPT
+
+Every row needs the [Codex image guard](/cheapshot/codex-image-guard/). Tested with
+Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
+
+| App | Paste | Drag | `#pixels` |
+|---|---|---|---|
+| Codex command line | ✅ Blocked | ✅ Text | ✅ Blocked |
+| ChatGPT app, started through [codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md) | ✅ Text | ✅ Text | ✅ Blocked |
+| ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
+| T3 Code | ✅ Blocked | ✅ Blocked | Untested |
+| Orca native chat, with the [MCP server](/cheapshot/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
+| Orca terminal | ✅ Text | ✅ Text | Untested |
+| Herdr app, local pane | ✅ Blocked | Untested | Untested |
+
+- **When an app hands Codex the image, Codex keeps the original** in its session
+  file on your Mac, even if the model never gets it.
+- **Inferred:** in Orca native chat, Orca hands Codex the image and nothing in
+  cheapshot stops it. The guard marks every model as text-only, and Codex got the
+  words by calling the `cheapshot_ocr` tool. Codex's token counts gave no sign that
+  the image reached the model. That is not a capture of what was sent. Keep the
+  guard's [model list](/cheapshot/codex-image-guard/) current.
+- Orca with codex-proxy as its Codex command is untested.
+- In T3 Code, the message still goes through without the image. In a paste and a
+  drag tested on 2026-12-20, the model saw only the file names. Send text first in
+  each thread. T3 can send the first message's attachments to the model that
+  writes the thread title.
+
+### Antigravity
+
+Tested with agy 1.6.1. The first two rows need cheapshot's
+[agy-proxy launcher](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md).
+
+| App | Paste | Drag |
+|---|---|---|
+| T3 Code and Orca native chat, through agy-proxy | ✅ Text | ✅ Text |
+| Zed and JetBrains, through agy-proxy | Untested | Untested |
+| Orca terminal | ❌ Not protected | Untested |
+| Antigravity app | ❌ Not protected | ❌ Not protected |
+| agy command line, VS Code extension | ❌ Not protected | ❌ Not protected |
+
+- There is no `#pixels` for Antigravity. Through agy-proxy, images always go as text.
+- The last row was not hand-tested. Neither app gives cheapshot a way to see a
+  paste.
+- In T3 Code, send text first in each thread, for the same reason as Codex.
+- For the Antigravity app and the command line, give agy a file path and install
+  the [agy plugin](https://github.com/all-caps-dev/cheapshot/blob/main/agy-plugin/README.md).
+
 ## Update
 
 In Terminal, update the marketplace and both plugins, then the program.
@@ -314,6 +392,20 @@ brew upgrade all-caps-dev/tap/cheapshot
 
 Start a new session after updating. Masked copies need the `cheapshot`
 plugin 0.2.1 and cheapshot 0.7.2 or later.
+
+## After updates
+
+Updates to other tools can switch protection off. After one, do this:
+
+- **Node:** if you use agy-proxy and made its launcher before
+  2026-12-21, update your cheapshot checkout and
+  [make the launcher again](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md#generate-the-launcher).
+  The old launcher stops working when Homebrew upgrades Node. The fix (#397) is
+  on `main`, not in the v0.7.2 tag.
+- **Codex CLI:** [make the image guard's model list
+  again](/cheapshot/codex-image-guard/#install) and restart the Codex daemon.
+- **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a
+  screenshot of a made-up key before you paste anything private.
 
 ## Ask your agent
 
