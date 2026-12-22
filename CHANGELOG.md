@@ -2,16 +2,6 @@
 
 Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mcp. Versions follow semver. Dates are UTC.
 
-## Unreleased
-
-### Added
-
-- `docs/proofs/`: rules the code relies on without stating them (band cover and seams, corrected counts, the token resize, reading order, mask paint, the Vision gate), checked with Lean, Z3 and TLC, with the counterexamples found. `sh docs/proofs/run.sh` checks them again. Not part of CI.
-
-### Fixed
-
-- Reading order compares lines the same way whatever order they come in, also for tops of -infinity, NaN and +infinity. OCR drops such boxes before they get here, so no page changes.
-
 ## 0.7.3 (2026-12-22)
 
 Ships with Claude Code plugin 0.3.1, cheapshot-paste 0.1.3 and Codex plugin 0.1.1. cheapshot-mcp stays at 0.1.8. The plugins, both proxies, the Codex image guard and `scripts/selfcheck` install from this repository, not from Homebrew; entries below that need the 0.7.3 binary say so. Update both: plugin 0.3.1 refuses `cheapshot allow` and `#pixels` with an older binary and says to update; image text and redaction keep working. Plugins first: run `claude plugin marketplace update all-caps-dev`, `claude plugin update cheapshot@all-caps-dev` and `claude plugin update cheapshot-paste@all-caps-dev`, then `brew upgrade all-caps-dev/tap/cheapshot`, then start a new session.

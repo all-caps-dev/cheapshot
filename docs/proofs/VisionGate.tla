@@ -12,7 +12,8 @@ Init == /\ pc = [r \in Req |-> "idle"] /\ w = [r \in Req |-> "none"] /\ res = [r
         /\ stuck = 0 /\ row = 0 /\ runOut = 0 /\ epoch = 0 /\ order = {}
 Refuses == stuck >= StuckCap \/ row >= WedgeRun
 InFlight == {r \in Req : pc[r] \in {"wait", "grace"}}
-Start(r) == /\ pc[r] = "idle" /\ (Serial => InFlight = {})
+\* Requests differ only in name, so they start in number order: every other order is the same run renamed.
+Start(r) == /\ pc[r] = "idle" /\ (Serial => InFlight = {}) /\ \A q \in Req : q < r => pc[q] # "idle"
             /\ IF Refuses THEN pc' = [pc EXCEPT ![r] = "refused"] /\ w' = w
                           ELSE pc' = [pc EXCEPT ![r] = "wait"] /\ w' = [w EXCEPT ![r] = "run"]
             /\ UNCHANGED <<res, ab, ep, sawAb, stuck, row, runOut, epoch, order>>
@@ -44,4 +45,5 @@ RefusalHasOneOut == Refuses => stuck > 0          \* the gate never refuses once
 NoValueAfterDeadline == \A r \in Req : pc[r] = "answered" => ~ab[r]
 Cap == stuck <= StuckCap + (IF Serial THEN 0 ELSE Cardinality(Req) - 1)
 CapSerial == stuck <= StuckCap
+AtMostFour == stuck <= 4                        \* for the run with the cap taken away, which must break it
 ====

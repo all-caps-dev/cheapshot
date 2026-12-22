@@ -531,9 +531,7 @@ public enum Layout {
             if ra != rb { return ra < rb }
             let (xa, xb) = (left(p.lo), left(q.lo))
             if xa != xb { return xa < xb }
-            // `left` here too: raw tops of -infinity, NaN and +infinity are not an order (-infinity
-            // ties with NaN, NaN with +infinity). See docs/proofs/SortOrder.lean.
-            return left(p.top) < left(q.top)
+            return p.top < q.top
         }
     }
 

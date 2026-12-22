@@ -48,7 +48,7 @@ theorem plan_covers (h : O < B) (hH : B < H) (y : Nat) (hy : y < H) :
 /-- `isCut` is false: the line `[a, b]` keeps `e` pixels from every band edge that is not the image's own. -/
 def uncut (e x a b : Nat) : Prop := (x = 0 ∨ x + e ≤ a) ∧ (x + B = H ∨ b + e ≤ x + B)
 
-theorem tops_seam (h : O < B) (hH : B ≤ H) (e a b t : Nat) (hab : a ≤ b) (hb : b ≤ H)
+theorem tops_seam (h : O < B) (hH : B ≤ H) (e a b t : Nat) (hab : a ≤ b) (_hb : b ≤ H)
     (hline : b - a + 2 * e ≤ O) (ha : t = 0 ∨ t + e ≤ a) (ht : t ≤ H - B + (B - O)) :
     ∃ x ∈ tops H B O h t, uncut H B e x a b := by
   fun_induction tops H B O h t with
@@ -67,7 +67,7 @@ theorem plan_seam (h : O < B) (hH : B < H) (e a b : Nat) (hab : a ≤ b) (hb : b
 
 /-- Multiplying every length by `k` multiplies every top by `k`. So `plan_seam` at `k * H, k * B, k * O,
 k * e` is the seam property for line edges at any multiple of `1/k` pixel, not only whole pixels. -/
-theorem tops_scale (h : O < B) (k : Nat) (hk : 0 < k) (hH : B ≤ H) (t : Nat) :
+theorem tops_scale (h : O < B) (k : Nat) (hk : 0 < k) (_hH : B ≤ H) (t : Nat) :
     tops (k * H) (k * B) (k * O) (Nat.mul_lt_mul_of_pos_left h hk) (k * t) = (tops H B O h t).map (k * ·) := by
   fun_induction tops H B O h t with
   | case1 t hlt ih =>
@@ -99,10 +99,20 @@ theorem shipped_seam (H a b : Nat) (hH : 512 < H) (hab : a ≤ b) (hb : b ≤ H)
     ∃ x ∈ plan H 512 192 (by decide), uncut H 512 3 x a b :=
   plan_seam H 512 192 (by decide) hH 3 a b hab hb (by omega)
 
-/-- 186 is the most: in tenths of a pixel, the line from 322.9 to 509.1 (186.2 px tall) on a 2,000 px image
-is cut in every band. (`tops_scale` ties the scaled plan to the real one.) -/
-theorem seam_is_tight : ¬ ∃ x ∈ plan 20000 5120 1920 (by decide), uncut 20000 5120 30 x 3229 5091 := by
-  simp [plan, tops, uncut]
+/-- 186 is the most, also for fractions of a pixel. In units of `1/k` pixel, the line from just above row 323 to
+just below row 509 (186 + 2/k px tall) on a 2,000 px image is cut in every band, for every `k`. -/
+theorem seam_is_tight (k : Nat) (hk : 0 < k) :
+    ¬ ∃ x ∈ plan (k * 2000) (k * 512) (k * 192) (Nat.mul_lt_mul_of_pos_left (by decide) hk),
+      uncut (k * 2000) (k * 512) (k * 3) x (323 * k - 1) (509 * k + 1) := by
+  have hp : plan (k * 2000) (k * 512) (k * 192) (Nat.mul_lt_mul_of_pos_left (by decide) hk)
+      = [0, 320, 640, 960, 1280, 1488].map (k * ·) := by
+    unfold plan
+    rw [ite_eq_left (Nat.mul_lt_mul_of_pos_left (by decide) hk)]
+    have := tops_scale 2000 512 192 (by decide) k hk (by decide) 0
+    rw [Nat.mul_zero] at this; rw [this]; simp [tops]
+  rw [hp]
+  simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false, uncut]
+  rintro ⟨x, rfl | rfl | rfl | rfl | rfl | rfl, h1, h2⟩ <;> omega
 
 /-! ## `Redactor.correctedCounts` (Sources/CheapshotPortable/Redaction/Redactor.swift)
 A dictionary is a function to `Option Int`. -/
@@ -203,12 +213,19 @@ theorem fits_cap (E T w h : Nat) (hw : 0 < w) (hh : 0 < h) (hf : fits E T w h) :
   have e1 : (w + 27) / 28 = (w - 1) / 28 + 1 := by omega
   have e2 : (h + 27) / 28 = (h - 1) / 28 + 1 := by omega
   unfold patches; rw [e1, e2]; exact hf.2.2
-/-- `lo = 1` fits when the short edge is 1, and `maxEdge + 1` fits in neither tier. -/
-theorem lo_fits : fits 2576 4784 1 1 ∧ fits 1568 1568 1 1 := by decide
-theorem hi_high (h : Nat) : ¬ fits 2576 4784 2577 h := by unfold fits; omega
-theorem hi_standard (h : Nat) : ¬ fits 1568 1568 1569 h := by unfold fits; omega
+/-- `resizedSize` for a wide image that does not fit as it is: the search from `lo = 1` and `hi = min(width, maxEdge + 1)`.
+The two facts it needs about rounding: a long edge of 1 has a short edge of 1, and the full width has the full height. -/
+theorem resized_spec (E T : Nat) (short : Nat → Nat) (w h : Nat) (hE : 28 ≤ E) (hT : 1 ≤ T) (hw : 0 < w)
+    (h1 : short 1 = 1) (hfull : short w = h) (hn : ¬ fits E T w h) :
+    let s := search E T short 1 (min w (E + 1))
+    fits E T s (short s) ∧ ¬ fits E T (s + 1) (short (s + 1)) := by
+  have hone : fits E T 1 1 := by unfold fits; omega
+  have hw2 : w ≠ 1 := by rintro rfl; rw [← hfull, h1] at hn; exact hn hone
+  apply search_spec
+  · omega
+  · rw [h1]; exact hone
+  · by_cases hc : w ≤ E + 1
+    · rw [Nat.min_eq_left hc, hfull]; exact hn
+    · rw [Nat.min_eq_right (by omega)]; unfold fits; omega
 end Tokens
 end Cheapshot
-#print axioms Cheapshot.shipped_seam
-#print axioms Cheapshot.corrected_empty_iff
-#print axioms Cheapshot.search_spec

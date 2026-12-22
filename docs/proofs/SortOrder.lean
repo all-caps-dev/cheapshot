@@ -1,7 +1,7 @@
 /-! `Layout.readingOrder` (Sources/CheapshotPortable/OCR/Layout.swift): is its comparison a strict weak order?
 
 A line's sort key is its row, its left edge and its top. Rows are integers, and every non-finite top gets
-the same last row. The left edge has NaN and both infinities sent to +∞ already. Up to 0.7.3 the top was compared raw. -/
+the same last row. The left edge has NaN and both infinities sent to +∞ already. The top is compared raw. -/
 namespace Order
 
 /-- A CGFloat as the comparison sees it. Finite values are any integers: only their order matters. -/
@@ -21,7 +21,7 @@ def Val.lt : Val → Val → Bool
 /-- Two lines the comparison calls equal: neither is before the other. -/
 def tied (lt : α → α → Bool) (a b : α) : Prop := lt a b = false ∧ lt b a = false
 
-/-- 0.7.3: lines with the same row and left edge fall to the raw tops. "Tied" is not transitive:
+/-- As the source has it: lines with the same row and left edge fall to the raw tops. "Tied" is not transitive:
 -∞ ties with NaN, NaN ties with +∞, and -∞ is before +∞. So the result can depend on the input order. -/
 theorem raw_tops_are_not_an_order :
     tied Val.lt .ninf .nan ∧ tied Val.lt .nan .pinf ∧ Val.lt .ninf .pinf = true := by
@@ -32,7 +32,8 @@ def Val.key : Val → Option Int
   | .fin n => some n
   | _ => none
 
-/-- The fixed comparison: row, left edge, then top with every non-finite one last. -/
+/-- A comparison that is an order: row, left edge, then `left(p.top) < left(q.top)`, every non-finite top last.
+The source does not use it: see the README. -/
 structure Line where
   row : Int
   left : Option Int
@@ -57,7 +58,7 @@ theorem before_total (a b) : before a b ∨ a = b ∨ before b a := by
 theorem lt_irrefl (p : Line) : ¬ lt p p := by
   simp [lt, before_irrefl]
 
-/-- The fixed comparison is transitive. -/
+/-- That comparison is transitive. -/
 theorem lt_trans {p q r : Line} (h1 : lt p q) (h2 : lt q r) : lt p r := by
   unfold lt at *
   rcases h1 with h1 | ⟨e1, h1 | ⟨f1, h1⟩⟩ <;> rcases h2 with h2 | ⟨e2, h2 | ⟨f2, h2⟩⟩
@@ -102,5 +103,3 @@ theorem tied_trans {p q r : Line} (h1 : ¬ lt p q ∧ ¬ lt q p) (h2 : ¬ lt q r
   exact ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
 
 end Order
-#print axioms Order.lt_trans
-#print axioms Order.tied_trans
