@@ -177,6 +177,8 @@ ruby -ryaml -e '
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
   jobs = (y["jobs"] || {}).select { |k, _| k.start_with?("test-slow") }
+  limit = y.dig("jobs", "checks", "timeout-minutes")
+  bad << "checks: slow jobs wait here, require a timeout of 1 to 15 minutes" unless limit.is_a?(Integer) && limit.between?(1, 15)
   bad << "test-slow-*: no such jobs" if jobs.empty?
   suites = []
   jobs.each do |name, j|

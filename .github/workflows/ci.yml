@@ -310,6 +310,8 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   checks:
+    # Two slow suites wait for this job to finish, even on failure.
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
