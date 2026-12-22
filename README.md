@@ -6,24 +6,13 @@ When you show an agent a screenshot, the words are often all it needs. Cheapshot
 
 **Using the Claude desktop app?** [Start with the install guide](https://all-caps-dev.github.io/cheapshot/install/), step by step.
 
-## Where it works
+**Where it works**, tested on macOS on 2026-12-20 and 2026-12-21. The [full table](https://all-caps-dev.github.io/cheapshot/install/#supported-apps) has each app's setup, versions and `#pixels` result, and what is untested. Codex needs the [image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/). In [T3 Code](https://all-caps-dev.github.io/cheapshot/t3-code/)'s Codex and Antigravity threads, send text first: T3 can send the first message's attachments to the model that writes the thread title. T3's Gemini and OpenAI providers are also tested through the MCP server.
 
-| Agent | App | Paste | Drag | `#pixels` |
-| --- | --- | --- | --- | --- |
-| Claude Code | Terminal, VS Code, desktop app's Code tab, T3 Code, Orca, Herdr | ✅ Text | ✅ Text | ✅ Masked copy |
-| Claude | Desktop app's Chat tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
-| Codex | Command line | ✅ Blocked | ✅ Text | ✅ Blocked |
-| Codex | ChatGPT app, started through codex-proxy | ✅ Text | ✅ Text | ✅ Blocked |
-| Codex | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
-| Codex | Orca chat | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
-| Antigravity | T3 Code and Orca chat, through agy-proxy | ✅ Text | ✅ Text | Not available |
-| Antigravity | Command line, Antigravity app, VS Code extension, Orca terminal | ❌ Not protected | ❌ Not protected (Orca untested) | Not available |
-
-- Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-caps-dev.github.io/cheapshot/install/#supported-apps) has versions, setup, more apps (Codex in Herdr, in Orca's terminal and in the ChatGPT app opened normally; Zed and JetBrains), and which "not protected" rows follow from how the app works, not from a test.
-- **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image. **Inferred:** nothing in cheapshot stops the image; the row relies on the guard marking every model text-only, and token counts gave no sign that the image was sent.
-- **Codex:** every row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/), which blocks images. [codex-proxy](codex-proxy/README.md) turns them into text in the ChatGPT app. Orca chat also needs the MCP server; the [Codex page](https://all-caps-dev.github.io/cheapshot/codex/) covers that and the plugin. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
-- **Antigravity:** [agy-proxy](agy-proxy/README.md) covers pastes in T3 Code and Orca chat. [agy-plugin](agy-plugin/README.md) covers files read by path.
-- **T3 Code:** Claude threads use the Claude Code plugins. T3's Gemini and OpenAI providers are also tested through the MCP server. In each Codex or Antigravity thread, send text first: T3 can send the first message's attachments to the model that writes the thread title. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/).
+| Paste or drag an image | Where |
+| --- | --- |
+| ✅ The model gets redacted text | Claude Code in the terminal, VS Code, the desktop app's Code tab, T3 Code, Orca and Herdr. Codex in Orca's terminal, in Orca chat (inferred, not proven) and in the ChatGPT app through [codex-proxy](codex-proxy/README.md). Antigravity in T3 Code and Orca chat through [agy-proxy](agy-proxy/README.md) |
+| ✅ The image is blocked | Codex in T3 Code. Paste only: the Codex command line (a drag goes as text), Codex in Herdr, and the ChatGPT app opened normally (drag untested in the last two) |
+| ❌ **Not protected:** the model gets the original | Claude desktop app's Chat tab, claude.ai and mobile. Antigravity's command line, app and VS Code extension, and in Orca's terminal (drag untested there). [agy-plugin](agy-plugin/README.md) covers files Antigravity reads by path |
 
 ## Why
 
@@ -60,7 +49,7 @@ cat notes.txt | cheapshot --text -  # redact text, no OCR
 
 Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 a `--clipboard` read that stayed blank, a `--clipboard-out` masked copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a `--text --cost-of` run that could not be priced (the text still prints).
 
-Clipboard: `cheapshot --clipboard` reads the file copied in Finder (an image or a PDF), else the image on the clipboard. Add `--clipboard-out` to replace the clipboard with a masked PNG, or redacted text for a PDF. See the [clipboard docs](https://all-caps-dev.github.io/cheapshot/use/#clipboard).
+Clipboard: `cheapshot --clipboard` reads the one file copied in Finder (an image or a PDF), else the image on the clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file read. Add `--clipboard-out` to put the result back as the clipboard's only item: a masked PNG for an image, or the redacted text for a PDF. Without `--clipboard-out` the clipboard is never written. With it, the clipboard is left untouched and the run exits 1 if the clipboard changed during the read. `--clipboard` is macOS only, and `--raw` is a usage error with `--clipboard`.
 
 OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
 
@@ -76,10 +65,21 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 
 Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/).
 
-**Would `#pixels` show secrets?** Mostly no. In Claude Code, `#pixels` sends a masked copy: every secret cheapshot can read is covered with a black box. Text OCR missed, QR codes, faces, and passwords with no recognizable shape or label can still show. The [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images) explain more. For images Claude reads by path, the `cheapshot` plugin promises:
-- The original image never goes out with `#pixels`; only the masked copy does.
-- `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
-- With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
+## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
+
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+>
+> What can still show:
+> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
+> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
+> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
+>
+> What can't happen:
+> - The original image never goes out with `#pixels`; only the masked copy does.
+> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
+> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
+
+These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` too: typed in a prompt that carries a pasted image, it sends a masked copy of that paste (secrets painted black) through the same one-view ticket, for that one prompt.
 
 ## Install with an agent
 
