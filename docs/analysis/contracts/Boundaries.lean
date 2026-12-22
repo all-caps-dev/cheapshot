@@ -1,0 +1,87 @@
+import Std
+
+namespace Boundaries
+
+-- A host must check both the read exit status and the result shape.
+-- Runner.runImages can emit a JSON payload before returning failure.
+def exitCode (emitOK : Bool) (failures : Nat) : Nat :=
+  if !emitOK then 1 else if failures > 0 then 1 else 0
+
+theorem zeroExit (emitOK : Bool) (failures : Nat) :
+    exitCode emitOK failures = 0 ↔ emitOK = true ∧ failures = 0 := by
+  cases emitOK <;> simp [exitCode]
+
+theorem payloadInsufficient : exitCode true 1 = 1 := by decide
+
+-- Ordered, all-or-nothing replacement of a sequence of input items.
+-- None stands for a failed conversion. Some stands for a ready text item.
+def collect : List (Option String) → Option (List String)
+  | [] => some []
+  | none :: _ => none
+  | some x :: xs => (collect xs).map (x :: ·)
+
+theorem exactlyOnce (inputs : List (Option String)) (output : List String) :
+    collect inputs = some output ↔ inputs = output.map some := by
+  induction inputs generalizing output with
+  | nil => cases output <;> simp [collect]
+  | cons x xs ih =>
+    cases x <;> cases output <;> simp [collect, ih] <;> exact and_comm
+
+-- Replacements in the redactor are a left fold. Splitting the rule list
+-- preserves output only when the whole accumulator passes to the suffix.
+theorem ruleSplit {State Rule : Type} (run : State → Rule → State)
+    (s : State) (custom builtin : List Rule) :
+    (custom ++ builtin).foldl run s = builtin.foldl run (custom.foldl run s) :=
+  List.foldl_append
+
+-- A successful append writes the entire supplied batch. The optional repair
+-- newline belongs to the prefix, never to a JSON record in the batch.
+def encode (rows : List (List Nat)) : List Nat :=
+  rows.flatMap (fun row => row ++ [10])
+
+theorem orderedBatch (a b : List (List Nat)) :
+    encode (a ++ b) = encode a ++ encode b := by simp [encode]
+
+theorem trailingNewline (rows : List (List Nat)) (last : List Nat) :
+    encode (rows ++ [last]) = encode rows ++ last ++ [10] := by
+  simp [encode]
+
+end Boundaries
+
+namespace Boundaries
+
+-- Model Ledger.append(contentsOf:), with a known final byte and at least one row.
+def repair (needsLF : Bool) : List Nat := if needsLF then [10] else []
+
+-- Two writers sampled the same old tail, each then wrote a complete batch.
+-- Removing the possible extra LF between the batches gives the serial bytes.
+theorem staleTail (prior : List Nat) (needsLF : Bool)
+    (a b : List (List Nat)) (last : List Nat) :
+    prior ++ repair needsLF ++ encode (a ++ [last]) ++ repair needsLF ++ encode b =
+    prior ++ repair needsLF ++ encode a ++ last ++ [10] ++
+      (if needsLF then [10] else []) ++ encode b := by
+  rw [trailingNewline]
+  simp [repair, List.append_assoc]
+
+-- A short write can leave a complete line and a fragment despite reporting failure.
+theorem shortWrite :
+    let bytes := encode [[49], [50, 48]]
+    3 < bytes.length ∧ bytes.take 3 = [49, 10, 50] := by decide
+
+-- Only a completed read reaches the JSON shape check on the normal hook path.
+inductive ReadStep where
+  | hookTimeout | binaryTimeout | failed | checkShape
+  deriving DecidableEq
+
+def afterRead : Nat → ReadStep
+  | 124 => .hookTimeout
+  | 125 => .binaryTimeout
+  | 0 => .checkShape
+  | _ => .failed
+
+theorem statusGate (code : Nat) :
+    afterRead code = .checkShape ↔ code = 0 := by
+  unfold afterRead
+  split <;> simp_all
+
+end Boundaries
