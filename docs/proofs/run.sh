@@ -29,6 +29,7 @@ say() { if [ "$2" = 0 ]; then echo "ok    $1"; else echo "FAIL  $1"; bad=1; cat 
 holds() { wait "$1"; r=$?; grep -q 'No error has been found' "$T/$2.out" || r=1; say "$3" "$r" "$T/$2.out"; }
 # breaks <pid> <name> <invariant> <label>: TLC must stop on this invariant (its status for that is 12).
 breaks() { wait "$1"; r=$?; [ "$r" = 12 ] && grep -q "Invariant $3 is violated" "$T/$2.out"; say "$4" $? "$T/$2.out"; }
+! grep -nE '^ *(private |protected )*axiom ' ./*.lean >"$T/axioms.out"; say "no made-up axioms in the Lean files" $? "$T/axioms.out"
 wait $p1; say "Cheapshot.lean" $? "$T/lean1.out"
 wait $p2; say "SortOrder.lean" $? "$T/lean2.out"
 wait $p3; r=$?; cat "$T/z3.out"; say "MaskerGeometry.py, each claim above as expected" $r /dev/null
