@@ -317,16 +317,13 @@ public enum MetadataScrubPNG {
     /// Where the walk is relative to the IDAT run.
     enum IDATState { case notYet, inRun, ended }
 
-    /// The IHDR fields, built only from legal values: width and height 1 to 2^31 - 1, a colour
+    /// Validate the IHDR fields without retaining them. Require width and height 1 to 2^31 - 1, a colour
     /// type and bit depth pair the spec allows, compression and filter method 0, interlace 0 or 1.
     /// Every one of the 13 bytes is checked, but width and height only against their range, so the
     /// caller must compare them with the canvas it encoded. Colour type 3 (palette) is
     /// legal PNG but refused here: its PLTE can carry free bytes (see `allowed`), and the redrawn
     /// canvas is always colour type 2 or 6.
     struct Header {
-        let colourType: UInt8
-        let bitDepth: UInt8
-
         init?(_ d: ArraySlice<UInt8>) {
             let b = Array(d)                       // re-index from 0
             guard b.count == 13 else { return nil }
@@ -338,8 +335,6 @@ public enum MetadataScrubPNG {
             guard (1...0x7FFF_FFFF).contains(width), (1...0x7FFF_FFFF).contains(height),
                   depths[colour]?.contains(depth) == true,
                   b[10] == 0, b[11] == 0, b[12] <= 1 else { return nil }
-            colourType = colour
-            bitDepth = depth
         }
     }
 
