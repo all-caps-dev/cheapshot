@@ -1,6 +1,8 @@
-# Run Antigravity through cheapshot in T3, Zed or JetBrains
+# Run Antigravity through cheapshot in T3, Orca, Zed or JetBrains
 
 **Start every T3 thread with text only.** T3 can send the first message's attachments to its thread-title model outside the [ACP proxy](README.md).
+
+**Hand-tested status:** paste and drag passed in T3 Code (2026-12-20) and in Orca 1.4.317 native chat (2026-12-21), both with agy 1.6.1. Zed and JetBrains are untested.
 
 ## Generate the launcher
 
@@ -12,15 +14,21 @@ node agy-proxy/src/make-launcher.ts "$HOME/.cheapshot/agy-proxy" --agy "$(comman
 
 Copy the **absolute path printed by the command**. It ends in `/agy`. Keep the output directory off PATH and separate from the real CLI. If `agy` is an alias or wrapper, supply the real executable's path to `--agy`. To choose a specific cheapshot executable, add `--cheapshot /path/to/cheapshot`.
 
-T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapshot and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it. Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
+T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapshot and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/agy-proxy/src/make-launcher.ts#L23-L32)). That fix landed on `main` on 2026-12-21 and is not in the v0.7.2 tag (#397). **If you made a launcher before then, update the checkout and run the command above again.** Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
 
 ## Connect a client
 
 ### T3 Code
 
-In **Settings → Providers → Antigravity**, set **Binary path** to the printed path. T3 supplies `acp` and its own profile flags. Start a new Antigravity thread and send a text-only message.
+In **Settings → Providers → Antigravity**, set **Binary path** to the printed path. T3 supplies `acp` and its own profile flags. Start a new Antigravity thread and send a text-only message. The savings line shows inside the folded "Worked for" group.
 
-### Zed
+### Orca native chat
+
+In **Settings → Agents → Antigravity**, set **Command** to the printed path. The tested setup also set `CHEAPSHOT_AGY_BIN` to the real `agy` in the environment there. Orca shows no savings line; the proxy log records each image.
+
+Only Orca's chat is covered, and only with this command. The default `agy` command was not tested. **agy in Orca's terminal is not protected:** a paste there reached the model on 2026-12-21.
+
+### Zed (untested)
 
 Merge this custom entry into `settings.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapshot** for the new thread.
 
@@ -36,7 +44,7 @@ Merge this custom entry into `settings.json`, replacing `/path/to/agy` with the 
 }
 ```
 
-### JetBrains
+### JetBrains (untested)
 
 In AI Chat, choose [Add Custom Agent](https://www.jetbrains.com/help/ai-assistant/acp.html#add-custom-agent). Merge this entry into `~/.jetbrains/acp.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapshot** in AI Chat.
 
@@ -53,8 +61,8 @@ In AI Chat, choose [Add Custom Agent](https://www.jetbrains.com/help/ai-assistan
 
 ## What the proxy cannot cover
 
-1. Pasting or dragging into agy's own CLI or the Antigravity app sends inline media outside ACP.
-2. ACP Registry one-click entries in Zed and JetBrains, the VS Code extension and T3 with **Binary path** blank bypass the launcher.
+1. Pasting or dragging into agy's own CLI, agy in Orca's terminal, or the Antigravity app sends inline media outside ACP.
+2. ACP Registry one-click entries in Zed and JetBrains, the VS Code extension, T3 with **Binary path** blank, and Orca chat with its default `agy` command bypass the launcher.
 3. T3's thread-title request can include the first message's attachments. Send text first, even in a test thread.
 4. PDFs, audio and video pass unchanged. Images saved in old sessions, browser subagent screenshots and agy's own MCP results never cross this proxy.
 5. Redaction is best effort. OCR can miss secrets, and a cold read can hold the connection for up to 45 seconds.
@@ -85,4 +93,4 @@ Make one synthetic PNG with large text reading `key AKIA` immediately followed b
    cheapshot --ledger --by-session
    ```
 
-Repeat steps 1 and 4 after every agy, T3 or Zed update.
+Repeat steps 1 and 4 after every agy, T3, Orca, Zed or Node update, and paste once in Orca chat if you use it.

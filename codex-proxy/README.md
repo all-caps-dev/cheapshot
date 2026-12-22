@@ -2,6 +2,8 @@
 
 A stdio pass-through in front of `codex app-server`. Codex clients that start their engine through it can take a pasted or dragged image, and the engine gets cheapshot's redacted OCR text in its place. The image itself is never forwarded.
 
+> **Status.** Tested on macOS on 2026-12-20 with the ChatGPT desktop app 26.1215.40051 and Codex CLI 0.179.0: paste and drag by hand, and the `#pixels` refusal by script against the real engine. Not tested as Orca's Codex command. The `#pixels` refusal ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/codex-proxy/src/proxy.ts#L356-L359)) is on `main` and not in the v0.7.2 tag.
+
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked.
 
 ## What it changes
@@ -43,7 +45,7 @@ CHEAPSHOT_CODEX_BIN=/path/to/real/codex codex-proxy/src/proxy.ts app-server
 
 - Only the four methods above are converted. Any other message that carries an image (for example `thread/inject_items`, or a tool answer with an `inputImage`) is blocked, not converted.
 - A `turn/interrupt` cancels whichever read is in progress, even one for another thread; that turn is rejected and the client can send it again.
-- The engine behind the proxy should keep a text-only model list, so a proxy bug blocks an image instead of sending it.
+- The engine behind the proxy should keep a text-only model list, so a proxy bug blocks an image instead of sending it. Regenerate that list after every Codex CLI update ([steps](https://all-caps-dev.github.io/cheapshot/codex-image-guard/#install)).
 - Codex keeps the original image in its local session files and may keep clipboard temp files; the proxy does not change that.
 
 ## Tests

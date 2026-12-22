@@ -18,7 +18,7 @@ It is not for visual work on its own. From text alone the model cannot see colou
 | --- | --- |
 | macOS 13 or newer | Vision OCR runs on the Mac |
 | The cheapshot binary, 0.7.1 or newer (0.7.2 or newer, with the `cheapshot` plugin 0.2.1, for `#pixels`): `brew install all-caps-dev/tap/cheapshot` | does the OCR and the redaction, and says in its output that it redacted. An older binary does not say so, and every paste is held back. The plugin looks for it in `/opt/homebrew/bin` and `/usr/local/bin`, then with `which cheapshot`. Without it every paste is held back. |
-| A Claude Code build that runs hooks modules | tested on Claude Code 2.1.346 |
+| A Claude Code build that runs hooks modules | hand-tested on Claude Code 2.1.346 and 2.1.353 |
 | The `cheapshot` plugin from this same marketplace (recommended) | its Read hook redacts a Read of T3's saved file, which the model could still try on its own. Without it, nothing stops such a Read: use level 02 or 04 (see "Levels"). |
 
 ## Install
@@ -49,12 +49,19 @@ Paste a screenshot with some text in it and ask: "Did you get an image block or 
 
 ## Where it works
 
+Tested on macOS on 2026-12-20 and 2026-12-21 with `cheapshot-paste` 0.1.3: paste, drag and `#pixels` in every row marked yes.
+
 | Surface | Works | Notes |
 | --- | --- | --- |
 | Claude Code in a terminal | yes | a status line shows while cheapshot reads; the result is a toast |
-| T3 Code (its Claude provider) | yes | T3 runs Claude Code underneath, so a user-scope install loads there. T3 shows no toasts or status lines; the result shows as `Prompt dropped by a hook: <line>` in the thread |
+| Claude Code in VS Code | yes | the savings line shows in the message; the OCR text stays folded |
 | Claude desktop app, Code tab (a local session) | yes | a plugin installed at user scope loads there |
+| T3 Code (its Claude provider) | yes | T3 runs Claude Code underneath, so a user-scope install loads there. T3 shows no toasts or status lines; the result shows as `Prompt dropped by a hook: <line>` in the thread |
+| Orca 1.4.317, terminal and native chat | yes | native chat shows the savings line as a "Blocked by hook" notice |
+| Herdr app 0.1.21, local Claude pane | yes | Herdr previews the image on your screen before you send; Claude does not get that preview. `--remote` and the command-line Herdr are untested |
 | Claude desktop app, plain chat; claude.ai; mobile | no | those chats do not run local hooks, so there is nothing on the Mac to read the image first |
+
+The marketplace installs this plugin from `main`, so a new install or `claude plugin update` gets the current version without waiting for a cheapshot release. If you load it with `--plugin-dir` instead, update that copy yourself: versions before 0.1.3 send the original image on `#pixels`.
 
 ## What it does
 
@@ -189,7 +196,7 @@ It is asked for only when all of these hold: the prompt is your own (typed, or f
 
 ## Layout hints
 
-cheapshot's JSON carries a box for every line it read. After each image's OCR block the plugin adds a short block worked out from those boxes:
+cheapshot's JSON carries a box for every line it read. After each image's OCR block the plugin adds a short block worked out from those boxes ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/paste-plugin/hooks/core.ts#L1077-L1109)):
 
 ```
 [Image #1 layout, from OCR line boxes in px (text only; pictures, rules and colour not seen)]
@@ -199,6 +206,8 @@ size 1200x600, centre x=600
 columns: 1 (x 118-800)
 [end of Image #1 layout]
 ```
+
+From this block a model can tell where the text sits: margins, columns and rough alignment. It cannot tell colour, icons, charts, borders or font weight. When those matter, add `#pixels`. [What the layout hints cover](https://all-caps-dev.github.io/cheapshot/claude-code/#layout-hints-and-when-to-use-pixels) has the full list.
 
 The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else from `sips`. Lines within 1.5 line heights (above or below) whose x ranges overlap form a block, read top to bottom, then left to right; `centred` means the block's centre is within 2% of the width (at least 4 px) of the image centre, except that text with a shared left edge (within that same slack) and a ragged right is `left`: lines inside one block, or separate blocks such as the cells of a table column. At most 10 blocks per image. A snippet is shown only when it also appears in the redacted OCR text.
 
