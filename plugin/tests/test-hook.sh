@@ -3611,8 +3611,8 @@ for shape in output attachment escaped capitals nbformat3 deep twice; do
       nb_shape "$shape" > "$T/$name"
       o=$(input "$T/$name" | CHEAPSHOT_STRICT=$st run_hook 2>/dev/null)
       nb_denied "notebook image output ($shape, $name, strict=$st)"
-      case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"1 image output(s)"*"--clear-output"*) pass "notebook image output ($shape, $name, strict=$st): the user is told the count and the fix";; *) fail "notebook image output ($shape, $name, strict=$st) user message: $o";; esac
-      case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"clear-output"*|*CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*) fail "notebook image output ($shape, $name, strict=$st): the agent's reason names a fix or bypass: $o";; *"holds image outputs"*) pass "notebook image output ($shape, $name, strict=$st): the agent's reason names no fix or bypass";; *) fail "notebook image output ($shape, $name, strict=$st) reason: $o";; esac
+      case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"holds 1 image(s)"*"--clear-output"*"work on a copy"*) pass "notebook image output ($shape, $name, strict=$st): the user is told the count and the fix";; *) fail "notebook image output ($shape, $name, strict=$st) user message: $o";; esac
+      case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"clear-output"*|*CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*) fail "notebook image output ($shape, $name, strict=$st): the agent's reason names a fix or bypass: $o";; *"holds images"*) pass "notebook image output ($shape, $name, strict=$st): the agent's reason names no fix or bypass";; *) fail "notebook image output ($shape, $name, strict=$st) reason: $o";; esac
       grep -q QUJD "$T/$name" && pass "notebook image output ($shape, $name, strict=$st): the notebook is untouched" || fail "notebook image output ($shape, $name, strict=$st): the notebook changed"
     done
   done
@@ -3631,7 +3631,7 @@ o=$(input "$T/link.ipynb" | run_hook 2>/dev/null); nb_denied "notebook-named lin
 fresh
 printf '%s' '{"cells":[' > "$T/broken.ipynb"
 o=$(input "$T/broken.ipynb" | run_hook 2>/dev/null); nb_denied "notebook that is not JSON"
-case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"not one JSON document"*) pass "notebook that is not JSON: the user is told why";; *) fail "notebook that is not JSON user message: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"could not be read as one JSON document"*) pass "notebook that is not JSON: the user is told why";; *) fail "notebook that is not JSON user message: $o";; esac
 fresh
 { nb_shape output; nb_shape output; } > "$T/two.ipynb"
 o=$(input "$T/two.ipynb" | run_hook 2>/dev/null); nb_denied "notebook file holding two JSON documents"
@@ -3642,7 +3642,10 @@ fresh
 { printf '%s' '{"cells":[]}'; printf '\000'; nb_shape output; } > "$T/nul.ipynb"
 o=$(input "$T/nul.ipynb" | run_hook 2>/dev/null); nb_denied "notebook with a NUL byte before a second document"
 fresh
-{ printf '\377\376'; nb_shape output | sed 's/./&\x00/g'; } > "$T/utf16.ipynb" 2>/dev/null
+# UTF-16LE with a byte order mark, written one byte at a time (od and printf, so it is the same
+# file under BSD and GNU tools). The check after it fails if the fixture holds no NUL byte.
+{ printf '\377\376'; nb_shape output | od -An -v -to1 | tr -s ' \n' '\n\n' | while read -r b; do [ -z "$b" ] || printf "\\$b\\000"; done; } > "$T/utf16.ipynb" 2>/dev/null
+[ "$(LC_ALL=C tr -d '\000' < "$T/utf16.ipynb" | wc -c)" -lt "$(wc -c < "$T/utf16.ipynb")" ] && pass "fixture: the UTF-16 notebook holds NUL bytes" || fail "fixture: the UTF-16 notebook holds no NUL byte"
 o=$(input "$T/utf16.ipynb" | run_hook 2>/dev/null); nb_denied "notebook that is not UTF-8"
 fresh
 o=$(input "$T/gone.ipynb" | run_hook 2>/dev/null); nb_denied "missing notebook"
@@ -3673,5 +3676,6 @@ fresh
 nb_shape output > "$T/plot.ipynb"
 o=$(input "$T/plot.ipynb" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" ] && pass "notebook: CHEAPSHOT_PASSTHROUGH=1 passes it" || fail "notebook with CHEAPSHOT_PASSTHROUGH=1: $o"
+[ ! -s "$FAKE_LOG" ] && pass "notebook: CHEAPSHOT_PASSTHROUGH=1 writes no ledger line" || fail "notebook with CHEAPSHOT_PASSTHROUGH=1 ran the binary: $(cat "$FAKE_LOG")"
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

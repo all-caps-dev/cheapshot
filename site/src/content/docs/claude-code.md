@@ -319,13 +319,16 @@ name typed with a plain space there still finds the screenshot: the hook reads
 the file under the name macOS gave it.
 
 It also checks Jupyter notebooks (`.ipynb`), since Read shows the image
-outputs saved in a notebook as pixels. A notebook with no image output is read
-as usual. One that has any is denied, in every mode, and the system message
-says how many it holds and how to let the agent read it: clear the outputs
+outputs saved in a notebook as pixels. A notebook with no image in it is read
+as usual. One that has any is denied, in every mode. The hook counts every
+image entry, in saved outputs and in images pasted into cells, which is more
+than Read shows today. The system message says how many it found and how to
+let the agent read the notebook: clear the outputs
 (`jupyter nbconvert --clear-output --inplace <notebook>`, or the editor's
-"Clear All Outputs"), or set `CHEAPSHOT_PASSTHROUGH=1` for the session. The
-agent is told neither. A notebook the hook cannot parse as one JSON document is
-denied too. The check uses `jq`, not the binary, and without `jq` a notebook is
+"Clear All Outputs") and take out any pasted image, or set
+`CHEAPSHOT_PASSTHROUGH=1` for the session. Clearing deletes the saved outputs
+from the file, so work on a copy to keep them. The agent is told neither. A
+notebook the hook cannot read as one JSON document is denied too. The check uses `jq`, not the binary, and without `jq` a notebook is
 denied like an image. The notebook is checked and then read in place, so one
 that changes between the check and the Read, such as an editor's autosave, is
 not checked again.

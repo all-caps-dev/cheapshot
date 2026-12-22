@@ -1036,7 +1036,9 @@ failed() {
 }
 
 if [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ]; then
-  note passthrough_env
+  # The ledger records a pass-through of an image or a PDF. A notebook is neither, and most hold
+  # no image at all, so its Read is not a ledger line.
+  [ -n "$nb" ] || note passthrough_env
   exit 0
 fi
 
@@ -1046,7 +1048,8 @@ fi
 # so does a "png" or "jpeg" key (an image output in the older nbformat 3): more than Read shows,
 # never less. None: the Read goes ahead with no decision from the hook, as
 # before, so Claude Code's own permission rules run on the path as given. Any: the Read is
-# denied, and the user is told how to let the agent read the notebook (clear its outputs). The
+# denied, and the user is told how to let the agent read the notebook (clear its outputs and
+# take out pasted images; the count is of image entries of any kind, so the message says so). The
 # Read is never pointed at a copy: an "allow" for a rewritten path would make the permission
 # rules check the copy and not the notebook (the CHE-464 decision for photos, below). A notebook
 # that is not there, is not a regular file (or whose path is not absolute, so it could be taken
@@ -1058,7 +1061,7 @@ fi
 if [ -n "$nb" ]; then
   nb_q=$(jq -rn --arg p "$rpath" '$p | @sh' 2>/dev/null) || nb_q=
   [ -n "$nb_q" ] || nb_q="<the notebook>"
-  nb_fix="To let the agent read it, clear its outputs (in a terminal: jupyter nbconvert --clear-output --inplace $nb_q), or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
+  nb_fix="To let the agent read it, clear its saved outputs and take out any image pasted into a markdown cell, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are. In a terminal, jupyter nbconvert --clear-output --inplace $nb_q clears the outputs: it deletes them from the file, so work on a copy to keep them."
   if [ ! -f "$rpath" ] || [ "${rpath#/}" = "$rpath" ]; then
     if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
       deny "$path does not exist, so there is nothing to read. Check the name." \
@@ -1083,13 +1086,13 @@ if [ -n "$nb" ]; then
         deny "cheapshot could not check $path for image outputs in time, so it was not read. Tell the user." \
              "cheapshot: checking the notebook $path for image outputs took too long; denied the Read. Run it again to retry. $nb_fix"
       else
-        deny "cheapshot could not check $path for image outputs (it is not one JSON document), so it was not read. Tell the user." \
-             "cheapshot: the notebook $path is not one JSON document, so it could not be checked for image outputs; denied the Read. Open it in a notebook editor and save it again, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
+        deny "cheapshot could not check $path for image outputs (it could not be read as one JSON document), so it was not read. Tell the user." \
+             "cheapshot: the notebook $path could not be read as one JSON document, so it could not be checked for image outputs; denied the Read. Check that the file can be read, or open it in a notebook editor and save it again, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
       fi
       exit 0 ;;
   esac
-  deny "$path holds image outputs, which cheapshot keeps out, so it was not read. Tell the user." \
-       "cheapshot: the notebook $path holds $nb_n image output(s), which Read would show as pixels; denied the Read. $nb_fix"
+  deny "$path holds images (saved outputs, or images pasted into cells), which cheapshot keeps out, so it was not read. Tell the user." \
+       "cheapshot: the notebook $path holds $nb_n image(s), in saved outputs or pasted into cells, which Read can show as pixels; denied the Read. $nb_fix"
   exit 0
 fi
 
