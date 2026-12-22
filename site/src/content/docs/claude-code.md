@@ -123,7 +123,7 @@ See [redaction limits](/cheapshot/redaction/#masked-images), including what a sh
 
 `#originals` sends Claude the unredacted image, once, after two prompts you type.
 Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
-It needs plugin 0.3.1 and the cheapshot release after 0.7.2.
+It needs plugin 0.3.1 and cheapshot 0.7.3 or later.
 
 1. After Claude reads an image, type `#originals` and nothing else. Claude gets
    nothing. You see what cheapshot held back in each recent image (up to four,

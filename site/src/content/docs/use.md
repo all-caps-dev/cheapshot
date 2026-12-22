@@ -180,9 +180,8 @@ image is an estimate too: Anthropic says pages are drawn "at dimensions you don'
 control" ([source](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#oversized-image-error)),
 so cheapshot assumes twice the page's size in points, which puts a Letter
 page at 1,496 tokens. If the API renders pages smaller, the real saving is lower.
-`CHEAPSHOT_IMAGE_TIER` does not change PDF figures. This rule is on `main` and
-comes with the release after 0.7.2 (#398); 0.7.2 and earlier count a page as an
-image alone.
+`CHEAPSHOT_IMAGE_TIER` does not change PDF figures. This rule came in
+cheapshot 0.7.3 (#398); 0.7.2 and earlier count a page as an image alone.
 
 ### JSON output
 

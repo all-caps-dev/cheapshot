@@ -14,7 +14,7 @@ node agy-proxy/src/make-launcher.ts "$HOME/.cheapshot/agy-proxy" --agy "$(comman
 
 Copy the **absolute path printed by the command**. It ends in `/agy`. Keep the output directory off PATH and separate from the real CLI. If `agy` is an alias or wrapper, supply the real executable's path to `--agy`. To choose a specific cheapshot executable, add `--cheapshot /path/to/cheapshot`.
 
-T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapshot and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it. That fix landed on `main` on 2026-12-21 and is not in the v0.7.2 tag (#397). **If you made a launcher before then, update the checkout and run the command above again.** Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
+T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapshot and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it. That fix landed on `main` on 2026-12-21 and is in v0.7.3 (#397). **If you made a launcher before then, update the checkout and run the command above again.** Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
 
 ## Connect a client
 
