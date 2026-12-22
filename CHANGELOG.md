@@ -13,6 +13,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
   - A screenshot name typed with a plain space before AM or PM finds the screenshot under the name macOS gave it. If it has no text, the Read is denied with the file's exact name to ask for.
 - CI runs the same tests in less time. The seeded fuzz suites (`CookieChainDifferentialTests`, `MaskDifferentialTests`, `SpacedQuadDifferentialTests`, `RedactorCountInvarianceTests`) share each loop out over up to four cores (`Tests/*/Sharded.swift`): the same seeded cases, each checked once. The hook test scripts in `scripts/check-plugin.sh` and `scripts/check-codex-plugin.sh` run side by side (`scripts/lib-parallel.sh`), since most of their time is fixed waits; a run that fails, or ends without a status, fails the script. `CookieChainMain2B15CBE`, a frozen copy no test has compared against since PR #135, is gone. Tests and CI scripts only.
 
+### Fixed
+
+- Claude Code plugin 0.3.3: the status line script gives cheapshot 2 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
+
 ## 0.7.3 (2026-12-22)
 
 Ships with Claude Code plugin 0.3.1, cheapshot-paste 0.1.3 and Codex plugin 0.1.1. cheapshot-mcp stays at 0.1.8. The plugins, both proxies, the Codex image guard and `scripts/selfcheck` install from this repository, not from Homebrew; entries below that need the 0.7.3 binary say so. Update both: plugin 0.3.1 refuses `cheapshot allow` and `#pixels` with an older binary and says to update; image text and redaction keep working. Plugins first: run `claude plugin marketplace update all-caps-dev`, `claude plugin update cheapshot@all-caps-dev` and `claude plugin update cheapshot-paste@all-caps-dev`, then `brew upgrade all-caps-dev/tap/cheapshot`, then start a new session.
