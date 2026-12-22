@@ -6,8 +6,8 @@
 // Any difference is a loss: a line that moves can split a multi-line secret across a redaction.
 //
 // CHE-933, CHE-934 and CHE-935 add a second order, for the text shown to the model only
-// (`Layout.shownColumns`, `Layout.shown`). Main's layout above it is unchanged and is what every
-// redaction and mask caller reads, so it must still equal main on every page. The shown order
+// (`Layout.shownColumns`, `Layout.shown`). Both orders use placement, spanGroups and group.
+// Redaction and masking must still read main's order on every page. The shown order
 // must hold exactly the lines main renders: none lost, none duplicated, numbered 1...N.
 //
 // Seeded, so a failure reproduces. 5,000 pages by default (a few seconds in debug); 1,000,000 with

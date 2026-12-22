@@ -184,11 +184,10 @@ public enum Layout {
 
     // MARK: - Display order (CHE-933, CHE-934, CHE-935)
     //
-    // Every caller that decides what is a secret or which
-    // pixels to paint uses `sorted`, `columns`, `monospaceRuns`, `render`. Changing that order
-    // changes which lines a cross-line rule sees as neighbours, so a label and its value could part
-    // and leave the value unredacted. The order below is only for the text shown to the model, and
-    // it is applied to lines that were already redacted in main's order (`shown`).
+    // Redaction and masking read columns through sorted. Changing neighbours
+    // can separate a label from its value. Only shown and shownColumns apply
+    // display order after redaction. Both paths share placement, spanGroups
+    // and group, so keep display-only changes out of those helpers.
 
     /// The display order: `columns`, except that the frame is first cut into horizontal bands
     /// (`bands`) and each band is grouped into columns on its own, top to bottom. Where `bands`
@@ -240,6 +239,8 @@ public enum Layout {
         for k in out.indices { out[k].n = k + 1 }
         return out
     }
+
+    // MARK: - Column grouping shared with redaction and masking
 
     /// The lines split by whether their horizontal span is usable: `placed` have a finite left and
     /// right edge, `unplaced` do not. Both lists keep input order.
@@ -318,6 +319,8 @@ public enum Layout {
         buckets[buckets.count - 1].append(contentsOf: riders)
         return buckets.map { readingOrder($0, in: lines) }
     }
+
+    // MARK: - Display bands
 
     /// The placed lines cut into horizontal bands, top to bottom, each band's indices ascending;
     /// nil when the frame is one band, or when cutting it would not change how any part of it
