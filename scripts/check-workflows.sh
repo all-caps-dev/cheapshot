@@ -181,7 +181,8 @@ ruby -ryaml -e '
   suites = []
   jobs.each do |name, j|
     bad << "#{name}: must not be a matrix (a skipped matrix job reports under the unexpanded name)" if j.key?("strategy")
-    bad << "#{name}: must need the changes job" unless j["needs"] == "changes"
+    expected = %w[test-slow-banding test-slow-redact].include?(name) ? %w[changes checks] : "changes"
+    bad << "#{name}: expected needs #{expected.inspect}" unless j["needs"] == expected
     bad << "#{name}: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
     bad << "#{name}: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
     t = j["timeout-minutes"]

@@ -168,8 +168,13 @@ jobs:
   #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
   #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
   #   branch here, not only main.
+  # Give core, portable and mask first use of the three self-hosted slots.
+  # Banding and large-page redaction would contend with core for one Vision
+  # lock. Queue those two after the short Ubuntu checks job, which usually
+  # finishes after changes. This is a head start, not an ordering guarantee.
+  # The explicit !cancelled() gate still runs them when checks fails.
   test-slow-banding:
-    needs: changes
+    needs: [changes, checks]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -210,7 +215,7 @@ jobs:
   # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
   # pushed test-core toward its 60-minute limit.
   test-slow-redact:
-    needs: changes
+    needs: [changes, checks]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
