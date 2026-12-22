@@ -608,18 +608,23 @@ public enum Layout {
             runs.append(first.i..<end)
         }
 
+        var minimum = CGFloat.infinity, maximum: CGFloat = 0
         for (i, line) in lines.enumerated() {
             guard let cell = vote(line) else { continue }             // no evidence: may join, does not vote
             let e = edges(line.bbox)                                  // not minX/maxX: CHE-140
-            let v = (i: i, cell: cell, lo: e.lo, hi: e.hi)
-            if voters.isEmpty {
-                voters = [v]                                          // a run starts at its first voter
-            } else if isTight(voters.map(\.cell) + [cell]) {
-                voters.append(v)
-            } else {
+            minimum = min(minimum, cell)
+            maximum = max(maximum, cell)
+            // The median is at least the minimum, so this quotient bounds the
+            // spread from above. Only accept on that bound. Near the cutoff,
+            // or for zero and infinite widths, use the original median test.
+            let tight = minimum > 0 && maximum.isFinite && (maximum - minimum) / minimum <= monospaceTolerance
+            if !voters.isEmpty && !tight && !isTight(voters.map(\.cell) + [cell]) {
                 emit(voters[...], upTo: i)
-                voters = [v]
+                voters.removeAll(keepingCapacity: true)
+                minimum = cell
+                maximum = cell
             }
+            voters.append((i, cell, e.lo, e.hi))
         }
         emit(voters[...], upTo: lines.count)
         return runs

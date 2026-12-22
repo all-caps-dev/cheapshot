@@ -27,6 +27,24 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Layout.text(r), "```\ndef main():\n    x = compute()\n    return x\nprint(main())\n```")
     }
 
+    func testRunBoundsMatchFrozenMedianScan() {
+        // A spread of 0.301 fails against 10 but passes against 10.2.
+        // Exercise both median verdicts, a split and restart, and non-finite votes.
+        let widths: [[CGFloat]] = [
+            [10, 10.2, 10.301], [10, 10, 10.301, 10.4, 10.4],
+            [10, 10.1, 10.2, 20, 20.1, 20.2, 10, 10, 10],
+            [.infinity, .infinity, 8, 8, 8, .infinity],
+            (0..<512).map { 8 + CGFloat(($0 * 97) % 101) / 1000 }
+        ]
+        for series in widths {
+            let lines = series.enumerated().map { i, width in
+                OCRLine(text: "line", bbox: CGRect(x: 0, y: i * 16, width: 40, height: 16),
+                        confidence: 1, cellWidth: width)
+            }
+            XCTAssertEqual(Layout.monospaceRuns(lines), LayoutMainCE8487D.monospaceRuns(lines))
+        }
+    }
+
     func testProportionalLinesAreNotFencedOrIndented() {
         // Widths vary far more than 8% per character.
         let lines = [
