@@ -260,18 +260,23 @@ expect fail "a module given without a floor" "$rs OCRBandingTests CheapshotPorta
 parallel_fixture() {
   ( . scripts/lib-test-floors.sh; floors_list "scripts/test-floors/$1" ) | awk -v named="$2" -v mode="$3" '
     function report(s, m) {
+      print "Test Suite \047Selected tests\047 started at 00:00"
       print "Test Suite \047" s "\047 started at 00:00"
       print "Test Case \047" s "." m "\047 started at 00:00"
       print "Test Case \047" s "." m "\047 passed (0.001 seconds)"
       print "Test Suite \047" s "\047 passed at 00:01"
-      if (m == "test1" && mode == "skip") print "  Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.1 seconds"
-      else if (m != "test1" || mode != "partial") print "  Executed 1 test, with 0 failures (0 unexpected) in 0.1 seconds"
+      skipped = (m == "test1" && mode == "skip") ? "1 test skipped and " : ""
+      summary = "\t Executed 1 test, with " skipped "0 failures (0 unexpected) in 0.001 (0.001) seconds"
+      if (m != "test1" || mode != "partial") print summary
+      print "Test Suite \047Selected tests\047 passed at 00:01"
+      print summary
     }
     { for (i = 1; i <= $2; i++) report($1, "test" i)
       if (mode == "repeat") report($1, "test1") }
     END { split(named, parts, /[.]/); if (mode != "missing") report(parts[1], parts[2]) }
   ' >"$stub/log"
 }
+printf '#!/bin/sh\necho Linux\n' >"$stub/uname"
 for group in redaction redact-portable; do
   script=$r; named=GoldenTests.testGoldenCases
   if [ "$group" = redact-portable ]; then script=$p; named=RedactOutcomeTests.testNoWritableOutcomeWithoutAllThreeGates; fi
@@ -279,6 +284,10 @@ for group in redaction redact-portable; do
     parallel_fixture "$group" "$named" "$mode"
     want=fail; [ "$mode" != repeat ] || want=pass
     expect "$want" "parallel $group $mode" "$script --parallel-log $stub/log"
+    case $mode in
+      skip|partial) grep -q 'suites under their floor' "$stub/out" || { echo "FAIL: $mode did not fail a floor"; fail=1; } ;;
+      missing) grep -q 'no completed parallel report' "$stub/out" || { echo "FAIL: missing named report not caught"; fail=1; } ;;
+    esac
     if [ "$mode" = repeat ]; then
       if grep '^::warning::' "$stub/out" | grep -v "^::warning::${named%%.*} "; then
         echo "FAIL: repeated methods counted twice"; fail=1
@@ -288,6 +297,7 @@ for group in redaction redact-portable; do
     fi
   done
 done
+printf '#!/bin/sh\necho Darwin\n' >"$stub/uname"
 
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
 make_log redaction "$golden" none

@@ -44,6 +44,7 @@ floors_filter() {
 
 # Both Linux gates need the set of completed methods, including their named
 # sentinel. Serial XCTest summary counts remain the authority on other paths.
+# Sets executed to the unique pass count and parallel_cases for suite_count.
 parallel_cases=
 read_parallel_log() {
   parallel_cases=$(awk '
@@ -90,6 +91,7 @@ read_parallel_log() {
 # skipped test as executed, so a suite whose tests XCTSkip would otherwise meet its floor without
 # running. 0 when the suite never ran. XCTest prints the same lines on macOS, Linux and Windows.
 suite_count() {
+  # A successful parallel parse always contains at least the named method.
   if [ -n "$parallel_cases" ]; then
     printf '%s\n' "$parallel_cases" | awk -F '[.]' -v name="$1" '$1 == name { n++ } END {print n+0}'
     return

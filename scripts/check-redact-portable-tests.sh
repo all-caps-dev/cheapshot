@@ -13,6 +13,7 @@
 #
 # Usage: scripts/check-redact-portable-tests.sh [filter]
 #        scripts/check-redact-portable-tests.sh --log <file>
+#        scripts/check-redact-portable-tests.sh --parallel-log <file>
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 # --log runs no tests: it checks the floors and the three-gate test against <file>, the saved
 # output of a swift test run that already ran these suites. macOS test-portable passes the log of its
@@ -27,7 +28,7 @@ cd "$(dirname "$0")/.." || exit 1
 from_log=
 if [ "${1:-}" = --log ]; then
   from_log="${2:-}"
-  [ -n "$from_log" ] || { echo "usage: $0 --log <file>"; exit 2; }
+  [ -n "$from_log" ] || { echo "usage: $0 (--log|--parallel-log) <file>"; exit 2; }
   [ -s "$from_log" ] || { echo "FAIL: no swift test log at $from_log"; exit 1; }
 fi
 . scripts/lib-test-floors.sh

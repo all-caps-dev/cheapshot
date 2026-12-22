@@ -15,10 +15,11 @@
 #
 # Usage: scripts/check-redaction-tests.sh [filter]
 #        scripts/check-redaction-tests.sh --log <file>
+#        scripts/check-redaction-tests.sh --parallel-log <file>
 # The filter argument exists only to prove the guard: a filter that matches nothing must fail.
 # It runs as one batch, with no swift test list.
 # --log runs no tests: it checks the floors and the golden cases against <file>, the saved output
-# of a swift test run that already ran these suites. linux-portable passes the log of its Portable
+# of a swift test run that already ran these suites. linux-portable uses --parallel-log on its Portable
 # tests step, so the suites run once there, not twice (the second pass cost about 12 minutes). A
 # missing or empty log fails, and so does a failure line in it, as in check-redact-portable-tests.sh.
 # --parallel-log is for Linux SwiftPM --parallel --verbose, one report per method.
@@ -30,7 +31,7 @@ cd "$(dirname "$0")/.." || exit 1
 from_log=
 if [ "${1:-}" = --log ]; then
   from_log="${2:-}"
-  [ -n "$from_log" ] || { echo "usage: $0 --log <file>"; exit 2; }
+  [ -n "$from_log" ] || { echo "usage: $0 (--log|--parallel-log) <file>"; exit 2; }
   [ -s "$from_log" ] || { echo "FAIL: no swift test log at $from_log"; exit 1; }
 fi
 . scripts/lib-test-floors.sh
