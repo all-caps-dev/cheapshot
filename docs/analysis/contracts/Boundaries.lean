@@ -54,7 +54,7 @@ namespace Boundaries
 def repair (needsLF : Bool) : List Nat := if needsLF then [10] else []
 
 -- Two writers sampled the same old tail, each then wrote a complete batch.
--- Removing the possible extra LF between the batches gives the serial bytes.
+-- The byte sequence shows where a redundant LF can occur between batches.
 theorem staleTail (prior : List Nat) (needsLF : Bool)
     (a b : List (List Nat)) (last : List Nat) :
     prior ++ repair needsLF ++ encode (a ++ [last]) ++ repair needsLF ++ encode b =
@@ -62,6 +62,16 @@ theorem staleTail (prior : List Nat) (needsLF : Bool)
       (if needsLF then [10] else []) ++ encode b := by
   rw [trailingNewline]
   simp [repair, List.append_assoc]
+
+-- With a complete first write, the serial second batch never needs repair.
+-- A writer using the stale sample inserts exactly one extra LF if it was needed.
+theorem staleVsSerial (prior : List Nat) (needsLF : Bool)
+    (a b : List (List Nat)) (last : List Nat) :
+    let first := prior ++ repair needsLF ++ encode (a ++ [last])
+    let second := encode b
+    first ++ repair needsLF ++ second =
+      if needsLF then first ++ [10] ++ second else first ++ second := by
+  cases needsLF <;> simp [repair]
 
 -- A short write can leave a complete line and a fragment despite reporting failure.
 theorem shortWrite :
