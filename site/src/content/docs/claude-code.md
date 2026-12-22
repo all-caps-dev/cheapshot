@@ -316,7 +316,8 @@ on purpose: Read shows it as XML text.
 
 macOS puts a narrow no-break space before AM or PM in a screenshot's name. A
 name typed with a plain space there still finds the screenshot: the hook reads
-the file under the name macOS gave it.
+the file under the name macOS gave it. If that screenshot has no text in it,
+the Read is denied and the message gives the file's exact name to ask for.
 
 It also checks Jupyter notebooks (`.ipynb`), since Read shows the image
 outputs saved in a notebook as pixels. A notebook with no image in it is read

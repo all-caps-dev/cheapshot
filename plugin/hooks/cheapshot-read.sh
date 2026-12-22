@@ -359,8 +359,10 @@ case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
 # typed by hand or by a model usually has a plain space there. When the name as given is not on
 # disk and that one other spelling is, the hook takes that file as the one asked for: it is read
 # and redacted like any image, and an allow entry is matched by its real name. Any other image
-# name that is not there is denied in failed().
+# name that is not there is denied in failed(). The Read itself still holds the name as given, so
+# $nf_swapped marks the case for the one image reply that passes with no decision (no text, below).
 nnbsp=$(printf '\342\200\257')
+nf_swapped=
 if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
   nf_stem=${path%??????}
   nf_tail=${path#"$nf_stem"}
@@ -374,7 +376,7 @@ if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
   esac
   if [ -n "$nf_alt" ]; then
     case "$nf_alt" in /*) nf_r="$nf_alt" ;; *) nf_r="${cwd:-$PWD}/$nf_alt" ;; esac
-    if [ -e "$nf_r" ] || [ -L "$nf_r" ]; then path="$nf_alt"; rpath="$nf_r"; fi
+    if [ -e "$nf_r" ] || [ -L "$nf_r" ]; then path="$nf_alt"; rpath="$nf_r"; nf_swapped=1; fi
   fi
 fi
 # CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer) is never
@@ -1949,6 +1951,16 @@ if [ -z "$text" ]; then
     exit 0
   fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
+    # PR #407 review: this pass makes no decision, so the Read opens the name it was given. When
+    # the hook took the file from the name's other spelling (the screenshot rename above), that is
+    # not the name of the file it checked, and a file put under the given name in between would be
+    # read unchecked. Every other reply for an image denies the Read or points it at a checked
+    # file. This one is denied and names the file, so the next Read asks for it by its own name.
+    if [ -n "$nf_swapped" ]; then
+      deny "cheapshot found no text in $path, but this Read asked for it under another spelling of its name (a plain space or a narrow no-break space before AM or PM), so it was not passed on. Read it again with the name exactly as written here." \
+           "cheapshot: no text in $path, but the Read asked for it under another spelling of its name (a plain space or a narrow no-break space before AM or PM). Passing it on would let the Read open the name as typed, not the file that was checked, so the Read was denied. The agent can ask again with the file's exact name."
+      exit 0
+    fi
     note no_text
     echo "cheapshot: no text in $path, reading it as pixels." >&2
     exit 0

@@ -3535,6 +3535,22 @@ fresh
 : > "$T/Shot 1.00.00 PM.png"; : > "$T/Shot 1.00.00${nn}PM.png"
 o=$(input "$T/Shot 1.00.00 PM.png" | run_hook 2>/dev/null)
 grep -qF -- "$T/Shot 1.00.00 PM.png" "$FAKE_LOG" && ! grep -qF -- "$T/Shot 1.00.00${nn}PM.png" "$FAKE_LOG" && pass "both spellings on disk: the name as given is read" || fail "both spellings on disk: argv $(cat "$FAKE_LOG")"
+# PR #407 review: the other spelling with no text. A pass with no decision would let the Read open
+# the name as typed, which is not the file that was checked, so it is denied and names the file.
+# The same file asked for by its own name passes as before.
+fresh
+: > "$T/Shot 6.00.00${nn}PM.png"
+o=$(input "$T/Shot 6.00.00 PM.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+denied "other spelling on disk, no text"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+  *"$T/Shot 6.00.00${nn}PM.png"*"another spelling"*) pass "other spelling on disk, no text: the file's own name is given" ;;
+  *) fail "other spelling on disk, no text: $o" ;;
+esac
+grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "other spelling on disk, no text: recorded as a pass-through: $(cat "$FAKE_LOG")" || pass "other spelling on disk, no text: not recorded as a pass-through"
+fresh
+: > "$T/Shot 6.00.00${nn}PM.png"
+o=$(input "$T/Shot 6.00.00${nn}PM.png" | FAKE_RAW="$(ocr_result '"empty"' false '' false)" run_hook 2>/dev/null)
+[ -z "$o" ] && pass "own name, no text: passes with no decision, as before" || fail "own name, no text: $o"
 # Neither spelling there: denied, like any missing image. Only AM or PM before .png counts: a
 # .jpg beside its other spelling is a missing image too.
 fresh

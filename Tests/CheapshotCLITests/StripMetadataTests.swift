@@ -240,7 +240,9 @@ final class StripMetadataTests: XCTestCase {
     /// CHE-464 (Neon N1-4): the lists are checked against the system, not only against a literal.
     /// Every extension of a type ImageIO on this Mac decodes and that conforms to public.image
     /// (svg and pdf aside) must be in `allow`'s list, and the Read hook's two lists (its `case`
-    /// and its missing-jq pattern) must name exactly that list, plus pdf in the `case`. A newer
+    /// and its missing-jq pattern) must name exactly that list, plus pdf in the `case` and ipynb
+    /// in both. A notebook is not an image, so `allow` makes no stripped copy of one and it stays
+    /// out of `strippedExtensions`; the hook gates it for the images its outputs can hold. A newer
     /// macOS that decodes a new type fails here until the type is added to all three.
     func testStrippedExtensionsCoverImageIOAndMatchTheReadHook() throws {
         var imageIO = Set<String>()
@@ -264,7 +266,7 @@ final class StripMetadataTests: XCTestCase {
             guard arm.hasSuffix(") ;;") else { continue }
             gated.formUnion(arm.dropLast(4).split(separator: "|").map(String.init))
         }
-        XCTAssertEqual(gated, CLI.strippedExtensions.union(["pdf"]), "hook case vs strippedExtensions")
+        XCTAssertEqual(gated, CLI.strippedExtensions.union(["pdf", "ipynb"]), "hook case vs strippedExtensions")
         // The missing-jq path: raw_kind's `case "$rk_e" in` block, whose img arms are the gated names.
         let rkBody = try XCTUnwrap(hook.components(separatedBy: "case \"$rk_e\" in\n").dropFirst().first?
             .components(separatedBy: "      ''|pdf) ;;").first, "raw_kind case block not found")
@@ -274,7 +276,8 @@ final class StripMetadataTests: XCTestCase {
             guard arm.hasSuffix(") echo img; return ;;") else { continue }
             rawGated.formUnion(arm.dropLast(") echo img; return ;;".count).split(separator: "|").map(String.init))
         }
-        XCTAssertEqual(rawGated, CLI.strippedExtensions, "missing-jq pattern vs strippedExtensions")
+        XCTAssertEqual(rawGated, CLI.strippedExtensions.union(["ipynb"]), "missing-jq pattern vs strippedExtensions")
+        XCTAssertFalse(CLI.strippedExtensions.contains("ipynb"), "allow must not treat a notebook as an image")
     }
 
     /// NOV-117 review: the copy is unredacted pixels, so it is 0600 in a 0700 folder, a stale
