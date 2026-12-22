@@ -40,7 +40,7 @@ printf '#!/bin/sh\necho $$ > "%s/pid"\nexec sleep 20\n' "$slow" > "$slow/cheapsh
 t0=$(date +%s)
 out=$(printf '{}' | PATH="$slow:$PATH" sh "$script" 2>&1); code=$?
 el=$(($(date +%s) - t0))
-[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -lt 10 ] && pass "stuck binary prints nothing, in ${el}s" || fail "stuck binary (code=$code after ${el}s out='$out')"
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -le 4 ] && pass "stuck binary prints nothing, in ${el}s" || fail "stuck binary (code=$code after ${el}s out='$out')"
 pid=$(cat "$slow/pid" 2>/dev/null)
 if [ -z "$pid" ]; then fail "stuck binary: it never ran"
 elif kill -0 "$pid" 2>/dev/null; then fail "stuck binary: still running"; kill "$pid"

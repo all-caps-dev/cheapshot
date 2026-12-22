@@ -13,9 +13,9 @@ on:
             'scripts/contrast-ratio.sh', 'docs/site-colors.txt', 'docs/research/**']
   workflow_dispatch:
 
-# Deploying runs share one group, so they go one at a time and an older push cannot deploy over a
-# newer one. A run in progress finishes; a waiting one gives way to the newest. Each pull request
-# has its own group, where a new push cancels the old check.
+# Deploying runs share one group, so two pushes never deploy at once: a run in progress finishes
+# and a waiting one gives way to the newest. Rerunning an old run by hand still deploys that old
+# commit. Each pull request has its own group, where a new push cancels the old check.
 concurrency:
   group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

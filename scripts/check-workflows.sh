@@ -83,7 +83,7 @@ ruby -ryaml -e '
   pr = "github.event_name == \x27pull_request\x27"
   bad << "deploys must share one concurrency group" unless y.dig("concurrency", "group") == "pages-${{ #{pr} && github.ref || \x27deploy\x27 }}"
   bad << "a running deploy must not be cancelled" unless y.dig("concurrency", "cancel-in-progress") == "${{ #{pr} }}"
-  bad << "pull requests must not get Pages write rights" unless y["permissions"] == { "contents" => "read" }
+  bad << "pull requests must not get Pages write rights" unless y["permissions"] == { "contents" => "read" } && !y.dig("jobs", "check").key?("permissions")
   abort("pages.yml: " + bad.join("; ")) unless bad.empty?
 ' $p
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
