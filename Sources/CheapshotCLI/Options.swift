@@ -63,7 +63,7 @@ public struct Options: Equatable {
     public var redeemSHA256 = false
     public var pages: ClosedRange<Int>? = nil
     /// With --text: the image or PDF the text came from. The run then writes one ledger line with
-    /// what that file would have cost as images, from its sizes alone (``Pipeline/imageCost(ofPath:pages:)``).
+    /// what that file would have cost to send, with no render or OCR (``Pipeline/imageCost(ofPath:pages:)``).
     public var costOf: String? = nil
 
     public init(command: Command) { self.command = command }

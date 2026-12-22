@@ -264,7 +264,8 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(r.report.counts, ["BANK_ACCT": 1, "EMAIL": 1])
         XCTAssertEqual(r.document.pages.first?.lines.first?.text, "acct [BANK_ACCT] on page one", "page lines are redacted")
         XCTAssertFalse(r.document.pages.flatMap(\.lines).contains { $0.text.contains(Self.fakeMail) })
-        XCTAssertEqual(r.imageTokens, 2 * Tokens.image(width: 1224, height: 1584))
+        XCTAssertEqual(r.imageTokens, Tokens.pdfPage(width: 1224, height: 1584, text: "acct 12345678 on page one")
+                                      + Tokens.pdfPage(width: 1224, height: 1584, text: "page two mails \(Self.fakeMail) now"))
         XCTAssertEqual(r.textTokens, Tokens.text(r.text))
     }
 

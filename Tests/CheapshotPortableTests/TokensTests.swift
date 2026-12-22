@@ -93,6 +93,14 @@ final class TokensTests: XCTestCase {
         XCTAssertEqual(Tokens.image(width: 1224, height: 1584, tier: .standard), 1496)
     }
 
+    // A PDF page: the standard-tier image on every model, plus the page's extracted text.
+    func testPDFPageIsStandardTierImagePlusText() {
+        // A Letter page at 2x is 1496 at the standard tier, 2508 at the high one.
+        XCTAssertEqual(Tokens.pdfPage(width: 1224, height: 1584, text: "12345678"), 1496 + 2)
+        XCTAssertEqual(Tokens.pdfPage(width: 1224, height: 1584, text: nil), 1496, "no text layer adds nothing")
+        XCTAssertEqual(Tokens.pdfPage(width: 1224, height: 1584, text: " \n"), 1496, "a blank layer adds nothing")
+    }
+
     func testHugeSizesDoNotTrap() {
         XCTAssertEqual(Tokens.image(width: Int.max, height: 100, tier: .high), 92)
         XCTAssertEqual(Tokens.image(width: 100, height: Int.max, tier: .standard), 56)

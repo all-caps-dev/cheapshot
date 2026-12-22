@@ -677,10 +677,10 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(text.contains("acct [BANK_ACCT]"), text)
         let firstLine = try XCTUnwrap((pages[0]["lines"] as? [[String: Any]])?.first)
         XCTAssertEqual(firstLine["text"] as? String, "acct [BANK_ACCT] on page one", "lines are redacted too")
-        // A 612x792 point page renders at 2x, 1224x1584: inside the high tier's limits, so
-        // 44 x 57 = 2508 tokens per page, 5016 for the two.
-        XCTAssertEqual(Tokens.image(width: 1224, height: 1584, tier: .high), 2508)
-        XCTAssertEqual((results[0]["image_tokens"] as? Int), 2 * Tokens.image(width: 1224, height: 1584))
+        // A 612x792 point page is 1224x1584 at 2x: 1496 tokens at the standard tier, which every
+        // PDF page is billed at, plus the page's own (unredacted) text.
+        XCTAssertEqual((results[0]["image_tokens"] as? Int), 2 * 1496 + Tokens.text("acct 12345678 on page one")
+                                                             + Tokens.text("page two has enough text to count"))
     }
 
     /// A page whose words are an image under an invisible garbage text layer, as in the papers
@@ -782,7 +782,8 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(entries[1]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["inputs"] as? Int, 1)
         XCTAssertEqual(entries[2]["image_tokens"] as? Int, 32, "the image line carries only the PNG")
-        XCTAssertEqual(entries[1]["image_tokens"] as? Int, Tokens.image(width: 1224, height: 1584))
+        XCTAssertEqual(entries[1]["image_tokens"] as? Int,
+                       Tokens.pdfPage(width: 1224, height: 1584, text: "a page with plenty of readable text on it"))
     }
 
     /// Output.json used to swallow a serialization failure and print `{}` with exit 0, and a

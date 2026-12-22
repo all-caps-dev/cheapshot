@@ -1,5 +1,5 @@
 // Swift. `cheapshot --text --cost-of <image|pdf>`: a --text run that names the file its text came
-// from writes one ledger line pricing that file from its sizes alone (no render, no OCR), and
+// from writes one ledger line pricing that file with no render and no OCR, and
 // `--via auto_ocr` counts as a real saving. Every fixture is generated here; no user files.
 import XCTest
 import CoreGraphics
@@ -55,7 +55,7 @@ final class TextCostOfTests: XCTestCase {
         for var box in boxes {
             let info = [kCGPDFContextMediaBox as String: Data(bytes: &box, count: MemoryLayout<CGRect>.size)] as CFDictionary
             ctx.beginPDFPage(info)
-            let attr = NSAttributedString(string: "a page with plenty of readable text on it",
+            let attr = NSAttributedString(string: pageText,
                                           attributes: [kCTFontAttributeName as NSAttributedString.Key: font])
             ctx.textPosition = CGPoint(x: 20, y: 20)
             CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
@@ -84,10 +84,16 @@ final class TextCostOfTests: XCTestCase {
                       CGRect(x: 0, y: 0, width: 842, height: 595),
                       CGRect(x: 0, y: 0, width: 300, height: 300)]
 
-    /// The per-page sum from the same helper the binary uses.
-    func expectedPDFTokens(_ url: URL, range: ClosedRange<Int>? = nil) throws -> Int {
-        try PDFSource.renderedPageSizes(of: url, range: range).reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
+    /// The line `makePDF` draws on every page, which is also each page's whole text layer.
+    let pageText = "a page with plenty of readable text on it"
+
+    /// One `makePDF` page's cost: its image at the standard tier plus its text.
+    func pageCost(_ width: Int, _ height: Int) -> Int {
+        Tokens.image(width: width, height: height, tier: .standard) + Tokens.text(pageText)
     }
+
+    /// What `threeBoxes` costs. Letter at 2x is 1224 x 1584, A4 landscape 1684 x 1190, the square 600 x 600.
+    var threeBoxesCost: Int { pageCost(1224, 1584) + pageCost(1684, 1190) + pageCost(600, 600) }
 
     // MARK: - Options
 
@@ -149,10 +155,7 @@ final class TextCostOfTests: XCTestCase {
         let e = try XCTUnwrap(entries.first)
         XCTAssertEqual(e["mode"] as? String, "pdf")
         XCTAssertEqual(e["inputs"] as? Int, 1)
-        let expected = try expectedPDFTokens(pdf)
-        // Letter at 2x is 1224 x 1584, A4 landscape 1684 x 1190, the square 600 x 600.
-        XCTAssertEqual(expected, Tokens.image(width: 1224, height: 1584) + Tokens.image(width: 1684, height: 1190)
-                                 + Tokens.image(width: 600, height: 600))
+        let expected = threeBoxesCost
         XCTAssertEqual(e["image_tokens"] as? Int, expected)
         XCTAssertEqual(e["text_tokens"] as? Int, Tokens.text(printed(r.out)))
         XCTAssertEqual(e["redactions"] as? Int, 1)
@@ -166,8 +169,7 @@ final class TextCostOfTests: XCTestCase {
         let r = await run(["--text", "-", "--cost-of", pdf.path, "--pages", "2-3"])
         XCTAssertEqual(r.code, 0, r.err)
         let e = try XCTUnwrap(try ledgerEntries().first)
-        XCTAssertEqual(e["image_tokens"] as? Int, try expectedPDFTokens(pdf, range: 2...3))
-        XCTAssertEqual(e["image_tokens"] as? Int, Tokens.image(width: 1684, height: 1190) + Tokens.image(width: 600, height: 600))
+        XCTAssertEqual(e["image_tokens"] as? Int, pageCost(1684, 1190) + pageCost(600, 600))
     }
 
     func testImageCostWritesOneImageLine() async throws {
@@ -277,7 +279,7 @@ final class TextCostOfTests: XCTestCase {
         let r = await run(["--text", "-", "--cost-of", pdf.path, "--json"])
         XCTAssertEqual(r.code, 0, r.err)
         let j = try json(r.out)
-        let expected = try expectedPDFTokens(pdf)
+        let expected = threeBoxesCost
         XCTAssertEqual(j["image_tokens"] as? Int, expected)
         let entry = try XCTUnwrap((j["results"] as? [[String: Any]])?.first)
         XCTAssertEqual(entry["image_tokens"] as? Int, expected)
@@ -360,7 +362,7 @@ final class TextCostOfTests: XCTestCase {
         XCTAssertFalse(s.err.contains("image tokens ->"), "no savings line for empty text: \(s.err)")
         let q = await run(["--text", "-", "--cost-of", pdf.path, "--no-ledger", "--stats"], stdin: "")
         XCTAssertEqual(q.code, 0, q.err)
-        XCTAssertTrue(q.err.contains("cheapshot: 1 pdf(s)  \(try expectedPDFTokens(pdf)) image tokens -> \(Tokens.text("")) text tokens"), q.err)
+        XCTAssertTrue(q.err.contains("cheapshot: 1 pdf(s)  \(threeBoxesCost) image tokens -> \(Tokens.text("")) text tokens"), q.err)
         XCTAssertFalse(q.err.contains("warning"), q.err)
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
     }
@@ -396,7 +398,7 @@ final class TextCostOfTests: XCTestCase {
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertTrue(r.out.contains("[EMAIL]"), r.out)
         let e = try XCTUnwrap(try ledgerEntries().first)
-        XCTAssertEqual(e["image_tokens"] as? Int, try expectedPDFTokens(pdf))
+        XCTAssertEqual(e["image_tokens"] as? Int, threeBoxesCost)
         XCTAssertEqual(e["text_tokens"] as? Int, Tokens.text(printed(r.out)))
         XCTAssertEqual(e["via"] as? String, "auto_ocr")
     }

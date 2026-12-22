@@ -25,7 +25,8 @@ If `$CHEAPSHOT_HOME` is set and not empty, the file is
 run (zero tokens, `inputs` is the number of copies written), and `passthrough`
 (below). A run that mixes PDFs
 and screenshots writes one line per kind. They are kept apart because the PDF
-number is an estimate of what reading the pages as images would have cost, not a
+number is an estimate of what sending the pages as a PDF would have cost (each
+page's image plus its extracted text, both counted in `image_tokens`), not a
 measured saving, and mixing the two would quietly inflate the total.
 
 `redactions` is the number of hits for the run, across every rule. A new
@@ -115,10 +116,9 @@ pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
 ```
 
 - **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
-  costs as an image at the size a PDF read renders it (2x the media box, quarter-turned pages
-  swapped). `--pages N|N-M` prices only those pages. No page is rendered or OCR'd, so a
-  97-page file is priced in a fraction of a second, not minutes (the whole
-  `pdftotext | cheapshot --text - --cost-of` pipe took about 0.6 s on one).
+  costs to send: its image, at most 1,568 tokens on every model, plus the text in the PDF's own
+  text layer (see [Output](/cheapshot/use/#output)). `--pages N|N-M` prices only those pages. No
+  page is rendered or OCR'd, so a 15-page paper is priced in under half a second.
 - **Image** (`mode` `image`, `inputs` 1): `image_tokens` is what the image costs at its upright
   pixel size, read from the file's metadata.
 - `text_tokens` is the estimate every run uses, about four characters per token, of the exact
@@ -129,7 +129,7 @@ The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF,
 is an image, a text name (a `.md`) is refused, and any other name (no type, a `.docx`) is
 offered to the image decoder, as a file read offers it, and refused when the decoder finds no
 image size. `--stats` adds the savings line a file read prints
-(`cheapshot: 1 pdf(s)  245701 image tokens -> 111327 text tokens  (saved 134374, 54%)`) after the
+(`cheapshot: 1 pdf(s)  32311 image tokens -> 9957 text tokens  (saved 22354, 69%)`) after the
 usual `--text` line, from the same numbers; `--json` puts the cost in `image_tokens`.
 `--no-ledger`, `--via`, `--session`, `--raw` and a rules file that switches rules off mark the
 line as they do any other.
@@ -301,7 +301,8 @@ TSV lines that do not parse are skipped and counted in the output.
 
 ## PDF savings are estimates
 
-For a PDF, the ledger counts what an agent would have paid to read each page as
-an image, based on the rendered pixel size of the page. Nobody actually sent
-those images, so treat the PDF total as an estimate of avoided cost rather than
+For a PDF, the ledger counts what an agent would have paid to be sent the pages:
+each page's image, from its size, plus its extracted text. Lines written before
+this rule priced a page as an image alone and stay as they were recorded. Nobody
+actually sent those pages, so treat the PDF total as an estimate of avoided cost rather than
 a measurement of tokens saved. Image and video totals come from real frames.

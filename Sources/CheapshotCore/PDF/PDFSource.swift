@@ -15,7 +15,7 @@ public struct PDFPageResult {
     public var n: Int
     public var lane: PDFLane
     public var lines: [RenderedLine]
-    public var width: Int      // rendered pixel size at 2x, what an agent would pay for
+    public var width: Int      // rendered pixel size at 2x
     public var height: Int
     /// The page's checked OCR pass (`OCR.recognizeLayoutChecked`, CHE-41), which both lanes are
     /// judged by: "empty" when that pass read no lines, even after its retry. On a text-lane page
@@ -27,6 +27,10 @@ public struct PDFPageResult {
     public var retried = false
     /// The kept pass still left the fast probe's text unread (`OCR.CheckedLayout.thin`).
     public var thin = false
+    /// What sending this page as a PDF would cost: `Tokens.pdfPage` of its size and its own text
+    /// layer, whichever lane it took (the API sends the layer either way). 0 only on a page built
+    /// by hand. A count, never the layer's text, which is not redacted.
+    public var costTokens = 0
 }
 
 public struct PDFDocumentResult {
@@ -98,7 +102,7 @@ public enum PDFSource {
     }
 
     /// Opens a PDF for reading and checks the page range: the one set of refusals that both the
-    /// read (`pages(of:...)`) and the size-only cost (`renderedPageSizes(of:range:)`) give, with
+    /// read (`pages(of:...)`) and the cost alone (`costTokens(of:range:)`) give, with
     /// the same messages. `range` nil means every page.
     static func openChecked(_ url: URL, range: ClosedRange<Int>?) throws -> (PDFDocument, ClosedRange<Int>) {
         guard let doc = PDFDocument(url: url) else { throw Failure(message: "cannot open PDF \(url.path)") }
@@ -117,23 +121,23 @@ public enum PDFSource {
         return (doc, r)
     }
 
-    /// Each chosen page's size in rendered pixels: the size a read renders the page at and bills
-    /// it for (``pixelSize(_:)`` at ``renderScale``), from the media box alone. Nothing is rendered
-    /// or OCR'd, so a 97-page document costs milliseconds, not minutes. `cheapshot --text
-    /// --cost-of` sums ``Tokens/image(width:height:)`` over these. The refusals match the read's:
+    /// What sending the chosen pages as a PDF would cost: the sum of the same per-page figure a
+    /// read bills (``PDFPageResult/costTokens``), from each page's media box and text layer.
+    /// Nothing is rendered or OCR'd, so a long document takes well under a second, not minutes.
+    /// `cheapshot --text --cost-of` records it. The refusals match the read's:
     /// a locked or empty document, a range outside the document, and a page with no usable size
     /// (an invalid or absurd media box) all throw, so a cost is never given for a page a read
     /// would refuse.
-    public static func renderedPageSizes(of url: URL, range: ClosedRange<Int>?) throws -> [(width: Int, height: Int)] {
+    public static func costTokens(of url: URL, range: ClosedRange<Int>?) throws -> Int {
         let (doc, r) = try openChecked(url, range: range)
-        return try r.map { n in
+        return try r.reduce(0) { total, n in
             guard let page = doc.page(at: n - 1) else {
                 throw Failure(message: "cannot read page \(n) of \(url.lastPathComponent)")
             }
             guard let size = pixelSize(page) else {
                 throw Failure(message: "page \(n) has a media box too large or invalid to render")
             }
-            return size
+            return total + Tokens.pdfPage(width: size.width, height: size.height, text: page.string)
         }
     }
 
@@ -183,7 +187,8 @@ public enum PDFSource {
         let read = try ocr(image, minConfidence)
         let lines = read.lines
         var result = PDFPageResult(n: n, lane: .scan, lines: lines, width: w, height: h,
-                                   ocrStatus: read.status, retried: read.retried, thin: read.thin)
+                                   ocrStatus: read.status, retried: read.retried, thin: read.thin,
+                                   costTokens: Tokens.pdfPage(width: w, height: h, text: string))
         if !forceOCR, string.filter({ !$0.isWhitespace }).count >= scanLaneThreshold,
            layerMisses(layer: string, ocrLines: lines.map(\.text)) == 0 {
             let bounds = page.bounds(for: .mediaBox)

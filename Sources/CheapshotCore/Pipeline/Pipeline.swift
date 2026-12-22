@@ -700,7 +700,8 @@ public enum Pipeline {
         /// All pages' text, with page markers, redacted.
         public var text: String
         public var report: RedactionReport
-        /// What reading every page as a 2x image would have cost: an estimate, not a measurement.
+        /// What sending these pages to Claude as a PDF would have cost, each page's image plus its
+        /// extracted text (``Tokens/pdfPage(width:height:text:)``): an estimate, not a measurement.
         public var imageTokens: Int
         public var textTokens: Int
         /// False only for a `.raw` read: then `text` and every page's lines are exactly as read.
@@ -715,16 +716,16 @@ public enum Pipeline {
                                redaction: Redaction) throws -> PDFRead {
         let read = try PDFSource.pages(of: url, range: pages, minConfidence: minConfidence, forceOCR: forceOCR)
         let (text, report) = redactRows(document: read, with: redaction)
-        let it = read.pages.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) }
+        let it = read.pages.reduce(0) { $0 + $1.costTokens }
         let doc = redactPages(read, matching: text, with: redaction)
         return PDFRead(document: doc, text: text, report: report, imageTokens: it, textTokens: Tokens.text(text),
                        redacted: redaction.isRedacting)
     }
 
-    // MARK: - image cost from sizes alone
+    // MARK: - image cost without a read
 
-    /// What a file would have cost to read as images, from its sizes alone: the ledger mode it
-    /// counts under ("pdf" or "image") and the image tokens a real read of it would bill.
+    /// What a file would have cost to send as it is, with no OCR: the ledger mode it counts under
+    /// ("pdf" or "image") and the image tokens a real read of it would bill.
     public struct ImageCost: Equatable {
         public var mode: String
         public var imageTokens: Int
@@ -752,14 +753,13 @@ public enum Pipeline {
         }
     }
 
-    /// The image tokens a read of `path` would bill, with nothing decoded, rendered or OCR'd, for
+    /// The image tokens a read of `path` would bill, with nothing rendered or OCR'd, for
     /// `cheapshot --text --cost-of`: text already pulled out of a file some faster way (pdftotext)
-    /// is redacted by `--text`, and this says what the file would have cost as pixels.
+    /// is redacted by `--text`, and this says what the file itself would have cost.
     ///
-    /// - A PDF (by name, as ``kind(ofPath:)`` types it) is "pdf": ``Tokens/image(width:height:)``
-    ///   summed over each chosen page's rendered size (``PDFSource/renderedPageSizes(of:range:)``,
-    ///   the size ``readPDF(url:pages:minConfidence:forceOCR:redaction:)`` bills). `pages` nil
-    ///   means every page.
+    /// - A PDF (by name, as ``kind(ofPath:)`` types it) is "pdf": ``PDFSource/costTokens(of:range:)``,
+    ///   each chosen page's image plus its text layer, the sum
+    ///   ``readPDF(url:pages:minConfidence:forceOCR:redaction:)`` bills. `pages` nil means every page.
     /// - An image is "image": ``Tokens/image(width:height:)`` of its upright pixel size, read from
     ///   the file's metadata (``ImageLoader/pixelSize(path:)``), the size
     ///   ``readImage(path:redaction:minConfidence:)`` bills. Any other name (no type, a .docx) is
@@ -777,10 +777,8 @@ public enum Pipeline {
         guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw ImageCostError.notAFile }
         switch kind(ofPath: path) {
         case .pdf:
-            let sizes: [(width: Int, height: Int)]
-            do { sizes = try PDFSource.renderedPageSizes(of: URL(fileURLWithPath: path), range: pages) }
+            do { return ImageCost(mode: "pdf", imageTokens: try PDFSource.costTokens(of: URL(fileURLWithPath: path), range: pages)) }
             catch { throw ImageCostError.pdf("\(error)") }
-            return ImageCost(mode: "pdf", imageTokens: sizes.reduce(0) { $0 + Tokens.image(width: $1.width, height: $1.height) })
         case .image:
             guard let size = ImageLoader.pixelSize(path: path) else { throw ImageCostError.unreadableImage }
             return ImageCost(mode: "image", imageTokens: Tokens.image(width: size.width, height: size.height))
@@ -1074,7 +1072,7 @@ public enum Pipeline {
 
     /// One kind of input's running totals. PDFs and images are counted apart because they mean
     /// different things in the ledger: an image line is a measured saving, a PDF line is an
-    /// estimate of what reading the pages as images would have cost.
+    /// estimate of what sending the pages as a PDF would have cost.
     public struct Totals: Equatable {
         public var inputs = 0, imageTokens = 0, textTokens = 0, redactions = 0
         public init(inputs: Int = 0, imageTokens: Int = 0, textTokens: Int = 0, redactions: Int = 0) {

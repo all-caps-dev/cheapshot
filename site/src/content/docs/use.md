@@ -159,13 +159,23 @@ result, text files read in the file lane included. The token figures on the
 `--stats` line count only images and PDFs, the inputs where OCR saved image
 tokens, as the ledger does (the `--stats` input count still includes text files): a text file costs its text either way, so it saves nothing.
 
-Every token figure here counts at the high tier by default: an image costs
+Image and video token figures count at the high tier by default: an image costs
 `ceil(width / 28) x ceil(height / 28)` tokens after Claude's downscale, up to
 4,784 tokens on Claude 4.7 and later models. `CHEAPSHOT_IMAGE_TIER=standard`
 counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
 The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
-falls back to counting at high.
+falls back to counting images and video at high.
+
+A PDF page counts by Anthropic's rule for PDFs
+([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)):
+the page's image, at most 1,568 tokens on every model, plus the text extracted
+from the page. Cheapshot estimates that text from the PDF's own text layer, at
+four characters per token; a page with no text layer adds only its image. The
+image is an estimate too: Anthropic does not publish the size it renders a page
+at, so cheapshot assumes twice the page's size in points, which puts a Letter
+page at 1,496 tokens. If the API renders pages smaller, the real saving is lower.
+`CHEAPSHOT_IMAGE_TIER` does not change PDF figures.
 
 ### JSON output
 
@@ -181,7 +191,7 @@ Each `results[]` entry is one input:
 |---|---|
 | `file` | The input path. |
 | `text` | The full text after redaction. Lines are joined by newlines, and a block read as code is wrapped in triple-backtick fence lines. |
-| `image_tokens` | The estimated token cost of the image. |
+| `image_tokens` | The estimated token cost of the image, or of a PDF's pages: each page's image plus its own text. |
 | `text_tokens` | The estimated token cost of the text instead. |
 | `redactions` | Map of redaction rule name to hit count. `{}` means nothing was redacted. |
 | `lines[]` | Images only. One object per recognized line: `n` (1-based), `text`, `bbox`, `confidence`. |
