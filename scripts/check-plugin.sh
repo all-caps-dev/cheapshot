@@ -39,13 +39,15 @@ test -x plugin/tests/fake-bin/cheapshot || { echo "fake binary is not executable
 # The plugin and MCP tests share one fake binary kept as two copies (audit P1 #3). This was
 # only checked by scripts/check-phase3.sh, which no workflow runs, so the copies drifted apart.
 cmp plugin/tests/fake-bin/cheapshot mcp/test/fake-bin/cheapshot || { echo "the two fake binaries drifted apart: copy plugin/tests/fake-bin/cheapshot over mcp/test/fake-bin/cheapshot"; exit 1; }
-sh plugin/tests/test-hook.sh
-sh plugin/tests/test-pixels.sh
-sh plugin/tests/test-originals.sh
 # The warm-up hook (SessionStart and UserPromptSubmit) and the image it reads ship with the plugin.
 test -x plugin/hooks/cheapshot-warm.sh || { echo "warm-up hook is not executable"; exit 1; }
 test -f plugin/hooks/warm-up.png || { echo "plugin/hooks/warm-up.png missing"; exit 1; }
-sh plugin/tests/test-warm.sh
+. scripts/lib-parallel.sh
+start "hook tests" sh plugin/tests/test-hook.sh
+start "#pixels tests" sh plugin/tests/test-pixels.sh
+start "#originals tests" sh plugin/tests/test-originals.sh
+start "warm-up tests" sh plugin/tests/test-warm.sh
+finish || exit 1
 skill=plugin/skills/cheapshot/SKILL.md
 test -f "$skill" || { echo "$skill missing"; exit 1; }
 head -1 "$skill" | grep -q '^---$' || { echo "SKILL.md needs frontmatter"; exit 1; }

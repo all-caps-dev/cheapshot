@@ -69,14 +69,16 @@ done
 # No em dashes in the Codex plugin's prose.
 if grep -rn "$(printf '\342\200\224')" codex-plugin .agents; then echo "em dash in codex-plugin/ or .agents/"; exit 1; fi
 
-sh codex-plugin/tests/test-hook.sh
+. scripts/lib-parallel.sh
+start "hook tests, sh" env HOOK_SH=sh sh codex-plugin/tests/test-hook.sh
 if command -v dash >/dev/null 2>&1; then
-  HOOK_SH=dash sh codex-plugin/tests/test-hook.sh
+  start "hook tests, dash" env HOOK_SH=dash sh codex-plugin/tests/test-hook.sh
 else
   echo "dash not installed: hook tests ran under sh only"
 fi
 # macOS /bin/sh is bash; on Linux CI sh is dash, so run bash too for the bash-only code (set -m).
 if command -v bash >/dev/null 2>&1; then
-  HOOK_SH=bash sh codex-plugin/tests/test-hook.sh
+  start "hook tests, bash" env HOOK_SH=bash sh codex-plugin/tests/test-hook.sh
 fi
+finish || exit 1
 echo "ok: codex plugin"
