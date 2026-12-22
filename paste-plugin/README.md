@@ -35,7 +35,7 @@ Answer `y` to add the marketplace, then pick a scope (user scope loads it in eve
 claude plugin install cheapshot-paste --marketplace all-caps-dev/cheapshot
 ```
 
-Install the `cheapshot` plugin beside it the same way (`cheapshot` in place of `cheapshot-paste`), or see the [main README](../README.md#claude-code).
+Install the `cheapshot` plugin beside it the same way (`cheapshot` in place of `cheapshot-paste`), or see the [main README](../README.md#install-quickstart-for-claude-code-and-claude-desktop).
 
 In the Claude desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `all-caps-dev/cheapshot`, then **Add plugin** and pick `cheapshot-paste`.
 

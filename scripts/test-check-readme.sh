@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests for scripts/check-readme.sh (CHE-887): the repo README passes; every failure arm
-# (line limit, docs link, each required section, brew line, exit-code line, empty alt text,
+# (line limit, docs link, each required section, brew line, empty alt text,
 # injection note, plugin line) fails with its own printed message.
 # check-readme.sh reads README.md from the cwd, so each case runs in a temp folder holding a
 # copy of the repo README.md and calls the checker by absolute path. The real repo is untouched.
@@ -64,7 +64,7 @@ sed 's|https://all-caps-dev.github.io/cheapshot/|https://example.com/cheapshot/|
 expect fail "missing docs-site link" "does not link the docs site"
 
 # Each required section is its own arm: dropping any one fails and names that section.
-for h in '## Install' '## Use' '## Redaction' '## Video' '## PDF' '## Ledger' '## Claude Code' '## MCP' '## Docs' '## License'; do
+for h in '## Install' '## Use' '## Redaction' '## More ways to use it' '## License'; do
   grep -v "^$h" "$src" > "$work/README.md"
   expect fail "missing section $h" "README lacks section $h"
 done
@@ -72,10 +72,6 @@ done
 # The brew install line is required.
 grep -v 'brew install all-caps-dev/tap/cheapshot' "$src" > "$work/README.md"
 expect fail "missing brew line" "lacks the brew line"
-
-# The exit-code line is required.
-grep -v 'Exit codes: 0 ok, 1 an input failed' "$src" > "$work/README.md"
-expect fail "missing exit-code line" "lacks the exit-code line"
 
 # An image with empty alt text fails. It replaces the first blank line, so the README keeps its
 # line count and cannot trip the 145-line arm first.
