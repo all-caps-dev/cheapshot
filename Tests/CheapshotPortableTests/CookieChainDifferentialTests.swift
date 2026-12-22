@@ -22,6 +22,7 @@
 // scripts/check-redact-portable-tests.sh (CHE-204), and on Windows in windows-weekly.yml's windows-cookie-fuzz
 // job through scripts/run-slow-suite.sh (CHE-251), since that script leaves it out on Windows.
 // Rename the suite in both. scripts/check-redaction-tests.sh names CookieChainTests exactly and skips it.
+import Dispatch
 import XCTest
 @testable import CheapshotPortable
 
@@ -121,50 +122,53 @@ final class CookieChainDifferentialTests: XCTestCase {
     /// Swift: what one fuzz run counts.
     private struct Tally { var rangesWidened = 0, outputsWidened = 0, losses = 0 }
 
-    /// Swift: the live side of one string, computed once and shared by every oracle (CHE-402).
-    /// Before, each oracle recomputed the live scanner, ranges(in:) and the whole live redactor,
-    /// so a three-oracle test paid for the live side three times; after #170 slowed the live
-    /// chain, that pushed windows-cookie-fuzz past its 45-minute limit. Same strings, same
-    /// comparisons: only the repeated work is gone.
-    private struct Live {
+    private struct Reading {
         let scan: [NSRange], all: [NSRange], text: String
     }
 
-    /// Swift: the live side of `s`, or nil after a shape problem (already reported with XCTFail
-    /// and counted as one loss on the first oracle's tally, as the per-oracle check did before it
-    /// stopped at the first oracle).
-    private static func live(_ s: String, _ i: Int, live: Redactor, token: NSRegularExpression,
-                             _ ts: inout [Tally]) -> Live? {
-        let liveScan = CookieChain.scannerRanges(in: s), liveAll = CookieChain.ranges(in: s)
-        if let p = CookieChainTests.shapeProblem(liveScan, in: s) ?? CookieChainTests.shapeProblem(liveAll, in: s) {
-            ts[0].losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return nil
-        }
-        // The token guard of check 2 below, once per string: it reads only the input.
-        XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
-                     "case \(i): the input holds a token shape, the comparison would be unsound")
-        return Live(scan: liveScan, all: liveAll, text: live.redact(s).text)
+    // Each worker owns one result until concurrentPerform joins. No assertions,
+    // random draws or tally changes on worker threads. Keep the concurrency at
+    // two even for a three-oracle corpus on a shared CI machine.
+    private final class Lane {
+        var readings: [Reading] = []
     }
 
-    /// Swift: one string through the live side once, then both checks against every oracle in
-    /// order. Returns false after the first loss, so the caller stops there.
     private static func checkAll(_ s: String, _ i: Int, live: Redactor, oracles: [Oracle],
                                  token: NSRegularExpression, _ ts: inout [Tally]) throws -> Bool {
         // One tally per oracle; a mismatch is a caller bug, so fail loudly instead of comparing nothing.
         precondition(ts.count == oracles.count, "checkAll: \(ts.count) tallies for \(oracles.count) oracles")
-        // No oracles, nothing to compare (and no tally for live() to count a shape problem on).
-        guard !oracles.isEmpty else { return true }
-        guard let l = Self.live(s, i, live: live, token: token, &ts) else { return false }
-        for k in oracles.indices where try !check(s, i, live: l, oracle: oracles[k], token: token, &ts[k]) { return false }
+        precondition(!oracles.isEmpty)
+        let lanes = [Lane(), Lane()]
+        DispatchQueue.concurrentPerform(iterations: 2) { lane in
+            for j in stride(from: lane, through: oracles.count, by: 2) {
+                if j == 0 {
+                    lanes[lane].readings.append(Reading(scan: CookieChain.scannerRanges(in: s),
+                                                        all: CookieChain.ranges(in: s), text: live.redact(s).text))
+                } else {
+                    let o = oracles[j - 1]
+                    lanes[lane].readings.append(Reading(scan: o.scan(s), all: o.all(s), text: o.redactor.redact(s).text))
+                }
+            }
+        }
+        func reading(_ j: Int) -> Reading { lanes[j % 2].readings[j / 2] }
+        let l = reading(0)
+        if let p = CookieChainTests.shapeProblem(l.scan, in: s) ?? CookieChainTests.shapeProblem(l.all, in: s) {
+            ts[0].losses += 1; XCTFail("case \(i): \(p): \(s.debugDescription)"); return false
+        }
+        XCTAssertNil(token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
+                     "case \(i): the input holds a token shape, the comparison would be unsound")
+        for k in oracles.indices {
+            if try !check(s, i, live: l, oracle: oracles[k], frozen: reading(k + 1), token: token, &ts[k]) { return false }
+        }
         return true
     }
 
-    /// Swift: both checks on one string `s` (case `i`) against one oracle, given the live side.
-    /// Returns false after a loss (already reported with XCTFail).
-    private static func check(_ s: String, _ i: Int, live l: Live, oracle: Oracle,
+    /// Both checks on one string against one oracle, in the original order.
+    private static func check(_ s: String, _ i: Int, live l: Reading, oracle: Oracle, frozen: Reading,
                               token: NSRegularExpression, _ t: inout Tally) throws -> Bool {
         // Check 1, ranges: the copy's ranges inside the live ones, for both entry points.
-        let mainScan = oracle.scan(s), liveScan = l.scan
-        let mainAll = oracle.all(s), liveAll = l.all
+        let mainScan = frozen.scan, liveScan = l.scan
+        let mainAll = frozen.all, liveAll = l.all
         if let w = uncovered(mainScan, by: liveScan) {
             t.losses += 1; XCTFail("case \(i): \(oracle.name) scanner range \(w) not covered by \(liveScan): \(s.debugDescription)"); return false
         }
@@ -178,8 +182,8 @@ final class CookieChainDifferentialTests: XCTestCase {
         // token stands for one or more characters of main's output). Sound only if no input holds
         // a token shape (`[NAME]`); the fragments cannot make one (a `[` is followed by `'`, `"`
         // or `{`), and this guard proves it per string.
-        // (The token guard runs once per string, in live(_:_:live:token:_:).)
-        let a = oracle.redactor.redact(s).text, b = l.text
+        // (The token guard runs once per string, in checkAll.)
+        let a = frozen.text, b = l.text
         if a == b { return true }
         t.outputsWidened += 1
         let nb = b as NSString
