@@ -61,8 +61,9 @@ public enum Output {
                                            writes the image, unchanged since it was listed, as a
                                            0600 PNG with no metadata. CHEAPSHOT_NO_ORIGINALS=1 turns
                                            #originals off
-          cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256]  plumbing for the
-                                           plugin's view hooks: use the ticket for <path> once, print
+          cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256] [--sealed]  plumbing
+                                           for the plugin's view hooks: use the ticket for <path> once
+                                           (only one cheapshot sealed; --sealed says so), print
                                            its masked copy's path (with --sha256, the ticket's SHA-256
                                            of it on a second line) and write one passthrough ledger line;
                                            exit 1 with no ticket. A terminal `cheapshot mask` writes

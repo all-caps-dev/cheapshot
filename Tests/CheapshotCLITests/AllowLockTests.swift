@@ -68,6 +68,7 @@ final class AllowLockTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: lockPath, withIntermediateDirectories: false)
         // The holder's rewrite, as a hook does it: replace the file while holding the lock.
         try "1\t/held/by/hook.pdf\n".write(toFile: allowPath, atomically: true, encoding: .utf8)
+        try sealFixture(allowPath)
         let lock = lockPath
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { _ = rmdir(lock) }
         XCTAssertEqual(CLI.writeAllowEntry("/a/shot.pdf", io(), lockWait: 5), "/a/shot.pdf")

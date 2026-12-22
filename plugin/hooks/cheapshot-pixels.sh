@@ -11,6 +11,12 @@ batch() {
   case "$home" in /*) ;; *) return 1 ;; esac
   [ -d "$recent" ] && perl "${0%/*}/pixels-batch.pl" "$1" "$recent" "$sid" ${2+"$2"} 2>/dev/null
 }
+# Is the binary older than this plugin needs? Asked only when a keyword was typed and the session
+# has no marker. A --help that fails or takes over 4 s does not count as older.
+old_binary() {
+  ob_help=$(perl -e 'alarm 4; exec @ARGV' cheapshot --help 2>&1 </dev/null) || return 1
+  case "$ob_help" in ''|*'[--sealed]'*) return 1 ;; esac
+}
 keyword=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
   select(test("\\A[ \\t\\r\\n]*#pixels([ \\t\\r\\n]+raw)?[ \\t\\r\\n]*\\z")) |
   if contains("raw") then "#pixels raw" else "#pixels" end' 2>/dev/null) || keyword=""
@@ -41,9 +47,15 @@ fi
 command -v cheapshot >/dev/null 2>&1 || exit 0
 base=${TMPDIR:-/tmp}
 dir="${base%/}/cheapshot-$(id -u)"
-[ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] &&
+if ! { [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] &&
   [ -n "$(find "$dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
-  [ -f "$dir/pixels.$sid" ] && [ ! -L "$dir/pixels.$sid" ] || exit 0
+  [ -f "$dir/pixels.$sid" ] && [ ! -L "$dir/pixels.$sid" ]; }; then
+  # No marker, so no masked copy. When #pixels was typed and an older binary is why, say so.
+  if printf '%s' "$input" | jq -e '.prompt | strings | test("(\\A|[ \\t\\r\\n])#pixels([ \\t\\r\\n]|\\z)"; "i")' >/dev/null 2>&1 && old_binary; then
+    printf '%s\n' '{"systemMessage":"cheapshot: this cheapshot binary is older than the plugin, so #pixels did nothing. Update it: brew upgrade all-caps-dev/tap/cheapshot, then start a new session."}'
+  fi
+  exit 0
+fi
 cwd=$(printf '%s' "$input" | jq -er '.cwd | strings | select(startswith("/"))' 2>/dev/null) || exit 0
 
 page=""

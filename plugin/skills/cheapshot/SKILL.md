@@ -209,7 +209,7 @@ not a hostile agent.
 The hook auto-approves a checked image grant or redeemed ticket by rewriting
 the Read to a fresh copy. This skips the normal permission prompt for that Read.
 A prompt can come from a peer or schedule. An unsandboxed shell running as the
-same user can forge a ticket. The ledger records each redemption as `masked`.
+same user is not stopped by tickets. The ledger records each redemption as `masked`.
 
 ## Injection note
 

@@ -77,13 +77,17 @@ input() {
 # Runs the hook on $TMPDIR/in with the fake binary first on PATH; sets $o, $e, $code. Arguments
 # are NAME=value settings for the fake binary, passed through env(1) so none of them outlive the
 # case (a pipeline into a function would run it in a subshell and lose $o).
+# Both seal a hand-written allow file first, as cheapshot would; NO_SEAL=1 leaves it as written.
+seal_dir="$repo/plugin/tests"; . "$seal_dir/seal.sh"
 run() {
+  [ "${NO_SEAL:-0}" = 1 ] || seal "$G/allow"
   e_f="$TMPDIR/stderr"
   o=$(env "$@" PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$e_f"); code=$?
   e=$(cat "$e_f")
 }
 # Same with a caller-chosen PATH ($1) and no fake binary.
 run_path() {
+  [ "${NO_SEAL:-0}" = 1 ] || seal "$G/allow"
   e_f="$TMPDIR/stderr"
   o=$(env PATH="$1" "$HS" "$hook" <"$TMPDIR/in" 2>"$e_f"); code=$?
   e=$(cat "$e_f")
@@ -705,6 +709,7 @@ mask_fixture() {
   m="$TMPDIR/m.png"
   printf 'masked fixture' > "$m"
   printf '%s\t%s\t%s\n' "$(( $(date +%s) + 300 ))" "$m" "$(sha "$m")" > "$G/allow"
+  seal "$G/allow"
   input "$m" > "$TMPDIR/in"
 }
 for state in missing linked wrong_mode relative legacy; do
@@ -894,6 +899,31 @@ if [ "$(dec)" = allow ] && grep -qx -- '--note-passthrough allow --session s1' "
 fresh; mask_fixture
 (PATH="$fake:$PATH" "$HS" "$hook" < "$T/in" >&- 2>/dev/null); code=$?
 if [ "$code" = 2 ] && ! grep -q -- '--note-passthrough' "$FAKE_LOG"; then pass "allow stdout failure skips ledger"; else fail "allow stdout failure: exit $code"; fi
+
+# An allow or mask entry with no seal is not used: the image is read as text, the file is left as
+# it was, and the user is told to update.
+fresh; mask_fixture
+cp "$G/allow" "$T/allow.before"; rm "$G/allow"; cat "$T/allow.before" > "$G/allow"
+NO_SEAL=1; run; unset NO_SEAL
+[ "$(dec)" = deny ] && cmp -s "$G/allow" "$T/allow.before" && pass "seal: an unsealed entry is not used" || fail "seal: unsealed entry: $o"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: the user is told to update";; *) fail "seal: no note: $o";; esac
+printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$m" "$(sha "$m")" > "$G/allow"
+NO_SEAL=1; run; unset NO_SEAL
+case "$o" in *"brew upgrade"*) fail "seal: expired entry: told to update: $o";; *) pass "seal: an expired unsealed entry gives no update note";; esac
+fresh; mask_fixture; : > "$G/._allow"; run; rm "$G/._allow"
+case "$(dec) $o" in *"brew upgrade"*) fail "seal: disk: told to update: $o";; deny*"Mac-formatted disk"*) pass "seal: disk: the user is told why";; *) fail "seal: disk: $o";; esac
+fresh; mask_fixture; head -c 1100000 /dev/zero | tr '\0' x >> "$G/allow"; run
+[ "$(dec)" = deny ] && pass "seal: an oversized allow file is refused" || fail "seal: oversized allow file: $o"
+# The hook seals its own rewrite: the second of two entries still works, once.
+fresh; mask_fixture
+m2="$TMPDIR/m2.png"; printf 'second fixture' > "$m2"
+printf '%s\t%s\t%s\n' "$(( $(date +%s) + 300 ))" "$m2" "$(sha "$m2")" >> "$G/allow"; seal "$G/allow"
+NO_SEAL=1
+run; [ "$(dec)" = allow ] && pass "seal: the first of two entries is used" || fail "seal: first of two: $o"
+input "$m2" > "$TMPDIR/in"
+run; [ "$(dec)" = allow ] && pass "seal: the second works after the hook's rewrite" || fail "seal: second of two: $o"
+run; [ "$(dec)" = deny ] && pass "seal: and only once" || fail "seal: second entry used twice: $o"
+unset NO_SEAL
 
 # 16. The hook never answers ask, and never a bare allow, anywhere in its source.
 grep -n '"ask"' "$hook" && fail "the hook source contains \"ask\"" || pass "no \"ask\" in the hook source"

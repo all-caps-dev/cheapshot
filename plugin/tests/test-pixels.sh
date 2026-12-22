@@ -3,6 +3,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 hooks="$here/../hooks"
+seal_dir="$here"; . "$here/seal.sh"
 # CHE-920: the cheapshot home lives in this root, and the hook refuses one under /tmp (mktemp's
 # default on Linux), so it is made in /var/tmp.
 root=$(mktemp -d /var/tmp/cheapshot-test.XXXXXX)
@@ -134,7 +135,7 @@ check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="deny"'
 echo 'ok  one checked view, then denied'
 if [ -z "${PIXELS_BIN:-}" ]; then
   grep -Fx "prompt-pixels --cwd $root --session s1 --tool Read" "$FAKE_LOG" >/dev/null
-  grep -Fx "mask --redeem $copy --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $copy --via read_hook --session s1 --sha256 --sealed" "$FAKE_LOG" >/dev/null
   test "$(grep -cx 'masked read_hook s1' "$FAKE_LOG")" = 1
   if grep -Eq '^allow |--note-passthrough' "$FAKE_LOG"; then exit 1; fi
   out=$(FAKE_NO_PIXELS=1 read_copy "$copy")
@@ -145,7 +146,7 @@ else
   unbound=$(printf '#pixels shot.png' | cheapshot prompt-pixels --cwd "$root" --tool Read | jq -er '.images[0].masked')
   no_session "$unbound"
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="allow"'
-  grep -Fx "mask --redeem $unbound --via read_hook --session s1 --sha256" "$FAKE_LOG" >/dev/null
+  grep -Fx "mask --redeem $unbound --via read_hook --session s1 --sha256 --sealed" "$FAKE_LOG" >/dev/null
   check "$(read_copy "$unbound")" '.hookSpecificOutput.permissionDecision=="deny"'
   echo 'ok  unbound ticket survives missing session and works once for s1'
 fi
@@ -298,7 +299,7 @@ cp "$root/shot.png" "$shot"
 hinted "$shot"
 record="$CHEAPSHOT_HOME/recent/batch.s1"
 jq '.items[0].at -= 300' "$record" > "$root/old"
-cp "$root/old" "$record"
+cp "$root/old" "$record"; seal "$record"
 no_binding
 echo 'ok  wrong session, disabled, changed and expired references cannot select an image'
 hinted "$shot"

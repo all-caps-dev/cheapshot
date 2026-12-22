@@ -153,10 +153,16 @@ public struct PixelsTicketStore {
         fchmod(fd, 0o600)
         let written = data.withUnsafeBytes { Foundation.write(fd, $0.baseAddress, data.count) }
         let writeErrno = errno
+        // Sealed before the rename: a ticket whose bytes do not match its seal is not a ticket.
+        let sealErrno = written == data.count ? Seal.set(fd: fd, data: data) : 0
         close(fd)
         guard written == data.count else {
             unlink(temp)
             throw PixelsTicketError.writeFailed(written < 0 ? writeErrno : EIO)
+        }
+        guard sealErrno == 0 else {
+            unlink(temp)
+            throw PixelsTicketError.writeFailed(sealErrno)
         }
         guard rename(temp, final) == 0 else {
             let e = errno
@@ -367,7 +373,8 @@ public struct PixelsTicketStore {
     }
 
     /// Reads and decodes one ticket file, or nil when it is not a regular file, is larger than
-    /// ``maxTicketBytes``, cannot be read, or is not ticket JSON.
+    /// ``maxTicketBytes``, cannot be read, does not carry the seal for the bytes read (``Seal``),
+    /// or is not ticket JSON.
     static func readTicket(_ path: String, followSymlink: Bool) -> PixelsTicket? {
         guard let (fd, size) = openRegular(path, followSymlink: followSymlink) else { return nil }
         defer { close(fd) }
@@ -383,7 +390,7 @@ public struct PixelsTicketStore {
             if n == 0 { break }
             data.append(contentsOf: buffer[0..<n])
         }
-        guard data.count <= maxTicketBytes else { return nil }
+        guard data.count <= maxTicketBytes, Seal.matches(fd: fd, path: path, data: data) else { return nil }
         return try? JSONDecoder().decode(PixelsTicket.self, from: data)
     }
 }

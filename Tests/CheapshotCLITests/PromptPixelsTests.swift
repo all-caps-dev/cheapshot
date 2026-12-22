@@ -701,7 +701,7 @@ final class PromptPixelsTests: XCTestCase {
         let shot = try file("shot.png")
         let copy = try writeTicket(shot, session: "S1")
         let want = SHA256.hash(data: Data("masked pixels".utf8)).map { String(format: "%02x", $0) }.joined()
-        let r = await cli(["mask", "--redeem", shot, "--via", "read_hook", "--session", "S1", "--sha256"])
+        let r = await cli(["mask", "--redeem", shot, "--via", "read_hook", "--session", "S1", "--sha256", "--sealed"])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(r.out, copy + "\n" + want + "\n")
     }
@@ -762,8 +762,8 @@ final class PromptPixelsTests: XCTestCase {
                      ["mask", shot, "--via", "read_hook"], ["mask", shot, "--session", "S1"],
                      // An empty session would drop the session check: a usage error, not unset.
                      ["mask", "--redeem", shot, "--session", ""], ["mask", shot, "--session", ""],
-                     // CHE-916: --sha256 only goes with --redeem.
-                     ["mask", shot, "--sha256"]] {
+                     // CHE-916: --sha256 only goes with --redeem, and so does --sealed.
+                     ["mask", shot, "--sha256"], ["mask", shot, "--sealed"]] {
             let r = await cli(args)
             XCTAssertEqual(r.code, 2, "\(args): \(r.err)")
             XCTAssertEqual(r.out, "", "\(args)")

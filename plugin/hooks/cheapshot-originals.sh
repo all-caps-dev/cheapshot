@@ -48,7 +48,9 @@ o_base=${TMPDIR:-/tmp}
 o_dir="${o_base%/}/cheapshot-$(id -u)"
 [ -d "$o_dir" ] && [ ! -L "$o_dir" ] && [ -O "$o_dir" ] &&
   [ -n "$(find "$o_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
-  [ -f "$o_dir/pixels.$sid" ] && [ ! -L "$o_dir/pixels.$sid" ] || { o_block "$no_image"; exit 0; }
+  [ -f "$o_dir/pixels.$sid" ] && [ ! -L "$o_dir/pixels.$sid" ] || {
+    old_binary && no_image="cheapshot: this cheapshot binary is older than the plugin, so nothing was listed or sent. Update it: brew upgrade all-caps-dev/tap/cheapshot, then start a new session."
+    o_block "$no_image"; exit 0; }
 
 if [ "$originals" != list ]; then
   # Step 2. One try per code: approve deletes the offer on anything but a match.

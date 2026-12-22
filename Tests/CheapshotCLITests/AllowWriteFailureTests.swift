@@ -83,6 +83,7 @@ final class AllowWriteFailureTests: XCTestCase {
     /// and not glued to: the complete records stay and the new one follows them on its own line.
     func testAnUnterminatedLastRecordIsDroppedNotGluedTo() throws {
         try Data("1\t/kept/one.pdf\n99999999999\t/cut/sho".utf8).write(to: URL(fileURLWithPath: allowPath))
+        try sealFixture(allowPath)
 
         XCTAssertEqual(CLI.writeAllowEntry("/a/shot.pdf", io()), "/a/shot.pdf")
 

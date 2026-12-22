@@ -516,7 +516,8 @@ public enum CLI {
         let dest = dir.appendingPathComponent(copyName(for: path, tag: "allowed"))
         // The copy is the person's unredacted pixels: a private folder, a 0600 file, and stale
         // copies from earlier allows (used, or never used and expired) are swept first. The
-        // hook also deletes a copy as soon as its entry is used or expires.
+        // hook also deletes a copy once it uses its entry or finds it expired; the copy of an entry
+        // dropped for a missing seal stays until this sweep in a later image allow.
         if let why = ensurePrivateDir(dir) { io.err("cheapshot: allow: \(why); nothing was allowed\n"); return 1 }
         sweepStale(in: dir, olderThan: TimeInterval(allowSeconds + 60))
         if let why = writePrivateFile(stripped.data, to: dest) {
@@ -698,10 +699,17 @@ public enum CLI {
         }
         let temp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         let written = contents.withUnsafeBytes { writeBytes(tfd, $0.baseAddress, contents.count) }
+        // Sealed before the rename (Seal): the hooks use only an allow file whose bytes match its seal.
+        let sealed = written == contents.count ? Seal.set(fd: tfd, data: contents) : 0
         let closed = close(tfd)
         guard written == contents.count, closed == 0 else {
             unlink(temp)
             io.err("cheapshot: short write to \(url.path)\n")
+            return nil
+        }
+        guard sealed == 0 else {
+            unlink(temp)
+            io.err("cheapshot: cannot seal \(url.path): \(String(cString: strerror(sealed))); nothing was allowed\n")
             return nil
         }
         guard rename(temp, url.path) == 0 else {
@@ -719,7 +727,9 @@ public enum CLI {
     /// it (PR #319 Astra review). Opened with O_NOFOLLOW, so a symlink at the allow path is refused
     /// rather than read (the rename would replace the link, but its target's records are not ours),
     /// and O_NONBLOCK, so a FIFO planted there cannot hang the open. Anything but a regular file
-    /// fails closed. nil means a line saying why was printed.
+    /// fails closed. nil means a line saying why was printed. A file whose bytes do not match its
+    /// seal (Seal) has no records: they are left out of the new file, never sealed into it, and a
+    /// line says how many that had not expired were dropped.
     static func readCompleteAllowRecords(_ url: URL, _ io: CLIIO) -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
@@ -750,8 +760,22 @@ public enum CLI {
             io.err("cheapshot: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
             return nil
         }
-        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return Data() }
-        return Data(data[...lastNewline])
+        let complete = data.lastIndex(of: UInt8(ascii: "\n")).map { Data(data[...$0]) } ?? Data()
+        guard Seal.matches(fd: fd, path: url.path, data: data) else {
+            let now = Int(Date().timeIntervalSince1970)
+            let live = complete.split(separator: UInt8(ascii: "\n")).filter {
+                let expiry = $0.prefix { $0 != UInt8(ascii: "\t") }
+                return (Int(String(decoding: expiry, as: UTF8.self)) ?? 0) >= now
+            }.count
+            if live > 0 {
+                let why = Seal.hasSidecar(url.path)
+                    ? "the disk holding \(url.deletingLastPathComponent().path) keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapshot folder on a Mac-formatted disk"
+                    : "the allow file does not match its seal. A plugin older than this cheapshot leaves it that way: update the plugin"
+                io.err("cheapshot: \(live) earlier approval\(live == 1 ? " was" : "s were") dropped, because \(why), then run the command again for any other file you had approved.\n")
+            }
+            return Data()
+        }
+        return complete
     }
 
     // MARK: - mask

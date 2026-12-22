@@ -78,10 +78,11 @@ final class UsageTextTests: XCTestCase {
     }
 
     /// The plugin's SessionStart hook (`plugin/hooks/cheapshot-warm.sh`, probe_help) marks #pixels
-    /// support only when --help holds both strings (CHE-916): rewording either turns #pixels off.
+    /// support only when --help holds all three strings (CHE-916): rewording one turns #pixels off.
     func testUsageKeepsThePixelsProbeStrings() {
         let usage = Output.usage()
         XCTAssertTrue(usage.contains("cheapshot prompt-pixels "))
         XCTAssertTrue(usage.contains("[--sha256]"))
+        XCTAssertTrue(usage.contains("[--sealed]"))
     }
 }
