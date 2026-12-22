@@ -34,9 +34,7 @@ Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-cap
 
 An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. The image is sent again on every later turn, so the saving repeats (at the lower cache-read rate when prompt caching hits).
 
-Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
-
-Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
+Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor). Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
 
 ## Install
 
@@ -72,7 +70,10 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 
 Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/).
 
-**`#pixels` in Claude Code** sends a masked copy: every secret cheapshot can read is covered with a black box. Text OCR missed, QR codes, faces, and passwords with no recognizable shape or label can still show. [What `#pixels` does and doesn't promise](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).
+**Would `#pixels` show secrets?** Mostly no. In Claude Code, `#pixels` sends a masked copy: every secret cheapshot can read is covered with a black box. Text OCR missed, QR codes, faces, and passwords with no recognizable shape or label can still show. The [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images) explain more. For images Claude reads by path, the `cheapshot` plugin promises:
+- The original image never goes out with `#pixels`; only the masked copy does.
+- `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
+- With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
 
 ## Install with an agent
 
