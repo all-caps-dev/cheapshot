@@ -1,8 +1,8 @@
-# Removed plans
+# Design spec
 
-The design spec and the plans for phases 0 to 3 (September 2026) were removed after 0.7.3: the phases have shipped. To read one:
+`specs/` holds the design spec, which still covers work that is not built (the app, Phase 4). The plans for phases 0 to 3, all shipped, were removed after 0.7.3 and stay in git history:
 
 ```sh
-git ls-tree -r --name-only v0.7.3 docs/superpowers/
-git show v0.7.3:docs/superpowers/specs/2026-09-12-two-products-one-engine-design.md
+git ls-tree --name-only 88f65a3f docs/superpowers/plans/     # 88f65a3f is the 0.7.3 release commit
+git show 88f65a3f:docs/superpowers/plans/<name>.md
 ```
