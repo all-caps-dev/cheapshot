@@ -33,7 +33,8 @@
 # rules.json never gets here: the binary warns and keeps its built-in rules.)
 #
 # A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
-# at the 120 s timeout in hooks.json and then runs the Read raw, so the hook gives all its binary
+# at the 120 s timeout in hooks.json and, before 2.1.295 (which honours hooks.json's
+# "onFailure": "block"), then runs the Read raw, so the hook gives all its binary
 # runs together a 30 s budget (CHE-201; it was 100 s) and stops the binary (and its children)
 # when that is spent. Then,
 # for an image or a PDF, and when the binary itself says Vision ran out of time on a PDF (its own
@@ -48,8 +49,9 @@
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
 set -u
-# CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json) and then runs the
-# Read as if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
+# CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json). From 2.1.295 it
+# then blocks the Read, since hooks.json sets "onFailure": "block"; an older one runs the Read as
+# if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
 # its own budget for every binary run together (probe, read, old-binary retry), counted from here.
 # CHE-201: 30 s, down from 100 s. It sits above the binary's own read budget plus its cancel grace
 # (25 + 2 s, OCR.readBudget), so a slow image read ends with the binary's own "took too long"
@@ -198,6 +200,9 @@ raw_kind() {
       heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) echo img; return ;;
       dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) echo img; return ;;
       dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) echo img; return ;;
+      # A notebook's image outputs are found by parsing it (the notebook check below), which
+      # needs jq: on these branches it cannot be checked, so it fails closed like an image.
+      ipynb) echo img; return ;;
       ''|pdf) ;;
       *) IFS=$rk_nl; continue ;;
     esac
@@ -350,6 +355,28 @@ fi
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
+# A screenshot's name on macOS has a narrow no-break space (U+202F) before AM or PM, and a name
+# typed by hand or by a model usually has a plain space there. When the name as given is not on
+# disk and that one other spelling is, the hook takes that file as the one asked for: it is read
+# and redacted like any image, and an allow entry is matched by its real name. Any other image
+# name that is not there is denied in failed().
+nnbsp=$(printf '\342\200\257')
+if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
+  nf_stem=${path%??????}
+  nf_tail=${path#"$nf_stem"}
+  nf_alt=
+  case "$nf_tail" in
+    [AaPp][Mm].[Pp][Nn][Gg])
+      case "$nf_stem" in
+        *"$nnbsp") nf_alt="${nf_stem%"$nnbsp"} $nf_tail" ;;
+        *" ") nf_alt="${nf_stem% }$nnbsp$nf_tail" ;;
+      esac ;;
+  esac
+  if [ -n "$nf_alt" ]; then
+    case "$nf_alt" in /*) nf_r="$nf_alt" ;; *) nf_r="${cwd:-$PWD}/$nf_alt" ;; esac
+    if [ -e "$nf_r" ] || [ -L "$nf_r" ]; then path="$nf_alt"; rpath="$nf_r"; fi
+  fi
+fi
 # CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer) is never
 # handed to the model. The folder is
 # compared by name and, when it exists, by its physical path. This deny is a second layer: a batch
@@ -389,7 +416,12 @@ noext_img=
 # StripMetadataTests. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
 # EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
 # XML text, its own source, which OCR of a render would only replace with less.
+# A notebook is not an image, but Read shows the image outputs saved in one as pixels. $nb sends it
+# to the notebook check below, and to nothing else: it is never handed to the binary.
+nb=
+[ "$ext" = ipynb ] && nb=1
 [ -n "$noext_img" ] || case "$ext" in
+  ipynb) ;;
   png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) ;;
   heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
   dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
@@ -468,7 +500,7 @@ if [ -n "$older_type" ] && [ -L "$rpath" ]; then
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
-[ -n "$pdf_name" ] || begin_image 2>/dev/null
+[ -n "$pdf_name" ] || [ -n "$nb" ] || begin_image 2>/dev/null
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
@@ -924,16 +956,14 @@ failed() {
     # cannot quietly turn this back into a fail-open.
     deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
          "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
-  elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
-       && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
+  elif [ -z "$pdf_name" ] && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
-    # The binary said there is no such file, and there is none, neither where the binary looked
-    # nor where the Read will look (.cwd): no pixels to keep out. Let the Read run and report the
-    # missing file itself, instead of a deny that blames the install. A file that exists but will
-    # not decode stays denied. Known limit: a file created between this check and the Read
-    # passes unredacted (a small check-then-use window on a fail-open path).
-    note error
-    hint "cheapshot: $path does not exist; letting the Read report it."
+    # The binary said there is no such file, and there is none where the binary and the Read
+    # look ($rpath: the name against .cwd). That is not a broken install, so the deny says what is
+    # wrong and names no reinstall. It is a deny in every mode, not a pass: the hook lets a Read
+    # go ahead only for a file it has looked at, and there is none here.
+    deny "$path does not exist, so there is nothing to read. Check the name." \
+         "cheapshot: $path does not exist; denied the Read."
   elif [ -z "$pdf_name" ] && [ -n "${sep:-}" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
     # A dash path on a binary older than 0.6.0, which does not know "--": a reinstall of the
     # same version will not help, an update will (PR #21 review).
@@ -1007,6 +1037,59 @@ failed() {
 
 if [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ]; then
   note passthrough_env
+  exit 0
+fi
+
+# A notebook (.ipynb). Read shows an image output saved in a notebook as pixels, which no OCR has
+# read, so the notebook is parsed here first. Every object key that starts with "image/" counts,
+# wherever it sits (a cell output's data, a markdown cell's attachment), whatever its case, and
+# so does a "png" or "jpeg" key (an image output in the older nbformat 3): more than Read shows,
+# never less. None: the Read goes ahead with no decision from the hook, as
+# before, so Claude Code's own permission rules run on the path as given. Any: the Read is
+# denied, and the user is told how to let the agent read the notebook (clear its outputs). The
+# Read is never pointed at a copy: an "allow" for a rewritten path would make the permission
+# rules check the copy and not the notebook (the CHE-464 decision for photos, below). A notebook
+# that is not there, is not a regular file (or whose path is not absolute, so it could be taken
+# for an option), holds a NUL byte (jq 1.7 stops reading at one), is
+# not one JSON document to jq, or takes longer than the budget is denied too: nothing unchecked
+# is opened. The binary is not used, so this works without it, in every mode.
+# Known limit: the notebook is checked and then read in place, so one rewritten between the check
+# and the Read (an editor's autosave, say) is not checked again.
+if [ -n "$nb" ]; then
+  nb_q=$(jq -rn --arg p "$rpath" '$p | @sh' 2>/dev/null) || nb_q=
+  [ -n "$nb_q" ] || nb_q="<the notebook>"
+  nb_fix="To let the agent read it, clear its outputs (in a terminal: jupyter nbconvert --clear-output --inplace $nb_q), or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
+  if [ ! -f "$rpath" ] || [ "${rpath#/}" = "$rpath" ]; then
+    if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
+      deny "$path does not exist, so there is nothing to read. Check the name." \
+           "cheapshot: $path does not exist; denied the Read."
+    else
+      deny "$path is not a regular file, so cheapshot could not check it for image outputs and it was not read. Tell the user." \
+           "cheapshot: $path is not a regular file, so it could not be checked for image outputs; denied the Read."
+    fi
+    exit 0
+  fi
+  bounded /bin/sh -c 'LC_ALL=C /usr/bin/tr -d "\000" < "$1" | /usr/bin/cmp -s - "$1"' sh "$rpath" 2>/dev/null; nb_rc=$?
+  nb_n=
+  if [ "$nb_rc" = 0 ]; then
+    nb_count='[.. | objects | keys_unsorted[] | ascii_downcase | select(startswith("image/") or . == "png" or . == "jpeg")] | length'
+    nb_n=$(bounded jq -r "$nb_count" "$rpath" 2>/dev/null); nb_rc=$?
+    [ "$nb_rc" = 0 ] || nb_n=
+  fi
+  case "$nb_n" in
+    0) exit 0 ;;
+    ''|*[!0-9]*)
+      if [ "$nb_rc" = 124 ]; then
+        deny "cheapshot could not check $path for image outputs in time, so it was not read. Tell the user." \
+             "cheapshot: checking the notebook $path for image outputs took too long; denied the Read. Run it again to retry. $nb_fix"
+      else
+        deny "cheapshot could not check $path for image outputs (it is not one JSON document), so it was not read. Tell the user." \
+             "cheapshot: the notebook $path is not one JSON document, so it could not be checked for image outputs; denied the Read. Open it in a notebook editor and save it again, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
+      fi
+      exit 0 ;;
+  esac
+  deny "$path holds image outputs, which cheapshot keeps out, so it was not read. Tell the user." \
+       "cheapshot: the notebook $path holds $nb_n image output(s), which Read would show as pixels; denied the Read. $nb_fix"
   exit 0
 fi
 

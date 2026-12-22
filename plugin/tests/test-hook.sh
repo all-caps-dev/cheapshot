@@ -1775,12 +1775,17 @@ fresh; stamp_pixels
 : > "$T/-dash.png"
 o=$(cd "$T" && input "-dash.png" | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')" in *"type #pixels."*) pass "dash path: bare keyword from PWD";; *) fail "dash path mask command: $o";; esac
-# Pre-push review: a missing image ("no such file", the real binary's message, and no file) is
-# not a broken install. The Read runs and reports the missing file; one that exists but will not
-# decode stays denied.
-fresh
-o=$(input "$T/missing.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: no such file $T/missing.png" run_hook 2>/dev/null)
-[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = "" ] && pass "missing image: the Read runs" || fail "missing image: the Read runs: $o"
+# A missing image ("no such file", the real binary's message, and no file) is not a broken
+# install, and it is not a pass either: the Read is denied in every mode, and told only that the
+# file is not there. One that exists but will not decode stays denied as before.
+for st in 0 1; do
+  fresh
+  o=$(input "$T/missing.png" | CHEAPSHOT_STRICT=$st FAKE_EXIT=1 FAKE_STDERR="cheapshot: no such file $T/missing.png" run_hook 2>/dev/null)
+  denied "missing image (strict=$st)"
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"missing.png does not exist"*) pass "missing image (strict=$st): the reason says it is not there";; *) fail "missing image (strict=$st) reason: $o";; esac
+  case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew "*|*"cheapshot allow"*|*reinstall*) fail "missing image (strict=$st): the user message blames the install: $o";; *"does not exist"*) pass "missing image (strict=$st): the user message blames nothing";; *) fail "missing image (strict=$st) user message: $o";; esac
+  grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "missing image (strict=$st): a deny is not a pass-through" || pass "missing image (strict=$st): not recorded as a pass-through"
+done
 # PR #21 review: a relative path missing from the hook's $PWD but present in the session's .cwd
 # (where Read resolves it) is a real image: denied, not passed as pixels.
 fresh
@@ -3502,5 +3507,171 @@ printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -
 o=$(input "$orig" | run_hook 2>/dev/null)
 [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] && grep -q "$orig" "$G/allow" && [ ! -e "$TMPDIR/realhome/read-copies" ] && pass "CHE-920: a home linked into \$TMPDIR is not used, nothing made there" || fail "CHE-920: linked home used: $o"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *'inside $TMPDIR'*) pass "CHE-920: the user is told the linked home is inside \$TMPDIR";; *) fail "CHE-920: linked home note: $o";; esac
+# A screenshot's name on macOS has a narrow no-break space (U+202F) before AM or PM; a name typed
+# with a plain space is not on disk. The hook then takes the file under the other spelling as the
+# one asked for, so it is read and redacted like any image. Both directions, any letter case,
+# absolute and relative to .cwd.
+nn=$(printf '\342\200\257')
+for pair in "Shot 3.04.05 PM.png|Shot 3.04.05${nn}PM.png" "Shot 3.04.05${nn}AM.png|Shot 3.04.05 AM.png" "shot 9.00.00 pm.PNG|shot 9.00.00${nn}pm.PNG"; do
+  asked=${pair%%|*}; disk=${pair#*|}
+  fresh
+  : > "$T/$disk"
+  o=$(input "$T/$asked" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    "deny:hello world"*) pass "other spelling on disk ($asked): read and redacted" ;;
+    *) fail "other spelling on disk ($asked): $o" ;;
+  esac
+  grep -qF -- "$T/$disk" "$FAKE_LOG" && pass "other spelling on disk ($asked): the binary read the file that is there" || fail "other spelling on disk ($asked): argv $(cat "$FAKE_LOG")"
+  fresh
+  mkdir "$T/sess"; : > "$T/sess/$disk"
+  o=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$T/sess" "$asked" | run_hook 2>/dev/null)
+  case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+    "deny:hello world"*) pass "other spelling in .cwd ($asked): read and redacted" ;;
+    *) fail "other spelling in .cwd ($asked): $o" ;;
+  esac
+done
+# The name as given wins when it is there: the other spelling beside it is left alone.
+fresh
+: > "$T/Shot 1.00.00 PM.png"; : > "$T/Shot 1.00.00${nn}PM.png"
+o=$(input "$T/Shot 1.00.00 PM.png" | run_hook 2>/dev/null)
+grep -qF -- "$T/Shot 1.00.00 PM.png" "$FAKE_LOG" && ! grep -qF -- "$T/Shot 1.00.00${nn}PM.png" "$FAKE_LOG" && pass "both spellings on disk: the name as given is read" || fail "both spellings on disk: argv $(cat "$FAKE_LOG")"
+# Neither spelling there: denied, like any missing image. Only AM or PM before .png counts: a
+# .jpg beside its other spelling is a missing image too.
+fresh
+o=$(input "$T/Shot 2.00.00 PM.png" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: no such file $T/Shot 2.00.00 PM.png" run_hook 2>/dev/null)
+denied "neither spelling on disk"
+fresh
+: > "$T/Shot 2.00.00${nn}PM.jpg"
+o=$(input "$T/Shot 2.00.00 PM.jpg" | FAKE_EXIT=1 FAKE_STDERR="cheapshot: no such file $T/Shot 2.00.00 PM.jpg" run_hook 2>/dev/null)
+denied "other spelling of a .jpg name"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"does not exist"*) pass "other spelling of a .jpg name: told it is not there";; *) fail "other spelling of a .jpg name: $o";; esac
+# A relative name that is not in .cwd is missing, even when the hook's own folder has that name.
+fresh
+mkdir "$T/sess" "$T/here"; : > "$T/here/only-here.png"
+o=$(cd "$T/here" && printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"only-here.png"}}' "$T/sess" \
+  | FAKE_EXIT=1 FAKE_STDERR="cheapshot: no such file $T/sess/only-here.png" run_hook 2>/dev/null)
+denied "relative image missing from .cwd"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"does not exist"*) pass "relative image missing from .cwd: told it is not there";; *) fail "relative image missing from .cwd: $o";; esac
+# An allow entry is matched by the name of the file that is read: one written for the plain-space
+# name does not cover the file under the other spelling.
+fresh
+: > "$T/Shot 4.00.00${nn}PM.png"
+printf '%s\n' "$T/Shot 4.00.00 PM.png" > "$G/allow"
+o=$(input "$T/Shot 4.00.00 PM.png" | run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty'):$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in
+  "deny:hello world"*) pass "allow entry under the other spelling: still read and redacted" ;;
+  *) fail "allow entry under the other spelling: $o" ;;
+esac
+# And one made for the file on disk is used when the Read asks with the plain space: the Read is
+# pointed at the checked copy, as for any image allow.
+fresh
+now=$(date +%s)
+orig="$T/Shot 5.00.00${nn}PM.png"; printf 'original' > "$orig"
+mkdir -m 700 "$G/allowed"; c="$G/allowed/shot5-allowed.png"; printf 'stripped' > "$c"
+printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$(shasum -a 256 "$c" | cut -d' ' -f1)" "$c" > "$G/allow"
+o=$(input "$T/Shot 5.00.00 PM.png" | run_hook 2>/dev/null)
+[ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = allow ] && pass "allow entry for the file on disk: used when asked with a plain space" || fail "allow entry for the file on disk: $o"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')" in "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.*/*) pass "allow entry for the file on disk: the Read gets the checked copy";; *) fail "allow entry for the file on disk: copy path: $o";; esac
+
+# A notebook (.ipynb): Read shows an image output saved in one as pixels, so the hook parses the
+# notebook first. No image output: no decision and no rewrite, so Claude Code's own permission rules
+# run on the notebook's path, and the binary is not run.
+fresh
+printf '%s' '{"cells":[{"cell_type":"code","source":["print(1)"],"outputs":[{"output_type":"stream","text":["1\n"]}]}],"nbformat":4}' > "$T/clean.ipynb"
+o=$(input "$T/clean.ipynb" | run_hook 2>/dev/null); code=$?
+[ "$code" = 0 ] && [ -z "$o" ] && pass "notebook with no image output: the Read goes ahead" || fail "notebook with no image output (code=$code): $o"
+[ ! -s "$FAKE_LOG" ] && pass "notebook with no image output: the binary is not run" || fail "notebook with no image output: argv $(cat "$FAKE_LOG")"
+# nb_denied: $1 label; $o the hook output. A deny with no rewrite and no copy made (CHE-464: an
+# "allow" for a copy would take the Read out of the permission rules on the notebook's own path).
+nb_denied() {
+  denied "$1"
+  [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput // empty')" ] && pass "$1: the Read is not rewritten" || fail "$1: rewritten: $o"
+  [ -z "$(find "$CHEAPSHOT_HOME" -name '*.ipynb' 2>/dev/null)" ] && pass "$1: no copy is made" || fail "$1: a copy was made"
+  [ ! -s "$FAKE_LOG" ] && pass "$1: the binary is not run" || fail "$1: argv $(cat "$FAKE_LOG")"
+}
+# Image outputs, one shape at a time: a cell output, a markdown attachment, a key written with a
+# JSON escape, a key in capitals, an nbformat 3 output, a key deep in other data, and a second
+# copy of a key (the last one wins in JSON). Each is denied in default and strict mode, and the
+# user is told how to let the agent read the notebook; the agent is not.
+nb_shape() {
+  case "$1" in
+    output) printf '%s' '{"cells":[{"cell_type":"code","source":["plot()"],"outputs":[{"output_type":"display_data","data":{"image/png":"QUJD","text/plain":["<Figure>"]}}]}],"nbformat":4}' ;;
+    attachment) printf '%s' '{"cells":[{"cell_type":"markdown","source":["hi"],"attachments":{"a.png":{"image/png":"QUJD"}}}],"nbformat":4}' ;;
+    escaped) printf '%s' '{"cells":[{"cell_type":"code","source":[],"outputs":[{"output_type":"display_data","data":{"im\u0061ge/jpeg":"QUJD"}}]}],"nbformat":4}' ;;
+    capitals) printf '%s' '{"cells":[{"cell_type":"code","source":[],"outputs":[{"output_type":"display_data","data":{"IMAGE/GIF":"QUJD"}}]}],"nbformat":4}' ;;
+    nbformat3) printf '%s' '{"worksheets":[{"cells":[{"cell_type":"code","input":["plot()"],"outputs":[{"output_type":"display_data","png":"QUJD"}]}]}],"nbformat":3}' ;;
+    deep) printf '%s' '{"cells":[],"metadata":{"a":[{"b":{"c":[[{"image/webp":"QUJD"}]]}}]},"nbformat":4}' ;;
+    twice) printf '%s' '{"cells":[{"cell_type":"code","source":[],"outputs":[{"output_type":"display_data","data":{"text/plain":"x"},"data":{"image/png":"QUJD"}}]}],"nbformat":4}' ;;
+  esac
+}
+for shape in output attachment escaped capitals nbformat3 deep twice; do
+  for st in 0 1; do
+    for name in plot.ipynb PLOT.IPYNB; do
+      fresh
+      nb_shape "$shape" > "$T/$name"
+      o=$(input "$T/$name" | CHEAPSHOT_STRICT=$st run_hook 2>/dev/null)
+      nb_denied "notebook image output ($shape, $name, strict=$st)"
+      case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"1 image output(s)"*"--clear-output"*) pass "notebook image output ($shape, $name, strict=$st): the user is told the count and the fix";; *) fail "notebook image output ($shape, $name, strict=$st) user message: $o";; esac
+      case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"clear-output"*|*CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*) fail "notebook image output ($shape, $name, strict=$st): the agent's reason names a fix or bypass: $o";; *"holds image outputs"*) pass "notebook image output ($shape, $name, strict=$st): the agent's reason names no fix or bypass";; *) fail "notebook image output ($shape, $name, strict=$st) reason: $o";; esac
+      grep -q QUJD "$T/$name" && pass "notebook image output ($shape, $name, strict=$st): the notebook is untouched" || fail "notebook image output ($shape, $name, strict=$st): the notebook changed"
+    done
+  done
+done
+# Read parameters make no difference: an offset and limit on a notebook with an image output.
+fresh
+nb_shape output > "$T/plot.ipynb"
+o=$(printf '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s","offset":1,"limit":5}}' "$T/plot.ipynb" | run_hook 2>/dev/null)
+nb_denied "notebook image output with offset and limit"
+# A link named .ipynb is typed by its name and checked through the link.
+fresh
+nb_shape output > "$T/real.json"; ln -s "$T/real.json" "$T/link.ipynb"
+o=$(input "$T/link.ipynb" | run_hook 2>/dev/null); nb_denied "notebook-named link to a file with an image output"
+# Nothing unchecked is opened: not one JSON document (cut short, two documents, empty, a NUL byte
+# before a second document, UTF-16), not there, a dangling link, a folder, a FIFO.
+fresh
+printf '%s' '{"cells":[' > "$T/broken.ipynb"
+o=$(input "$T/broken.ipynb" | run_hook 2>/dev/null); nb_denied "notebook that is not JSON"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"not one JSON document"*) pass "notebook that is not JSON: the user is told why";; *) fail "notebook that is not JSON user message: $o";; esac
+fresh
+{ nb_shape output; nb_shape output; } > "$T/two.ipynb"
+o=$(input "$T/two.ipynb" | run_hook 2>/dev/null); nb_denied "notebook file holding two JSON documents"
+fresh
+: > "$T/empty.ipynb"
+o=$(input "$T/empty.ipynb" | run_hook 2>/dev/null); nb_denied "empty notebook file"
+fresh
+{ printf '%s' '{"cells":[]}'; printf '\000'; nb_shape output; } > "$T/nul.ipynb"
+o=$(input "$T/nul.ipynb" | run_hook 2>/dev/null); nb_denied "notebook with a NUL byte before a second document"
+fresh
+{ printf '\377\376'; nb_shape output | sed 's/./&\x00/g'; } > "$T/utf16.ipynb" 2>/dev/null
+o=$(input "$T/utf16.ipynb" | run_hook 2>/dev/null); nb_denied "notebook that is not UTF-8"
+fresh
+o=$(input "$T/gone.ipynb" | run_hook 2>/dev/null); nb_denied "missing notebook"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"gone.ipynb does not exist"*) pass "missing notebook: the reason says it is not there";; *) fail "missing notebook reason: $o";; esac
+fresh
+ln -s "$T/nowhere.json" "$T/dangling.ipynb"
+o=$(input "$T/dangling.ipynb" | run_hook 2>/dev/null); nb_denied "dangling notebook link"
+fresh
+mkdir "$T/dir.ipynb"
+o=$(input "$T/dir.ipynb" | run_hook 2>/dev/null); nb_denied "folder named like a notebook"
+fresh
+mkfifo "$T/pipe.ipynb"
+o=$(input "$T/pipe.ipynb" | run_hook 2>/dev/null); nb_denied "FIFO named like a notebook"
+# A check that runs out of the hook's budget is denied, and the user is told it was the time.
+fresh
+nb_shape output > "$T/plot.ipynb"
+slowjq=$(mktemp -d "$ROOT/slowjq.XXXXXX")
+printf '#!/bin/sh\ncase "$*" in *keys_unsorted*) sleep 30 ;; esac\nexec %s "$@"\n' "$(command -v jq)" > "$slowjq/jq"; chmod +x "$slowjq/jq"
+o=$(input "$T/plot.ipynb" | CHEAPSHOT_TEST_HOOK_BUDGET=2 PATH="$slowjq:$fake:$PATH" ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+denied "notebook check out of time"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"took too long"*) pass "notebook check out of time: the user is told it was the time";; *) fail "notebook check out of time user message: $o";; esac
+# Without jq the notebook cannot be checked, so it is denied like an image; a person's
+# CHEAPSHOT_PASSTHROUGH=1 still passes it.
+fresh
+nb_shape output > "$T/plot.ipynb"
+o=$(input "$T/plot.ipynb" | PATH="$nojq" /bin/sh "$hook" 2>/dev/null); denied "notebook without jq"
+fresh
+nb_shape output > "$T/plot.ipynb"
+o=$(input "$T/plot.ipynb" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null)
+[ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" ] && pass "notebook: CHEAPSHOT_PASSTHROUGH=1 passes it" || fail "notebook with CHEAPSHOT_PASSTHROUGH=1: $o"
 echo "$fails failure(s)"
 [ "$fails" = 0 ]
