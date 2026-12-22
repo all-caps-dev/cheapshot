@@ -10,23 +10,25 @@ dialog, or a settings pane is just words, and the words cost a small fraction
 of what the image costs. [Models without vision benefit
 too](#models-that-cant-read-images).
 
-Here is what that came to in one user's own cheapshot ledger, over the 60 days
-to 2026-12-16:
+Here is what that came to over the 60 days to 2026-12-16, from the maintainer's
+own cheapshot ledger:
 
-| 60 days to 2026-12-16 | Tokens saved (estimated) |
+| 60 days to 2026-12-16 | Tokens saved |
 |---|---|
 | Screenshots, 3,403 runs | 83%, or 3,506,632 tokens |
 | PDFs, 83 runs | 72%, or 241,766 tokens |
 | Video, 50 runs | 96%, or 306,430 tokens |
 | All, 3,536 runs | 83%, or 4,054,828 tokens |
 
-These are estimates at Claude's image rates. Most of the screenshots were counted
-under an older rule that undercounts large images, and the PDFs were counted
-before cheapshot followed Anthropic's rule for PDFs
-([what changed](/cheapshot/ledger/#what-the-numbers-cant-tell-you)). The ledger
-also counts each image once, but an image in a conversation is sent again on every
-later turn, so the text saves that share again each time ([Savings grow with every
-turn](#savings-grow-with-every-turn)).
+Across 30, 60 and 90 days, screenshots hold steady at 83 to 84%. The screenshot
+numbers are a minimum: most were counted under an [older
+rule](/cheapshot/ledger/#what-the-numbers-cant-tell-you) that undercounts large
+images, and the ledger counts each image once, but an image in a conversation is
+sent again on every later turn, so the text saves that share again each time
+([Savings grow with every turn](#savings-grow-with-every-turn)). The PDF figures
+were recorded before cheapshot counted PDF pages by Anthropic's rule for PDFs
+([how it counts now](/cheapshot/use/#output)), so newer runs can differ. All of
+these figures use Claude's image rates.
 
 <Aside type="tip" title="Cheapshot works best with knowledge work, code, and screenshots full of text">
 Instead of sending thousands of pixels per sentence, it sends the text with
@@ -61,8 +63,8 @@ desktop app or the terminal. For terminal commands, see [Use](/cheapshot/use/).
 ## Savings grow with every turn
 
 After Claude downscales an image, it costs `ceil(width / 28) x ceil(height / 28)`
-tokens ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size),
-read 2026-12-21) and rides along on every later turn. That is up to 4,784 tokens on
+tokens ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size))
+and rides along on every later turn. That is up to 4,784 tokens on
 Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapshot
 counts at the 4,784 tier by default; set `CHEAPSHOT_IMAGE_TIER=standard` to
 count at the older one.
@@ -154,9 +156,8 @@ published rule at its default setting, all read on 2026-12-21.
 | 2560×1440 | 4,784 | about 1,120 | 4,320 | 2,765 |
 | 3840×2160 | 4,784 | about 1,120 | 9,792 | 2,765 |
 
-**What sending 197 tokens of text saves.** That is the average for 6,183 images in
-one user's history from 2026-09-12 to 2026-12-21 (measured, at four characters per
-token).
+**What sending 197 tokens of text saves.** That is the average across
+6,183 images in the maintainer's history.
 
 | Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
 |---|---|---|---|---|

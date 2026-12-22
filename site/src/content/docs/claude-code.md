@@ -197,8 +197,7 @@ plugins](/cheapshot/install/#update) to get it.
 ### Layout hints and when to use `#pixels`
 
 With each pasted image, `cheapshot-paste` also sends a short layout block, worked
-out from the box around each line of text
-([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/paste-plugin/hooks/core.ts#L1077-L1109)).
+out from the box around each line of text.
 
 | The model can tell | The model can't tell |
 |---|---|

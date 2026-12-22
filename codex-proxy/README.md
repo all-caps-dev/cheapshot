@@ -2,7 +2,7 @@
 
 A stdio pass-through in front of `codex app-server`. Codex clients that start their engine through it can take a pasted or dragged image, and the engine gets cheapshot's redacted OCR text in its place. The image itself is never forwarded.
 
-> **Status.** Tested on macOS on 2026-12-20 with the ChatGPT desktop app 26.1215.40051 and Codex CLI 0.179.0: paste and drag by hand, and the `#pixels` refusal by script against the real engine. Not tested as Orca's Codex command. The `#pixels` refusal ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/codex-proxy/src/proxy.ts#L356-L359)) is on `main` and not in the v0.7.2 tag.
+> **Status.** Tested on macOS on 2026-12-20 with the ChatGPT desktop app 26.1215.40051 and Codex CLI 0.179.0: paste and drag by hand, and the `#pixels` refusal by script against the real engine. Not tested as Orca's Codex command. The `#pixels` refusal is on `main` and not in the v0.7.2 tag.
 
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked.
 

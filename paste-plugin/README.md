@@ -196,7 +196,7 @@ It is asked for only when all of these hold: the prompt is your own (typed, or f
 
 ## Layout hints
 
-cheapshot's JSON carries a box for every line it read. After each image's OCR block the plugin adds a short block worked out from those boxes ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/paste-plugin/hooks/core.ts#L1077-L1109)):
+cheapshot's JSON carries a box for every line it read. After each image's OCR block the plugin adds a short block worked out from those boxes:
 
 ```
 [Image #1 layout, from OCR line boxes in px (text only; pictures, rules and colour not seen)]

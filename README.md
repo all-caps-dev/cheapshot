@@ -23,7 +23,7 @@ When you show an agent a screenshot, the words are often all it needs. Cheapshot
 - **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image. **Inferred:** nothing in cheapshot stops the image; the row relies on the guard marking every model text-only, and token counts gave no sign that the image was sent.
 - **Codex:** every row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/), which blocks images. [codex-proxy](codex-proxy/README.md) turns them into text in the ChatGPT app. Orca chat also needs the MCP server; the [Codex page](https://all-caps-dev.github.io/cheapshot/codex/) covers that and the plugin. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
 - **Antigravity:** [agy-proxy](agy-proxy/README.md) covers pastes in T3 Code and Orca chat. [agy-plugin](agy-plugin/README.md) covers files read by path.
-- **T3 Code:** Claude threads use the Claude Code plugins. In each Codex or Antigravity thread, send text first: T3 can send the first message's attachments to the model that writes the thread title. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/).
+- **T3 Code:** Claude threads use the Claude Code plugins. T3's Gemini and OpenAI providers are also tested through the MCP server. In each Codex or Antigravity thread, send text first: T3 can send the first message's attachments to the model that writes the thread title. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/).
 
 ## Why
 
@@ -38,9 +38,9 @@ Four high-resolution screenshots cost 9,072 tokens as images and 733 as text. Cl
 | 20 | 181,440 | 14,660 | 166,780 |
 | 30 | 272,160 | 21,990 | 250,170 |
 
-The 9,072 and 733 token figures were measured by the maintainer. Each later row is those two figures times the number of turns.
+An image costs `ceil(width / 28) × ceil(height / 28)` tokens after Claude shrinks it to fit its limits, up to 4,784 tokens on Claude 4.7 and later ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)). It stays in the conversation and is sent again on every later turn, at the cache-read rate when prompt caching hits. Text tokens are estimated at four characters per token. A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)). A 1920×1080 screenshot is 2,691 tokens, and the text in the maintainer's screenshots averages 197, which saves 93%. Text is not always cheaper: a small image full of words can cost more as text, and Gemini and OpenAI count images differently. See [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
-An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. On the API, later turns bill at the lower cache-read rate when prompt caching hits. Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor). Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
+Text is also the only way some models can see at all. Models served through an Anthropic-compatible endpoint, such as Claude Code pointed at DeepSeek, GLM or a local model, may not have vision. Cheapshot turns screenshots, PDFs and recordings into text they can read. Everything runs on-device: no network, no cloud OCR, no extra API calls.
 
 ## Install
 
@@ -104,7 +104,7 @@ Then start a new session. `cheapshot` reads a path you give Claude, such as `Rea
 
 ## MCP server
 
-A standalone stdio server for other MCP hosts. The Claude Code plugin already bundles it.
+A standalone stdio server for T3 Code's non-Claude providers and other MCP hosts. The Claude Code plugin already bundles it.
 
 ```bash
 npx -y cheapshot-mcp@0.1.8

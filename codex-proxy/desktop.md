@@ -4,7 +4,7 @@ Use this launcher for **local Codex threads** in the ChatGPT desktop app. It sta
 
 ## Before you start
 
-- Use macOS 13 or newer, cheapshot 0.7.1 or newer and Node 22.18 or newer. Last hand-tested on 2026-12-20 with ChatGPT 26.1215.40051 and Codex CLI 0.179.0. Record your installed versions before checking.
+- Use macOS 13 or newer, cheapshot 0.7.1 or newer and Node 22.18 or newer. The target versions are ChatGPT 26.1212.42035 and Codex CLI 0.178.0 or 0.179.0, last hand-tested on 2026-12-20 with ChatGPT 26.1215.40051 and Codex CLI 0.179.0. Record your installed versions before checking.
 - Keep a managed text-only model list and the managed prompt hook in place for **both** the installed CLI and the app's bundled engine. Check Settings > Hooks. Without the text-only list, a normal launch or an ignored override may let images through.
 - Make a synthetic PNG with large text reading `key AKIA` followed immediately by 16 capital letters. Use only that image for these checks. Redaction is best-effort.
 

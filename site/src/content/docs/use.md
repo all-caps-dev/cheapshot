@@ -162,8 +162,8 @@ tokens, as the ledger does (the `--stats` input count still includes text files)
 Image and video token figures count at the high tier by default: an image costs
 `ceil(width / 28) x ceil(height / 28)` tokens after Claude's downscale, up to
 4,784 tokens on Claude 4.7 and later models
-([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size),
-read 2026-12-21). `CHEAPSHOT_IMAGE_TIER=standard`
+([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)).
+`CHEAPSHOT_IMAGE_TIER=standard`
 counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
 The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
@@ -171,7 +171,7 @@ falls back to counting images and video at high. Gemini and OpenAI count images
 differently: see [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
 
 A PDF page counts by Anthropic's rule for PDFs
-([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs), read 2026-12-21):
+([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs), pages read 2026-12-21):
 the page's image, at most 1,568 tokens on every model, plus the text extracted
 from the page. Cheapshot estimates that text from the PDF's own text layer, at
 four characters per token; a page with no text layer adds only its image. The

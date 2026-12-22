@@ -306,8 +306,7 @@ TSV lines that do not parse are skipped and counted in the output.
   converted to Gemini or OpenAI prices. See
   [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
 - **Large images before 2026-12-08 are undercounted.** Until then cheapshot used
-  an older rule, pixels divided by 750, after shrinking the image to 1,568 px
-  ([the change](https://github.com/all-caps-dev/cheapshot/commit/82cee51699b23b2e4f0a2dbab1e29e2456848acb)).
+  an older rule, pixels divided by 750, after shrinking the image to 1,568 px.
   Old lines stay as they were recorded.
 - **PDF savings are estimates.** For a PDF, the ledger counts what an agent would
   have paid to be sent the pages: each page's image, from its size, plus its

@@ -20,9 +20,9 @@ original image. Adding `--clipboard-out` for an image writes a masked PNG.
 
 ## Before installing
 
-This is a **machine-wide policy** for local Codex on macOS, last tested with
-Codex CLI 0.179.0 ([results by app](/cheapshot/install/#codex-and-chatgpt)). The
-CLI attaches to a managed background
+This is a **machine-wide policy** for local Codex on macOS, targeting
+Codex CLI 0.178.0 and 0.179.0 ([results by app](/cheapshot/install/#codex-and-chatgpt)
+on 0.179.0). The CLI attaches to a managed background
 daemon (`codex app-server`) that updates on its own schedule, so its
 version can differ from the CLI's. The policy needs an administrator, a
 trusted [cheapshot checkout](https://github.com/all-caps-dev/cheapshot),
@@ -159,8 +159,8 @@ updates. A model's answer alone cannot establish what the client uploaded.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude
   Code paste plugin's whole-word marker, any case) is blocked before any
-  read ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/codex-guard/guard.py#L135-L136); on `main`, not in the
-  v0.7.2 tag): Codex gets images only as redacted text, never as pixels. Remove
+  read (on `main`, not in the v0.7.2 tag): Codex gets images only as
+  redacted text, never as pixels. Remove
   `#pixels` to send the image as text. Without an image the marker is
   ordinary text.
 - `PreToolUse` guards calls to `view_image` when that tool is enabled.
