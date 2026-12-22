@@ -173,45 +173,8 @@ public enum Layout {
     /// exactly the old whole-frame row sort.
     static func columns(_ lines: [OCRLine]) -> [[Int]] {
         guard !lines.isEmpty else { return [] }
-        let gap = columnGap * rowPitch(lines)
-        // A non-finite box has no span to place with. Those lines ride along with the rightmost
-        // column and take their row position there; within the row a line with a finite left edge
-        // sorts by it, and one without sorts last (`readingOrder`). A non-finite row parks at the
-        // end besides.
-        var spans: [(i: Int, lo: CGFloat, hi: CGFloat)] = []
-        var unplaced: [Int] = []
-        for (i, l) in lines.enumerated() {
-            let (lo, hi, _) = edges(l.bbox)                          // not minX/maxX: CHE-140
-            if lo.isFinite, hi.isFinite, hi >= lo { spans.append((i, lo, hi)) } else { unplaced.append(i) }
-        }
-        var groups: [(idx: [Int], lo: CGFloat, hi: CGFloat)] = []
-        // Sorted by left edge, so `s.lo - last.hi` is the gap to the group so far; a negative
-        // value is an overlap.
-        for s in spans.sorted(by: { $0.lo != $1.lo ? $0.lo < $1.lo : $0.hi < $1.hi }) {
-            if var last = groups.last, s.lo - last.hi < gap {
-                last.idx.append(s.i); last.hi = max(last.hi, s.hi)
-                groups[groups.count - 1] = last
-            } else {
-                groups.append(([s.i], s.lo, s.hi))
-            }
-        }
-        let real = groups.indices.filter { groups[$0].idx.count >= minimumColumnLines }
-        guard real.count >= 2 else { return [readingOrder(Array(lines.indices), in: lines)] }
-        let isColumn = Set(real)
-        var buckets: [[Int]] = real.map { groups[$0].idx }       // already left to right
-        for (g, group) in groups.enumerated() where !isColumn.contains(g) {
-            var best = 0
-            var bestDistance = CGFloat.infinity
-            // Strictly closer wins, so a group exactly as far from two columns merges into the
-            // leftmost of them: `real` is already left to right.
-            for (k, c) in real.enumerated() {
-                let d = max(0, max(groups[c].lo - group.hi, group.lo - groups[c].hi))
-                if d < bestDistance { bestDistance = d; best = k }
-            }
-            buckets[best].append(contentsOf: group.idx)
-        }
-        buckets[buckets.count - 1].append(contentsOf: unplaced)
-        return buckets.map { readingOrder($0, in: lines) }
+        let (placed, unplaced) = placement(lines)
+        return group(placed, riders: unplaced, in: lines, gap: columnGap * rowPitch(lines))
     }
 
     /// Column-major: the columns left to right, each one in its own reading order.
@@ -221,11 +184,10 @@ public enum Layout {
 
     // MARK: - Display order (CHE-933, CHE-934, CHE-935)
     //
-    // Everything above is main's layout, and every caller that decides what is a secret or which
-    // pixels to paint reads it: `sorted`, `columns`, `monospaceRuns`, `render`. Changing that order
-    // changes which lines a cross-line rule sees as neighbours, so a label and its value could part
-    // and leave the value unredacted. The order below is only for the text shown to the model, and
-    // it is applied to lines that were already redacted in main's order (`shown`).
+    // Redaction and masking read columns through sorted. Changing neighbours
+    // can separate a label from its value. Only shown and shownColumns apply
+    // display order after redaction. Both paths share placement, spanGroups
+    // and group, so keep display-only changes out of those helpers.
 
     /// The display order: `columns`, except that the frame is first cut into horizontal bands
     /// (`bands`) and each band is grouped into columns on its own, top to bottom. Where `bands`
@@ -278,6 +240,8 @@ public enum Layout {
         return out
     }
 
+    // MARK: - Column grouping shared with redaction and masking
+
     /// The lines split by whether their horizontal span is usable: `placed` have a finite left and
     /// right edge, `unplaced` do not. Both lists keep input order.
     static func placement(_ lines: [OCRLine]) -> (placed: [Int], unplaced: [Int]) {
@@ -300,9 +264,10 @@ public enum Layout {
         // Sorted by left edge, so `s.lo - last.hi` is the gap to the group so far; a negative
         // value is an overlap.
         for s in spans.sorted(by: { $0.lo != $1.lo ? $0.lo < $1.lo : $0.hi < $1.hi }) {
-            if var last = groups.last, s.lo - last.hi < gap {
-                last.idx.append(s.i); last.hi = max(last.hi, s.hi)
-                groups[groups.count - 1] = last
+            if let k = groups.indices.last, s.lo - groups[k].hi < gap {
+                // Mutate in place. Copying the tuple shares its array before each append.
+                groups[k].idx.append(s.i)
+                groups[k].hi = max(groups[k].hi, s.hi)
             } else {
                 groups.append(([s.i], s.lo, s.hi))
             }
@@ -355,6 +320,8 @@ public enum Layout {
         return buckets.map { readingOrder($0, in: lines) }
     }
 
+    // MARK: - Display bands
+
     /// The placed lines cut into horizontal bands, top to bottom, each band's indices ascending;
     /// nil when the frame is one band, or when cutting it would not change how any part of it
     /// splits into columns (then `shownColumns` is exactly `columns`).
@@ -391,9 +358,9 @@ public enum Layout {
         // band open until the lines beside it have passed it.
         var strips: [(idx: [Int], top: CGFloat, bottom: CGFloat)] = []
         for r in rows {
-            if var last = strips.last, r.top - last.bottom <= bandGap * pitch {
-                last.idx.append(r.i); last.bottom = max(last.bottom, r.bottom)
-                strips[strips.count - 1] = last
+            if let k = strips.indices.last, r.top - strips[k].bottom <= bandGap * pitch {
+                strips[k].idx.append(r.i)
+                strips[k].bottom = max(strips[k].bottom, r.bottom)
             } else {
                 strips.append(([r.i], r.top, r.bottom))
             }
@@ -608,18 +575,23 @@ public enum Layout {
             runs.append(first.i..<end)
         }
 
+        var minimum = CGFloat.infinity, maximum: CGFloat = 0
         for (i, line) in lines.enumerated() {
             guard let cell = vote(line) else { continue }             // no evidence: may join, does not vote
             let e = edges(line.bbox)                                  // not minX/maxX: CHE-140
-            let v = (i: i, cell: cell, lo: e.lo, hi: e.hi)
-            if voters.isEmpty {
-                voters = [v]                                          // a run starts at its first voter
-            } else if isTight(voters.map(\.cell) + [cell]) {
-                voters.append(v)
-            } else {
+            minimum = min(minimum, cell)
+            maximum = max(maximum, cell)
+            // The median is at least the minimum, so this quotient bounds the
+            // spread from above. Only accept on that bound. Near the cutoff,
+            // or for zero and infinite widths, use the original median test.
+            let tight = minimum > 0 && maximum.isFinite && (maximum - minimum) / minimum <= monospaceTolerance
+            if !voters.isEmpty && !tight && !isTight(voters.map(\.cell) + [cell]) {
                 emit(voters[...], upTo: i)
-                voters = [v]
+                voters.removeAll(keepingCapacity: true)
+                minimum = cell
+                maximum = cell
             }
+            voters.append((i, cell, e.lo, e.hi))
         }
         emit(voters[...], upTo: lines.count)
         return runs
