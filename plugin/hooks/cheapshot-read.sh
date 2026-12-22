@@ -1238,6 +1238,7 @@ seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
 seal_of() { so_h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && so_h=${so_h%% *} && [ "${#so_h}" = 64 ]; }
 sealed_read() {
   sealed=""
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
   sr_beside="${1%/*}/._${1##*/}"
   [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
   sr_all=$(cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
@@ -1247,6 +1248,15 @@ sealed_read() {
 }
 # seal_file: puts the seal for the bytes $2 on the file $1, which holds them.
 seal_file() { seal_of "$2" && "$seal_bin" -w "$seal_name" "$so_h" "$1" 2>/dev/null; }
+# live_entry: does the allow file hold an entry for this file that has not expired? Used only to
+# decide whether to tell the user about a file that was not used, never to use an entry.
+live_entry() {
+  CS_P="$path" CS_R="$rpath" awk -F '\t' -v now="$(date +%s)" '
+    function same(a, b) { return b != "" && (a == b || "/private" a == b || a == "/private" b) }
+    function mine(a) { return same(a, ENVIRON["CS_P"]) || same(a, ENVIRON["CS_R"]) }
+    $1 + 0 >= now + 0 && (mine($2) || mine($4)) { f = 1 }
+    END { exit !f }' "$allow" 2>/dev/null
+}
 # next_record: takes one complete record off $sealed into exp, p, sum and copy. Fails at the end.
 # Split in the shell, not with a here-document, which some shells write to a file in $TMPDIR. A
 # last line with no newline is not a record.
@@ -1286,9 +1296,9 @@ fi
 tab=$(printf '\t')
 if [ "$locked" = 1 ] && ! sealed_read "$allow"; then
   # Nothing in it is used and it is left as it is; the next `cheapshot allow` or `mask` replaces
-  # it. Told to the user only when an entry in it may be for this path, as for a busy file above.
+  # it. Told to the user only when it holds an entry for this path that has not expired.
   locked=0; drop_dir "$allow_lock"
-  if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null; then
+  if live_entry; then
     echo "cheapshot: the allow file does not carry this version's seal, so no entry was used for $path." >&2
     mask_note="(An allow entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
   fi

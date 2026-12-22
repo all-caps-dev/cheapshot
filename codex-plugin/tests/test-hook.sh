@@ -907,6 +907,19 @@ cp "$G/allow" "$T/allow.before"; rm "$G/allow"; cat "$T/allow.before" > "$G/allo
 NO_SEAL=1; run; unset NO_SEAL
 [ "$(dec)" = deny ] && cmp -s "$G/allow" "$T/allow.before" && pass "seal: an unsealed entry is not used" || fail "seal: unsealed entry: $o"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: the user is told to update";; *) fail "seal: no note: $o";; esac
+printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$m" "$(sha "$m")" > "$G/allow"
+NO_SEAL=1; run; unset NO_SEAL
+case "$o" in *"brew upgrade"*) fail "seal: expired entry: told to update: $o";; *) pass "seal: an expired unsealed entry gives no update note";; esac
+# The hook seals its own rewrite: the second of two entries still works, once.
+fresh; mask_fixture
+m2="$TMPDIR/m2.png"; printf 'second fixture' > "$m2"
+printf '%s\t%s\t%s\n' "$(( $(date +%s) + 300 ))" "$m2" "$(sha "$m2")" >> "$G/allow"; seal "$G/allow"
+NO_SEAL=1
+run; [ "$(dec)" = allow ] && pass "seal: the first of two entries is used" || fail "seal: first of two: $o"
+input "$m2" > "$TMPDIR/in"
+run; [ "$(dec)" = allow ] && pass "seal: the second works after the hook's rewrite" || fail "seal: second of two: $o"
+run; [ "$(dec)" = deny ] && pass "seal: and only once" || fail "seal: second entry used twice: $o"
+unset NO_SEAL
 
 # 16. The hook never answers ask, and never a bare allow, anywhere in its source.
 grep -n '"ask"' "$hook" && fail "the hook source contains \"ask\"" || pass "no \"ask\" in the hook source"

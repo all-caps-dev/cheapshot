@@ -145,6 +145,12 @@ check "$(CHEAPSHOT_STRICT=1 submit '#originals')" "$blocked"' and (.reason | con
 test -z "$(CHEAPSHOT_NO_ORIGINALS=1 submit '#originals')"
 fresh
 check "$(FAKE_ORIG=old submit '#originals')" "$blocked"' and (.reason | contains("brew upgrade"))'
+# A binary older than the plugin gets no session marker; the person is told to update.
+check "$(FAKE_NO_SEALED=1 submit '#originals' s3)" "$blocked"' and (.reason | contains("brew upgrade"))'
+check "$(submit '#originals' s3)" "$blocked"' and (.reason | contains("no recent image"))'
+check "$(FAKE_NO_SEALED=1 submit '#pixels shot.png' s3)" '(has("decision") | not) and (.systemMessage | contains("brew upgrade"))'
+test -z "$(submit '#pixels shot.png' s3)"
+test -z "$(FAKE_NO_SEALED=1 submit 'ordinary' s3)"
 echo 'ok  strict mode, the off switch and an old binary'
 
 # The near miss is an ordinary prompt, with a word to the person.

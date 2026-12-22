@@ -116,6 +116,9 @@ final class AllowGrantsFolderTests: XCTestCase {
         let after = try String(contentsOfFile: allowPath, encoding: .utf8)
         XCTAssertEqual(after.split(separator: "\n").count, 1, after)
         XCTAssertTrue(after.hasSuffix("\t/a/two.pdf\n"), after)
+        XCTAssertTrue(r.err.contains("2 earlier approvals were dropped"), r.err)
+        let next = await run(["allow", "/a/three.pdf"])
+        XCTAssertFalse(next.err.contains("dropped"), next.err)
     }
 
     // MARK: the normal path

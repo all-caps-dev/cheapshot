@@ -29,7 +29,12 @@ flock($lock, LOCK_EX) or die $!;
 
 sub attribute {
     my ($name) = @_;
-    open(my $fh, '-|', $xattr, '-p', $name, $file) or return '';
+    # A file with no such attribute is normal here, so xattr's complaint about it is dropped.
+    open(my $err, '>&', \*STDERR) or return '';
+    open(STDERR, '>', '/dev/null') or return '';
+    my $ok = open(my $fh, '-|', $xattr, '-p', $name, $file);
+    open(STDERR, '>&', $err);
+    return '' unless $ok;
     my $value = <$fh> // '';
     close $fh or return '';
     $value =~ s/\s+\z//;
@@ -195,8 +200,8 @@ if ($action eq 'offer') {
         close $r;
         $code = sprintf('%04d', $n % 10000);
         # Only a check value is kept, and not in the file: save_batch puts it in
-        # an attribute, which file tools do not show. With 10,000 codes it is no
-        # secret from a shell; limits in the docs (claude-code.md, "Originals").
+        # an attribute, which file tools do not show. A shell is not covered;
+        # limits in the docs (claude-code.md, "Originals").
         $batch->{offer} = {check => sha256_hex("$sid $code"), at => time, files => \@files};
     }
     save_batch($batch);

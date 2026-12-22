@@ -3405,6 +3405,10 @@ for f in /tmp/shot.pdf /tmp/shot.png; do
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: $f: the user is told to update";; *) fail "seal: $f: no note: $o";; esac
   cmp -s "$G/allow" "$T/allow.before" && pass "seal: $f: the file is left as it was" || fail "seal: $f: file changed"
 done
+# An unsealed entry that has expired is no reason to tell the user to update.
+printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) - 10))" > "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an expired unsealed entry"
+case "$o" in *"brew upgrade"*) fail "seal: expired entry: told to update: $o";; *) pass "seal: an expired unsealed entry gives no update note";; esac
 # An entry changed after it was sealed is not used either; the sealed one works once.
 now=$(date +%s)
 printf '%s\t/tmp/other.pdf\n' "$((now + 200))" > "$G/allow"; seal "$G/allow"
