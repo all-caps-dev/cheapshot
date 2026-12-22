@@ -42,11 +42,58 @@ floors_filter() {
   printf '%s.(%s)' "$1" "$(printf '%s\n' "$2" | sed 's/ .*//' | paste -sd '|' -)"
 }
 
+# Both Linux gates need the set of completed methods, including their named
+# sentinel. Serial XCTest summary counts remain the authority on other paths.
+parallel_cases=
+read_parallel_log() {
+  parallel_cases=$(awk '
+    # Linux SwiftPM --parallel --verbose emits one complete XCTest report per method.
+    # Count a unique method only after the matching suite finishes with one non-skipped test.
+    # Ignore progress indicators, arbitrary test output and duplicate reports.
+    /^Test Suite \047[^ ]+\047 started at / {
+        suite = $3
+        gsub(/\047/, "", suite)
+        started = passed = finished = ""
+        next
+    }
+    /^Test Case \047[A-Za-z0-9_]+\.test[A-Za-z0-9_]+\047 started at / {
+        started = $3
+        passed = finished = ""
+        next
+    }
+    /^Test Case \047[A-Za-z0-9_]+\.test[A-Za-z0-9_]+\047 passed \(/ && $3 == started {
+        passed = $3
+        next
+    }
+    /^Test Suite \047[^ ]+\047 passed at / {
+        finished = ($3 == "\047" suite "\047" && passed != "")
+        next
+    }
+    finished && /^[[:space:]]+Executed 1 test, with 0 failures \(0 unexpected\) in / {
+        if (index(passed, "\047" suite ".") == 1 && !seen[passed]++) {
+            gsub(/\047/, "", passed)
+            print passed
+        }
+        started = passed = finished = ""
+    }
+    { finished = "" }
+  ' "$1") || return 1
+  executed=$(printf '%s\n' "$parallel_cases" | awk 'NF { n++ } END {print n+0}')
+  printf '%s\n' "$parallel_cases" | grep -Fxq "$2" || {
+    echo "FAIL: no completed parallel report for $2"
+    return 1
+  }
+}
+
 # suite_count <suite> <log>: how many tests one suite ran: the "Executed N tests" line right after
 # "Test Suite '<name>' passed|failed", less its "with M tests skipped" (CHE-204): XCTest counts a
 # skipped test as executed, so a suite whose tests XCTSkip would otherwise meet its floor without
 # running. 0 when the suite never ran. XCTest prints the same lines on macOS, Linux and Windows.
 suite_count() {
+  if [ -n "$parallel_cases" ]; then
+    printf '%s\n' "$parallel_cases" | awk -F '[.]' -v name="$1" '$1 == name { n++ } END {print n+0}'
+    return
+  fi
   awk -v name="$1" '
     $0 ~ ("Test Suite .?" name "\047 (passed|failed)") { want = 1; next }
     want && /Executed [0-9]+ tests?,/ { match($0, /Executed [0-9]+/); n = substr($0, RSTART + 9, RLENGTH - 9) + 0

@@ -356,7 +356,7 @@ ruby -ryaml -e '
 # It must keep the docs-only gate, run in the swift image pinned by digest, pin its actions to a
 # commit SHA like windows-core, run swift test under shell: bash (a container step defaults to
 # sh -e, with no pipefail, so tee would hide a failing swift test), then both floor scripts with
-# --log on that step's log, so the redaction suites run once there, not twice.
+# --parallel-log on that step's log, so the redaction suites run once there, not twice.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -381,10 +381,11 @@ ruby -ryaml -e '
     end
     bad << "linux-portable: no step may have an if: or continue-on-error" if st.any? { |s| s.key?("if") || s.key?("continue-on-error") }
     runs = st.map { |s| s["run"].to_s.strip }
-    ti = runs.index("swift test --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
-    fi = runs.index("scripts/check-redact-portable-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
-    ri = runs.index("scripts/check-redaction-tests.sh --log \"$RUNNER_TEMP/swift-test.log\"")
-    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --log on it, then scripts/check-redaction-tests.sh --log on it" unless ti && fi && ri && ti < fi && fi < ri
+    bi = runs.index("swift build --build-tests")
+    ti = runs.index("swift test --skip-build --parallel --num-workers 4 --verbose --skip CookieChainDifferentialTests 2>&1 | tee \"$RUNNER_TEMP/swift-test.log\"")
+    fi = runs.index("scripts/check-redact-portable-tests.sh --parallel-log \"$RUNNER_TEMP/swift-test.log\"")
+    ri = runs.index("scripts/check-redaction-tests.sh --parallel-log \"$RUNNER_TEMP/swift-test.log\"")
+    bad << "linux-portable: needs a swift test step teeing to $RUNNER_TEMP/swift-test.log, then the redact-portable floors with --parallel-log on it, then scripts/check-redaction-tests.sh --parallel-log on it" unless bi && ti && fi && ri && bi < ti && ti < fi && fi < ri
     bad << "linux-portable: the swift test step needs shell: bash (pipefail through tee)" unless ti && st[ti]["shell"] == "bash"
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?

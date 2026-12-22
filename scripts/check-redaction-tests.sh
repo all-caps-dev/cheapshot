@@ -21,6 +21,9 @@
 # of a swift test run that already ran these suites. linux-portable passes the log of its Portable
 # tests step, so the suites run once there, not twice (the second pass cost about 12 minutes). A
 # missing or empty log fails, and so does a failure line in it, as in check-redact-portable-tests.sh.
+# --parallel-log is for Linux SwiftPM --parallel --verbose, one report per method.
+parallel=no
+if [ "${1:-}" = --parallel-log ]; then parallel=yes; set -- --log "${2:-}"; fi
 # A relative --log path is the caller's, so resolve it before the cd below.
 case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
 cd "$(dirname "$0")/.." || exit 1
@@ -104,6 +107,7 @@ fi
 
 # XCTest names the case "-[Module.GoldenTests testGoldenCases]" on macOS and
 # "GoldenTests.testGoldenCases" on Windows and Linux; accept both.
+if [ "$parallel" = yes ]; then read_parallel_log "$log" GoldenTests.testGoldenCases || exit 1; fi
 if grep -Eq "Test Case '.*GoldenTests[ .]testGoldenCases\]?' passed" "$log"; then golden=yes; else golden=no; fi
 counts=$(floors_short "$floors" "$log" scripts/test-floors/redaction)
 printf '%s\n' "$counts" | sed '$d'

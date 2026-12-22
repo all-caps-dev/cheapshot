@@ -18,6 +18,9 @@
 # output of a swift test run that already ran these suites. macOS test-portable passes the log of its
 # Portable tests step, so the 11 suites run once there, not twice (the second run cost about 16 minutes on
 # the hosted Mac). A missing or empty log fails, and so does a suite that log did not run.
+# --parallel-log is for Linux SwiftPM --parallel --verbose, one report per method.
+parallel=no
+if [ "${1:-}" = --parallel-log ]; then parallel=yes; set -- --log "${2:-}"; fi
 # A relative --log path is the caller's, so resolve it before the cd below.
 case "${1:-}:${2:-}" in --log:/*|--log:|--log:[A-Za-z]:*) ;; --log:*) set -- --log "$PWD/$2" ;; esac
 cd "$(dirname "$0")/.." || exit 1
@@ -64,6 +67,7 @@ fi
 executed=$(sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\},.*/\1/p' "$log" | sort -n | tail -n 1)
 # The fail-closed property itself must be among the tests that passed, by name. XCTest names the
 # case "-[Module.Suite test]" on macOS and "Suite.test" on Windows and Linux; accept both.
+if [ "$parallel" = yes ]; then read_parallel_log "$log" RedactOutcomeTests.testNoWritableOutcomeWithoutAllThreeGates || exit 1; fi
 if grep -Eq "Test Case '(.*[.])?RedactOutcomeTests[ .]testNoWritableOutcomeWithoutAllThreeGates\]?' passed" "$log"; then gate=yes; else gate=no; fi
 
 counts=$(floors_short "$floors" "$log" "$notes")

@@ -255,6 +255,40 @@ expect fail "a suite with no floor file" "$rs ZZNoFloorFileTests"
 /usr/bin/grep -q 'no floor file' "$stub/out" || { echo "FAIL: a suite with no floor file failed for another reason"; fail=1; }
 expect fail "a module given without a floor" "$rs OCRBandingTests CheapshotPortableTests"
 
+# Linux SwiftPM --parallel --verbose reports one method at a time. Exercise both
+# gates, including the two named methods, using the actual floors.
+parallel_fixture() {
+  ( . scripts/lib-test-floors.sh; floors_list "scripts/test-floors/$1" ) | awk -v named="$2" -v mode="$3" '
+    function report(s, m) {
+      print "Test Suite \047" s "\047 started at 00:00"
+      print "Test Case \047" s "." m "\047 started at 00:00"
+      print "Test Case \047" s "." m "\047 passed (0.001 seconds)"
+      print "Test Suite \047" s "\047 passed at 00:01"
+      if (m == "test1" && mode == "skip") print "  Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.1 seconds"
+      else if (m != "test1" || mode != "partial") print "  Executed 1 test, with 0 failures (0 unexpected) in 0.1 seconds"
+    }
+    { for (i = 1; i <= $2; i++) report($1, "test" i)
+      if (mode == "repeat") report($1, "test1") }
+    END { split(named, parts, /[.]/); if (mode != "missing") report(parts[1], parts[2]) }
+  ' >"$stub/log"
+}
+for group in redaction redact-portable; do
+  script=$r; named=GoldenTests.testGoldenCases
+  if [ "$group" = redact-portable ]; then script=$p; named=RedactOutcomeTests.testNoWritableOutcomeWithoutAllThreeGates; fi
+  for mode in repeat skip partial missing; do
+    parallel_fixture "$group" "$named" "$mode"
+    want=fail; [ "$mode" != repeat ] || want=pass
+    expect "$want" "parallel $group $mode" "$script --parallel-log $stub/log"
+    if [ "$mode" = repeat ]; then
+      if grep '^::warning::' "$stub/out" | grep -v "^::warning::${named%%.*} "; then
+        echo "FAIL: repeated methods counted twice"; fail=1
+      fi
+      printf "Test Suite 'OtherTests' failed at 00:02\n" >>"$stub/log"
+      expect fail "parallel $group failed suite" "$script --parallel-log $stub/log"
+    fi
+  done
+done
+
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
 make_log redaction "$golden" none
 printf "Test Suite 'ZZTypoTests' passed at 2026-12-03 00:00:01.000.\n\t Executed 10 tests, with 0 failures (0 unexpected) in 1.0 (1.0) seconds\n" >>"$stub/log"
