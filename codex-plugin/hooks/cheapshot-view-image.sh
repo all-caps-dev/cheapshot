@@ -598,14 +598,16 @@ clear_stale_dir() {
 # beside it means the disk keeps attributes as ordinary files, so the seal says nothing there.
 # Both reads run under bounded, since a stall would run past the hook's timeout: out of time is
 # refused like a changed file. The $(...; echo x) keeps trailing newlines; a NUL is dropped by
-# the shell, so it never matches.
+# the shell, so it never matches. The seal is looked up by path, not from the open file. A file
+# far larger than cheapshot writes is refused unread.
 seal_name=dev.all-caps.cheapshot.seal
 # macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
 seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
 seal_of() { so_h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && so_h=${so_h%% *} && [ "${#so_h}" = 64 ]; }
 sealed_read() {
   sealed=""
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  # A regular file, not a link, and no larger than an allow file can sensibly be.
+  [ -n "$(find "$1" -prune -type f ! -size +2048 2>/dev/null)" ] || return 1
   sr_beside="${1%/*}/._${1##*/}"
   [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
   sr_all=$(bounded cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}

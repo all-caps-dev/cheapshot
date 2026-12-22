@@ -1233,14 +1233,15 @@ clear_stale_dir() {
 # beside it means the disk keeps attributes as ordinary files, so the seal says nothing there.
 # Both reads run under bounded, since a stall would run past the hook's timeout: out of time is
 # refused like a changed file. The $(...; echo x) keeps trailing newlines; a NUL is dropped by
-# the shell, so it never matches.
+# the shell, so it never matches. The seal is looked up by path, not from the open file. A file
+# far larger than cheapshot writes is refused unread.
 seal_name=dev.all-caps.cheapshot.seal
 # macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
 seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
 seal_of() { so_h=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) && so_h=${so_h%% *} && [ "${#so_h}" = 64 ]; }
 sealed_read() {
   sealed=""
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  small_file "$1" 2048 || return 1
   sr_beside="${1%/*}/._${1##*/}"
   [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
   sr_all=$(bounded cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
@@ -1511,7 +1512,7 @@ fi
 if [ "$masked_path" = 0 ] && [ -z "$pdf_name" ] && [ "${CHEAPSHOT_STRICT:-0}" != 1 ] &&
    [ "${CHEAPSHOT_NO_ORIGINALS:-0}" != 1 ] && [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] &&
    [ -n "$grants" ] && pixel_session && o_batch="${grants%/grants}/recent/batch.$raw_sid" &&
-   [ -f "$o_batch" ] && [ ! -L "$o_batch" ] && grep -q '"grants"' "$o_batch" 2>/dev/null &&
+   [ -f "$o_batch" ] && [ ! -L "$o_batch" ] && bounded grep -q '"grants"' "$o_batch" 2>/dev/null &&
    o_hash=$(perl "$batch_helper" redeem "${grants%/grants}/recent" "$raw_sid" "$rpath" 2>/dev/null) &&
    [ -n "$o_hash" ]; then
   if read_copies && rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then

@@ -3409,6 +3409,9 @@ done
 printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))" > "$G/allow"; seal "$G/allow"; : > "$G/._allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: a disk that keeps attributes as files"; rm "$G/._allow"
 case "$o" in *"brew upgrade"*) fail "seal: disk: told to update: $o";; *"Mac-formatted disk"*) pass "seal: disk: the user is told why";; *) fail "seal: disk: no note: $o";; esac
+# An allow file far larger than cheapshot writes is refused, sealed or not.
+{ printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))"; head -c 1100000 /dev/zero | tr '\0' x; } > "$G/allow"; seal "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an oversized allow file"
 # An unsealed entry that has expired is no reason to tell the user to update.
 printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) - 10))" > "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an expired unsealed entry"
