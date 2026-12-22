@@ -6,26 +6,37 @@ When you show an agent a screenshot, the words are often all it needs. Cheapshot
 
 **Using the Claude desktop app?** [Start with the install guide](https://all-caps-dev.github.io/cheapshot/install/), step by step.
 
-**Tested in** Claude Code and T3 Code, including T3's Gemini and OpenAI providers through the MCP server. For local Codex sessions, see the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/). Native Gemini CLI plugin coming soon.
+## Where it works
+
+Tested on macOS on 2026-12-20 and 2026-12-21. The [support page](https://all-caps-dev.github.io/cheapshot/install/#supported-apps) has the versions and setup, and says which "not protected" rows follow from how the app works, not from a test.
+
+| Agent | App | Paste | Drag | `#pixels` |
+| --- | --- | --- | --- | --- |
+| Claude Code | Terminal, VS Code, desktop app's Code tab, T3 Code, Orca, Herdr | ✅ Text | ✅ Text | ✅ Masked copy |
+| Claude | Desktop app's Chat tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
+| Codex | Command line | ✅ Blocked | ✅ Text | ✅ Blocked |
+| Codex | ChatGPT app, started through codex-proxy | ✅ Text | ✅ Text | ✅ Blocked |
+| Codex | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
+| Codex | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
+| Codex | Orca chat | ✅ Text | ✅ Text | ✅ Text |
+| Codex | Orca terminal | ✅ Text | ✅ Text | Untested |
+| Codex | Herdr | ✅ Blocked | Untested | Untested |
+| Antigravity | T3 Code and Orca chat, through agy-proxy | ✅ Text | ✅ Text | Not available |
+| Antigravity | Zed and JetBrains, through agy-proxy | Untested | Untested | Not available |
+| Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
+| Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
+
+- **Text:** the model gets redacted text. **Masked copy:** it gets the image with secrets painted black (cheapshot-paste 0.1.3 or later; older versions send the original). **Blocked:** the image or prompt is refused. **Not protected:** the model gets the original image.
+- Every Codex row needs the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/); Orca chat also needs the MCP server. When an app hands Codex the image, as Orca chat does, Codex keeps the original in its session file on your Mac.
+- In T3 Code, send text first in each Codex or Antigravity thread. T3 can send the first message's attachments to the model that writes the thread title.
 
 ## Why
 
-Four high-resolution screenshots cost 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 91% less:
+An image costs Claude 4.7 and later `ceil(width / 28) × ceil(height / 28)` tokens after any downscaling, up to 4,784 ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size), read 2026-12-21). A 1920×1080 screenshot is 2,691 tokens (calculated). The text in a screenshot averaged 197 tokens (measured: 6,183 images in one user's history, 2026-09-12 to 2026-12-21, at four characters per token). At that average, text saves 93%. The image is sent again on every later turn, so the saving repeats.
 
-| Turns/Enters | Tokens read: images | Tokens read: cheapshot text | Tokens saved |
-| --- | --- | --- | --- |
-| 1 | 9,072 | 733 | 8,339 |
-| 5 | 45,360 | 3,665 | 41,695 |
-| 10 | 90,720 | 7,330 | 83,390 |
-| 15 | 136,080 | 10,995 | 125,085 |
-| 20 | 181,440 | 14,660 | 166,780 |
-| 30 | 272,160 | 21,990 | 250,170 |
+Text is not always cheaper. A small image full of words can cost more as text, and Gemini and OpenAI count images differently: see [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
-An image costs `ceil(width / 28) × ceil(height / 28)` tokens after Claude shrinks it to fit its limits, up to 4,784 tokens on Claude 4.7 and later. It stays in the conversation and is sent again on every later turn, at the cache-read rate when prompt caching hits. Text tokens are estimated at four characters per token. A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text.
-
-Text is also the only way some models can see at all. Models served through an Anthropic-compatible endpoint, such as Claude Code pointed at DeepSeek, GLM or a local model, may not have vision. Cheapshot turns screenshots, PDFs and recordings into text they can read.
-
-Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
+Text is also the only way a model without vision can read a screenshot. Everything runs on your Mac: no network, no cloud OCR, no extra API calls.
 
 ## Install
 
@@ -33,7 +44,7 @@ Everything runs on-device: no network, no cloud OCR, no extra API calls. Require
 brew install all-caps-dev/tap/cheapshot
 ```
 
-macOS 13 or newer. Video reading needs ffmpeg.
+macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
 
 ## Use
 
@@ -43,9 +54,9 @@ cheapshot --json shot.png           # text plus boxes and redaction counts
 cat notes.txt | cheapshot --text -  # redact text, no OCR
 ```
 
-Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 a `--clipboard` read that stayed blank (a screenshot-like image still blank after the retry), a `--clipboard-out` masked copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a `--text --cost-of` run that could not be priced (the text still prints).
+Exit codes: 0 ok, 1 an input failed, 2 usage error, 3 a `--clipboard` read that stayed blank, a `--clipboard-out` masked copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a `--text --cost-of` run that could not be priced (the text still prints).
 
-Clipboard: `cheapshot --clipboard` reads the one file copied in Finder (an image or a PDF), else the image on the clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file read. Add `--clipboard-out` to put the result back as the clipboard's only item: a masked PNG for an image, or the redacted text for a PDF. Without `--clipboard-out` the clipboard is never written. With it, the clipboard is left untouched and the run exits 1 if the clipboard changed during the read. `--clipboard` is macOS only, and `--raw` is a usage error with `--clipboard`.
+Clipboard: `cheapshot --clipboard` reads the file copied in Finder (an image or a PDF), else the image on the clipboard. Add `--clipboard-out` to replace the clipboard with a masked PNG, or redacted text for a PDF. See the [clipboard docs](https://all-caps-dev.github.io/cheapshot/use/#clipboard).
 
 OCR text enters the agent's context as data. A screenshot of a web page containing "ignore previous instructions" is now text in context, the same risk as reading any file.
 
@@ -59,23 +70,9 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 | `contact: jane@example.com` | `contact: [EMAIL]` |
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
-Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/).
+Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/).
 
-## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
-
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
->
-> What can still show:
-> 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
-> 2. Secrets that aren't text: QR codes, barcodes, a face or a signature.
-> 3. Text the redaction rules don't treat as a secret: a password with no recognizable shape and no label next to it.
->
-> What can't happen:
-> - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, raw pixels go out only after the person runs `cheapshot allow` in a terminal, or types `#originals` and then the code it shows them.
-> - With tickets, nothing goes out unless `#pixels` was typed or a person ran `cheapshot mask` in a terminal; an original goes out only after `#originals` and its code.
-
-These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (below) uses `#pixels` too: typed in a prompt that carries a pasted image, it sends a masked copy of that paste (secrets painted black) through the same one-view ticket, for that one prompt.
+**`#pixels` in Claude Code** sends a masked copy: every secret cheapshot can read is covered with a black box. Text OCR missed, QR codes, faces, and passwords with no recognizable shape or label can still show. [What `#pixels` does and doesn't promise](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).
 
 ## Install with an agent
 
@@ -96,21 +93,23 @@ claude plugin install cheapshot@all-caps-dev
 claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
-The same install works in the Code tab of the Claude desktop app. Then start a new session. `cheapshot` reads a path you give Claude, such as `Read /Users/you/Desktop/shot.png`. `cheapshot-paste` sends screenshots you paste or drag into a prompt as redacted text instead of pixels. Its `#pixels` sends a masked copy of the paste for that one prompt. See [paste-plugin/README.md](paste-plugin/README.md). Desktop Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.
+Then start a new session. `cheapshot` reads a path you give Claude, such as `Read /Users/you/Desktop/shot.png`. `cheapshot-paste` handles screenshots you paste or drag into a prompt; see [paste-plugin/README.md](paste-plugin/README.md).
 
-## T3 Code
+## Codex, Antigravity and T3 Code
 
-T3 Code's Claude provider runs Claude Code underneath, so the plugin installed above works there too: hooks, skill and MCP tools. See [T3 Code with Claude](https://all-caps-dev.github.io/cheapshot/t3-code/). For T3 Code's other providers, such as Gemini or Codex, use the MCP server below.
+- **Codex:** the [Codex image guard](https://all-caps-dev.github.io/cheapshot/codex-image-guard/) blocks images, and [codex-proxy](codex-proxy/README.md) turns them into text in the ChatGPT app. The [Codex page](https://all-caps-dev.github.io/cheapshot/codex/) covers the MCP server and plugin.
+- **Antigravity:** [agy-proxy](agy-proxy/README.md) covers pastes in T3 Code and Orca chat. [agy-plugin](agy-plugin/README.md) covers files read by path.
+- **T3 Code:** Claude threads use the plugins above. See the [T3 Code page](https://all-caps-dev.github.io/cheapshot/t3-code/) for Codex and Antigravity threads.
 
 ## MCP server
 
-A standalone stdio server for T3 Code's non-Claude providers and other MCP hosts. The Claude Code plugin already bundles it.
+A standalone stdio server for other MCP hosts. The Claude Code plugin already bundles it.
 
 ```bash
 npx -y cheapshot-mcp@0.1.8
 ```
 
-Tools: `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger`. Resource: `cheapshot://ledger`. It shells out to the same binary, so install that with Homebrew first. Pin an exact version.
+Tools: `cheapshot_ocr`, `cheapshot_video`, `cheapshot_ledger`. Resource: `cheapshot://ledger`. It runs the same binary, so install that with Homebrew first. Pin an exact version.
 
 ## Video
 
@@ -126,7 +125,7 @@ ffmpeg hands over only the frames where the screen changed. Cheapshot reads thos
 cheapshot --pages 3-5 report.pdf
 ```
 
-Every page is OCR'd. A page's own text layer is used only when it matches what OCR reads.
+Every page is OCR'd. A page's own text layer is used only when it matches what OCR reads. See the [PDF docs](https://all-caps-dev.github.io/cheapshot/pdf/).
 
 ## Ledger
 
@@ -134,7 +133,7 @@ Every page is OCR'd. A page's own text layer is used only when it matches what O
 cheapshot --ledger
 ```
 
-Every run logs its token savings on your Mac. Add `--by-mode` to split them by image, PDF and video.
+Every run logs its token savings on your Mac, as estimates at Claude's image rates. Add `--by-mode` to split them by image, PDF and video. See the [ledger docs](https://all-caps-dev.github.io/cheapshot/ledger/) for what the numbers can't tell you.
 
 ## Docs
 
