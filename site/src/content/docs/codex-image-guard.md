@@ -20,8 +20,9 @@ original image. Adding `--clipboard-out` for an image writes a masked PNG.
 
 ## Before installing
 
-This is a **machine-wide policy** for local Codex on macOS, targeting
-Codex CLI 0.178.0 and 0.179.0. The CLI attaches to a managed background
+This is a **machine-wide policy** for local Codex on macOS, last tested with
+Codex CLI 0.179.0 ([results by app](/cheapshot/install/#codex-and-chatgpt)). The
+CLI attaches to a managed background
 daemon (`codex app-server`) that updates on its own schedule, so its
 version can differ from the CLI's. The policy needs an administrator, a
 trusted [cheapshot checkout](https://github.com/all-caps-dev/cheapshot),
@@ -158,7 +159,8 @@ updates. A model's answer alone cannot establish what the client uploaded.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude
   Code paste plugin's whole-word marker, any case) is blocked before any
-  read: Codex gets images only as redacted text, never as pixels. Remove
+  read ([source](https://github.com/all-caps-dev/cheapshot/blob/829388d525d8d8755f98c9d8f7f50dc17b7b2681/codex-guard/guard.py#L135-L136); on `main`, not in the
+  v0.7.2 tag): Codex gets images only as redacted text, never as pixels. Remove
   `#pixels` to send the image as text. Without an image the marker is
   ordinary text.
 - `PreToolUse` guards calls to `view_image` when that tool is enabled.
@@ -167,10 +169,11 @@ updates. A model's answer alone cannot establish what the client uploaded.
   standalone plugin uses those grants in image-capable sessions.
 - Both commands run synchronously with `onFailure = "block"`. The prompt
   hook sees only text and cannot rewrite an attachment. Codex may store
-  long hook output on disk. Local session files and temporary clipboard
-  copies can retain images. Feedback with logs can upload session files.
-  This policy does not cover cloud tasks, regular ChatGPT chat, remote
-  hosts, other clients or independent file uploads.
+  long hook output on disk. **When a client attaches an image, Codex keeps
+  the original in its local session file**, even if the model never gets it.
+  Temporary clipboard copies can retain images too. Feedback with logs can
+  upload session files. This policy does not cover cloud tasks, regular
+  ChatGPT chat, remote hosts, other clients or independent file uploads.
 
 Codex references for administrators (0.178.0) include the
 [system policy location](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/config/src/loader/mod.rs#L153-L157),

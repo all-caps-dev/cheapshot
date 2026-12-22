@@ -10,22 +10,22 @@ dialog, or a settings pane is just words, and the words cost a small fraction
 of what the image costs. [Models without vision benefit
 too](#models-that-cant-read-images).
 
-Here is what that came to over the last 60 days, from the maintainer's own
-cheapshot ledger:
+Here is what that came to in one user's own cheapshot ledger, over the 60 days
+to 2026-12-16:
 
-| Last 60 days | Tokens saved |
+| 60 days to 2026-12-16 | Tokens saved (estimated) |
 |---|---|
 | Screenshots, 3,403 runs | 83%, or 3,506,632 tokens |
 | PDFs, 83 runs | 72%, or 241,766 tokens |
 | Video, 50 runs | 96%, or 306,430 tokens |
 | All, 3,536 runs | 83%, or 4,054,828 tokens |
 
-Across 30, 60 and 90 days, screenshots hold steady at 83 to 84% and PDFs at
-70 to 76%. The PDF figures were recorded before cheapshot counted PDF pages by
-Anthropic's rule for PDFs ([how it counts now](/cheapshot/use/#output)), so newer
-runs can differ. The screenshot numbers are a minimum: the ledger counts each image once,
-but an image in a conversation is sent again on every later turn, so the text
-saves that share again each time ([Savings grow with every
+These are estimates at Claude's image rates. Most of the screenshots were counted
+under an older rule that undercounts large images, and the PDFs were counted
+before cheapshot followed Anthropic's rule for PDFs
+([what changed](/cheapshot/ledger/#what-the-numbers-cant-tell-you)). The ledger
+also counts each image once, but an image in a conversation is sent again on every
+later turn, so the text saves that share again each time ([Savings grow with every
 turn](#savings-grow-with-every-turn)).
 
 <Aside type="tip" title="Cheapshot works best with knowledge work, code, and screenshots full of text">
@@ -45,13 +45,15 @@ send a masked copy. For the original, run
 model with no vision still can't see the picture.
 
 It works as a [plugin](/cheapshot/claude-code/) in local sessions in the
-Claude desktop app's **Code** tab, in Claude Code in the terminal, and in
-[T3 Code](/cheapshot/t3-code/). The install adds a second plugin,
-[`cheapshot-paste`](/cheapshot/claude-code/#pasted-images), for screenshots
-you paste or drag into a prompt.
+Claude desktop app's **Code** tab, in Claude Code in the terminal and VS Code, in
+[T3 Code](/cheapshot/t3-code/), and in Orca and Herdr. The install adds a second
+plugin, [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images), for
+screenshots you paste or drag into a prompt.
 
 Cheapshot also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi through the
-[MCP server](/cheapshot/mcp/).
+[MCP server](/cheapshot/mcp/). For pastes in Codex, ChatGPT and Antigravity, see
+[supported apps](/cheapshot/install/#supported-apps), which also lists what isn't
+protected and what is untested.
 
 **Start here:** [Install cheapshot](/cheapshot/install/), step by step, for the
 desktop app or the terminal. For terminal commands, see [Use](/cheapshot/use/).
@@ -59,7 +61,8 @@ desktop app or the terminal. For terminal commands, see [Use](/cheapshot/use/).
 ## Savings grow with every turn
 
 After Claude downscales an image, it costs `ceil(width / 28) x ceil(height / 28)`
-tokens and rides along on every later turn. That is up to 4,784 tokens on
+tokens ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size),
+read 2026-12-21) and rides along on every later turn. That is up to 4,784 tokens on
 Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapshot
 counts at the 4,784 tier by default; set `CHEAPSHOT_IMAGE_TIER=standard` to
 count at the older one.
@@ -133,6 +136,83 @@ few lines of text that cost almost nothing to carry.
 The [ledger](/cheapshot/ledger/) counts each image once, when Cheapshot reads
 it. It does not count resends, so a long conversation saves more than
 `cheapshot --ledger` shows.
+
+## Savings by vendor
+
+Claude, Gemini and OpenAI count images differently, so the same screenshot saves
+a different amount on each. The figures below are calculated from each vendor's
+published rule at its default setting, all read on 2026-12-21.
+
+**What one image costs, in tokens**
+
+| Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
+|---|---|---|---|---|
+| 1400×300 | 550 | about 1,120 | 528 | 528 |
+| 1000×1000 | 1,296 | about 1,120 | 1,229 | 1,229 |
+| 1920×1080 | 2,691 | about 1,120 | 2,448 | 2,448 |
+| 1290×2796 | 3,956 | about 1,120 | 4,330 | 2,304 |
+| 2560×1440 | 4,784 | about 1,120 | 4,320 | 2,765 |
+| 3840×2160 | 4,784 | about 1,120 | 9,792 | 2,765 |
+
+**What sending 197 tokens of text saves.** That is the average for 6,183 images in
+one user's history from 2026-09-12 to 2026-12-21 (measured, at four characters per
+token).
+
+| Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
+|---|---|---|---|---|
+| 1400×300 | 64% | 82% | 63% | 63% |
+| 1000×1000 | 85% | 82% | 84% | 84% |
+| 1920×1080 | 93% | 82% | 92% | 92% |
+| 1290×2796 | 95% | 82% | 95% | 91% |
+| 2560×1440 | 96% | 82% | 95% | 93% |
+| 3840×2160 | 96% | 82% | 98% | 93% |
+
+**What sending 1,000 tokens of text saves.** That is a screen packed with words. A
+minus sign means the text costs more than the image.
+
+| Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
+|---|---|---|---|---|
+| 1400×300 | -82% | 11% | -89% | -89% |
+| 1000×1000 | 23% | 11% | 19% | 19% |
+| 1920×1080 | 63% | 11% | 59% | 59% |
+| 1290×2796 | 75% | 11% | 77% | 57% |
+| 2560×1440 | 79% | 11% | 77% | 64% |
+| 3840×2160 | 79% | 11% | 90% | 64% |
+
+### When cheapshot saves little or nothing
+
+- **A small image full of words.** On Claude and OpenAI, a 1400×300 strip costs
+  less as an image than 1,000 tokens of text does.
+- **A dense screen on Gemini 3 or 4.** The price is about the same at every size,
+  so past about 1,120 tokens of text the image is cheaper.
+
+The text is still redacted either way. An image you send is not.
+
+### The rules behind the numbers
+
+The saving is `1 - text tokens / image tokens`.
+
+- **Claude:** `ceil(width / 28) × ceil(height / 28)`, after shrinking the image to
+  fit 2,576 px on the long edge and 4,784 tokens
+  ([token cost](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size),
+  [resize rule](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#how-claude-resizes-and-pads-images)).
+- **Gemini 3 and 4:** 1,120 tokens by default. Google calls its figures
+  approximate and the setting a maximum, so a small image may cost less and
+  save less than shown
+  ([token counts](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts)).
+  Older Gemini models follow
+  [another rule](https://ai.google.dev/gemini-api/docs/image-understanding#token-calculation).
+  They are left out because that page describes the tiles in two ways that give
+  different answers.
+- **OpenAI:** `ceil(width / 32) × ceil(height / 32)`, times 1.2, rounded up
+  ([token cost](https://developers.openai.com/api/docs/guides/images-vision#patch-based-image-tokenization)).
+  By default `gpt-5.4` first shrinks the image to fit 2,048 px and 2,500 patches.
+  The others don't shrink any size shown here
+  ([sizing table](https://developers.openai.com/api/docs/guides/images-vision#model-sizing-behavior)).
+  `gpt-6.3-astra` is a different model that the table does not list, so these
+  figures may not apply to it.
+
+PDFs follow other rules: see [how cheapshot counts them](/cheapshot/use/#output).
 
 ## Models that can't read images
 
