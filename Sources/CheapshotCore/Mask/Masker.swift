@@ -738,8 +738,10 @@ public enum Masker {
     /// paint and count it once. A partly covered box is always kept: if the layout pass saw a
     /// token as x 100-1450 and the plain pass as x 100-1600, dropping the second would leave the
     /// last characters visible. Dropping a fully contained box is safe because the padding grows
-    /// with height, so the padded inner box stays inside the padded outer one. A redacted box
-    /// wins over a low-confidence one.
+    /// with height, so the padded inner box stays inside the padded outer one. With `covered`'s half
+    /// pixel of slack that can miss by a pixel of padding, but the paint still reaches 3.5 px past
+    /// every side of the dropped box (docs/proofs/MaskerGeometry.py). A redacted box wins over a
+    /// low-confidence one.
     static func dedupe(_ boxes: [MaskBox]) -> [MaskBox] {
         let ordered = boxes.filter { $0.reason == .redacted } + boxes.filter { $0.reason == .lowConfidence }
         var kept: [MaskBox] = []

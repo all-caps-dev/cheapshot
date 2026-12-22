@@ -284,6 +284,18 @@ final class LayoutTests: XCTestCase {
                        "an indent past the Int range caps at maxIndent")
     }
 
+    /// Lines whose tops are -infinity, NaN and +infinity share a row and tie, whatever order they
+    /// come in. Compared raw, -infinity came before +infinity but tied with NaN, which is not an
+    /// order (docs/proofs/SortOrder.lean).
+    func testNonFiniteTopsTie() {
+        let tops: [(String, CGFloat)] = [("+inf", .infinity), ("nan", .nan), ("-inf", -.infinity)]
+        for a in 0..<3 { for b in 0..<3 where b != a {
+            let order = [tops[a], tops[b], tops[3 - a - b]]
+            let lines = order.map { OCRLine(text: $0.0, bbox: CGRect(x: 0, y: $0.1, width: 40, height: 16), confidence: 0.9) }
+            XCTAssertEqual(Layout.readingOrder([0, 1, 2], in: lines), [0, 1, 2], "\(order.map(\.0))")
+        } }
+    }
+
     /// A finite row can divide out to infinity when the pitch is under 1 (Neon on #99): such a
     /// row still sorts at its end of the page, not with the NaN rows.
     func testFiniteRowThatOverflowsTheDivisionKeepsItsEnd() {
