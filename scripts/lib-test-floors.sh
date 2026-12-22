@@ -51,6 +51,16 @@ read_parallel_log() {
     # Linux SwiftPM --parallel --verbose emits one complete XCTest report per method.
     # Count a unique method only after the matching suite finishes with one non-skipped test.
     # Ignore progress indicators, arbitrary test output and duplicate reports.
+    # Only the immediately following summary can close a matching report.
+    # Discard stale state even if that summary is missing or reports a skip.
+    finished {
+        if (/^[[:space:]]+Executed 1 test, with 0 failures \(0 unexpected\) in / &&
+            index(passed, "\047" suite ".") == 1 && !seen[passed]++) {
+            gsub(/\047/, "", passed)
+            print passed
+        }
+        suite = started = passed = finished = ""
+    }
     /^Test Suite \047[^ ]+\047 started at / {
         suite = $3
         gsub(/\047/, "", suite)
@@ -70,14 +80,6 @@ read_parallel_log() {
         finished = ($3 == "\047" suite "\047" && passed != "")
         next
     }
-    finished && /^[[:space:]]+Executed 1 test, with 0 failures \(0 unexpected\) in / {
-        if (index(passed, "\047" suite ".") == 1 && !seen[passed]++) {
-            gsub(/\047/, "", passed)
-            print passed
-        }
-        started = passed = finished = ""
-    }
-    { finished = "" }
   ' "$1") || return 1
   executed=$(printf '%s\n' "$parallel_cases" | awk 'NF { n++ } END {print n+0}')
   printf '%s\n' "$parallel_cases" | grep -Fxq "$2" || {

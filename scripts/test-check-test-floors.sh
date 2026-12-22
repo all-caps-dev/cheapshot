@@ -265,12 +265,17 @@ parallel_fixture() {
       print "Test Case \047" s "." m "\047 started at 00:00"
       print "Test Case \047" s "." m "\047 passed (0.001 seconds)"
       print "Test Suite \047" s "\047 passed at 00:01"
-      skipped = (m == "test1" && mode == "skip") ? "1 test skipped and " : ""
+      skipped = ((m == "test1" && mode == "skip") || (s "." m == named && mode == "sentinel")) ? "1 test skipped and " : ""
       summary = "\t Executed 1 test, with " skipped "0 failures (0 unexpected) in 0.001 (0.001) seconds"
       if (m != "test1" || mode != "partial") print summary
       print "Test Suite \047Selected tests\047 passed at 00:01"
       print summary
+      if (s "." m == named && mode == "sentinel") {
+        print "Test Suite \047" s "\047 passed at 00:02"
+        print "  Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds"
+      }
     }
+    $1 == "CookieChainDifferentialTests" { next }
     { for (i = 1; i <= $2; i++) report($1, "test" i)
       if (mode == "repeat") report($1, "test1") }
     END { split(named, parts, /[.]/); if (mode != "missing") report(parts[1], parts[2]) }
@@ -280,20 +285,20 @@ printf '#!/bin/sh\necho Linux\n' >"$stub/uname"
 for group in redaction redact-portable; do
   script=$r; named=GoldenTests.testGoldenCases
   if [ "$group" = redact-portable ]; then script=$p; named=RedactOutcomeTests.testNoWritableOutcomeWithoutAllThreeGates; fi
-  for mode in repeat skip partial missing; do
+  for mode in repeat skip partial missing sentinel; do
     parallel_fixture "$group" "$named" "$mode"
     want=fail; [ "$mode" != repeat ] || want=pass
-    expect "$want" "parallel $group $mode" "$script --parallel-log $stub/log"
+    expect "$want" "parallel $group $mode" "$script --parallel-log $stub/log" 1
     case $mode in
       skip|partial) grep -q 'suites under their floor' "$stub/out" || { echo "FAIL: $mode did not fail a floor"; fail=1; } ;;
-      missing) grep -q 'no completed parallel report' "$stub/out" || { echo "FAIL: missing named report not caught"; fail=1; } ;;
+      missing|sentinel) grep -q 'no completed parallel report' "$stub/out" || { echo "FAIL: missing named report not caught"; fail=1; } ;;
     esac
     if [ "$mode" = repeat ]; then
       if grep '^::warning::' "$stub/out" | grep -v "^::warning::${named%%.*} "; then
         echo "FAIL: repeated methods counted twice"; fail=1
       fi
       printf "Test Suite 'OtherTests' failed at 00:02\n" >>"$stub/log"
-      expect fail "parallel $group failed suite" "$script --parallel-log $stub/log"
+      expect fail "parallel $group failed suite" "$script --parallel-log $stub/log" 1
     fi
   done
 done
