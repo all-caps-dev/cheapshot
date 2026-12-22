@@ -158,7 +158,9 @@ enable it for a session that needs the tool, with `codex --enable view_image`.
 - To share one checked copy with an image-capable model, run
   `cheapshot allow <path>` in your terminal. For a masked copy, run
   `cheapshot mask <path>` and use the masked path it prints. The hook checks
-  the copy's hash against a one-use grant valid for five minutes. Keep the
+  the copy's hash against a one-use grant valid for five minutes.
+  Codex plugin 0.1.1 needs cheapshot 0.7.3 or later for both commands and
+  ignores a grant written by an older version. Keep the
   private `grants` folder outside writable sandbox roots. Other processes
   running as you can still change its contents.
 
