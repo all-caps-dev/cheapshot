@@ -910,6 +910,8 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*
 printf '%s\t%s\t%s\n' "$(( $(date +%s) - 10 ))" "$m" "$(sha "$m")" > "$G/allow"
 NO_SEAL=1; run; unset NO_SEAL
 case "$o" in *"brew upgrade"*) fail "seal: expired entry: told to update: $o";; *) pass "seal: an expired unsealed entry gives no update note";; esac
+fresh; mask_fixture; : > "$G/._allow"; run; rm "$G/._allow"
+case "$(dec) $o" in *"brew upgrade"*) fail "seal: disk: told to update: $o";; deny*"Mac-formatted disk"*) pass "seal: disk: the user is told why";; *) fail "seal: disk: $o";; esac
 # The hook seals its own rewrite: the second of two entries still works, once.
 fresh; mask_fixture
 m2="$TMPDIR/m2.png"; printf 'second fixture' > "$m2"

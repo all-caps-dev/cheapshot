@@ -119,6 +119,10 @@ final class AllowGrantsFolderTests: XCTestCase {
         XCTAssertTrue(r.err.contains("2 earlier approvals were dropped"), r.err)
         let next = await run(["allow", "/a/three.pdf"])
         XCTAssertFalse(next.err.contains("dropped"), next.err)
+        // A "._" file beside it is the disk's doing, not an old plugin's.
+        try Data().write(to: grants.appendingPathComponent("._allow"))
+        let disk = await run(["allow", "/a/four.pdf"])
+        XCTAssertTrue(disk.err.contains("Mac-formatted disk") && !disk.err.contains("update the plugin"), disk.err)
     }
 
     // MARK: the normal path

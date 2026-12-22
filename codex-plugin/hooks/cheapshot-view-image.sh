@@ -596,7 +596,9 @@ clear_stale_dir() {
 # $sealed only when they match the seal; the caller uses those bytes and never opens the file
 # again. A file with no seal, or changed since it was sealed, holds no approval. A "._name" file
 # beside it means the disk keeps attributes as ordinary files, so the seal says nothing there.
-# The $(...; echo x) keeps trailing newlines; a NUL is dropped by the shell, so it never matches.
+# Both reads run under bounded, since a stall would run past the hook's timeout: out of time is
+# refused like a changed file. The $(...; echo x) keeps trailing newlines; a NUL is dropped by
+# the shell, so it never matches.
 seal_name=dev.all-caps.cheapshot.seal
 # macOS always has this one; elsewhere (the tests on Linux) the one on PATH.
 seal_bin=/usr/bin/xattr; [ -x "$seal_bin" ] || seal_bin=xattr
@@ -606,22 +608,25 @@ sealed_read() {
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
   sr_beside="${1%/*}/._${1##*/}"
   [ ! -e "$sr_beside" ] && [ ! -L "$sr_beside" ] || return 1
-  sr_all=$(cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
-  sr_seal=$("$seal_bin" -p "$seal_name" "$1" 2>/dev/null) || return 1
+  sr_all=$(bounded cat "$1" 2>/dev/null; echo x); sr_all=${sr_all%x}
+  sr_seal=$(bounded "$seal_bin" -p "$seal_name" "$1" 2>/dev/null) || return 1
   seal_of "$sr_all" && [ "$sr_seal" = "$so_h" ] || return 1
   sealed=$sr_all
 }
 # seal_file: puts the seal for the bytes $2 on the file $1, which holds them.
 seal_file() { seal_of "$2" && "$seal_bin" -w "$seal_name" "$so_h" "$1" 2>/dev/null; }
 # live_entry: does the allow file hold an entry for this file that has not expired? Used only to
-# decide whether to tell the user about a file that was not used, never to use an entry.
-live_entry() {
-  CS_P="$path" CS_R="$rpath" CS_N="$npath" awk -F '\t' -v now="$(date +%s)" '
+# decide whether to tell the user about a file that was not used, never to use an entry. The paths
+# are exported in a subshell: an assignment before a function call does not reach its commands in
+# every shell.
+live_entry() (
+  CS_P="$path" CS_R="$rpath" CS_N="$npath"; export CS_P CS_R CS_N
+  bounded awk -F '\t' -v now="$(date +%s)" '
     function same(a, b) { return b != "" && (a == b || "/private" a == b || a == "/private" b) }
     function mine(a) { return same(a, ENVIRON["CS_P"]) || same(a, ENVIRON["CS_R"]) || same(a, ENVIRON["CS_N"]) }
     $1 + 0 >= now + 0 && (mine($2) || mine($4)) { f = 1 }
     END { exit !f }' "$allow" 2>/dev/null
-}
+)
 # next_record: takes one complete record off $sealed into exp, p, sum and copy. Fails at the end.
 # Split in the shell, not with a here-document, which some shells write to a file in $TMPDIR. A
 # last line with no newline is not a record.
@@ -666,7 +671,12 @@ if [ "$locked" = 1 ] && ! sealed_read "$allow"; then
   locked=0; drop_dir "$allow_lock"
   if live_entry; then
     echo "cheapshot: the allow file does not carry this version's seal, so no entry was used for $path." >&2
-    mask_note="(An allow or mask entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
+    if [ -e "$grants/._allow" ] || [ -L "$grants/._allow" ]; then
+      # Not a version mismatch: updating would not help, so say what is wrong.
+      mask_note="(An allow or mask entry for this file was not used: there is a ._allow file in $grants, which means that disk keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapshot folder on a Mac-formatted disk, then run the command again in your terminal.)"
+    else
+      mask_note="(An allow or mask entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
+    fi
   fi
 fi
 if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$grants/allow.XXXXXX"); then

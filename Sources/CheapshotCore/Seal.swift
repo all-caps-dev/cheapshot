@@ -28,14 +28,19 @@ public enum Seal {
         return fsetxattr(fd, attribute, v, v.count, 0, 0) == 0 ? 0 : errno
     }
 
+    /// Whether a "._name" file sits beside `path`, or that cannot be ruled out: the disk then keeps
+    /// attributes as ordinary files (exFAT, FAT, some network disks), so nothing can be sealed there.
+    public static func hasSidecar(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        var st = stat()
+        return lstat(url.deletingLastPathComponent().path + "/._" + url.lastPathComponent, &st) == 0 || errno != ENOENT
+    }
+
     /// Whether the open file `fd` carries the seal for `data`, the bytes just read from it.
     /// `path` is the name it was opened by: a "._name" file beside it means the disk keeps
     /// attributes as ordinary files, so the seal says nothing there and is refused.
     public static func matches(fd: Int32, path: String, data: Data) -> Bool {
-        let url = URL(fileURLWithPath: path)
-        var st = stat()
-        let beside = url.deletingLastPathComponent().path + "/._" + url.lastPathComponent
-        guard lstat(beside, &st) != 0, errno == ENOENT else { return false }
+        guard !hasSidecar(path) else { return false }
         let want = Array(value(for: data).utf8)
         // One byte more than a seal, so a longer value reads as a different length or ERANGE.
         var got = [UInt8](repeating: 0, count: want.count + 1)

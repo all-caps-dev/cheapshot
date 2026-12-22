@@ -3405,6 +3405,10 @@ for f in /tmp/shot.pdf /tmp/shot.png; do
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"brew upgrade"*) pass "seal: $f: the user is told to update";; *) fail "seal: $f: no note: $o";; esac
   cmp -s "$G/allow" "$T/allow.before" && pass "seal: $f: the file is left as it was" || fail "seal: $f: file changed"
 done
+# A "._" file beside it means the disk, not the version, is why: updating would not help.
+printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))" > "$G/allow"; seal "$G/allow"; : > "$G/._allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: a disk that keeps attributes as files"; rm "$G/._allow"
+case "$o" in *"brew upgrade"*) fail "seal: disk: told to update: $o";; *"Mac-formatted disk"*) pass "seal: disk: the user is told why";; *) fail "seal: disk: no note: $o";; esac
 # An unsealed entry that has expired is no reason to tell the user to update.
 printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) - 10))" > "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an expired unsealed entry"

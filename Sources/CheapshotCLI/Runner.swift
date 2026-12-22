@@ -760,19 +760,22 @@ public enum CLI {
             io.err("cheapshot: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
             return nil
         }
+        let complete = data.lastIndex(of: UInt8(ascii: "\n")).map { Data(data[...$0]) } ?? Data()
         guard Seal.matches(fd: fd, path: url.path, data: data) else {
             let now = Int(Date().timeIntervalSince1970)
-            let live = data.split(separator: UInt8(ascii: "\n")).filter {
+            let live = complete.split(separator: UInt8(ascii: "\n")).filter {
                 let expiry = $0.prefix { $0 != UInt8(ascii: "\t") }
                 return (Int(String(decoding: expiry, as: UTF8.self)) ?? 0) >= now
             }.count
             if live > 0 {
-                io.err("cheapshot: \(live) earlier approval\(live == 1 ? " was" : "s were") dropped, because the allow file does not match its seal. A plugin older than this cheapshot leaves it that way: update the plugin, then run the command again for any other file you had approved.\n")
+                let why = Seal.hasSidecar(url.path)
+                    ? "the disk holding \(url.deletingLastPathComponent().path) keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapshot folder on a Mac-formatted disk"
+                    : "the allow file does not match its seal. A plugin older than this cheapshot leaves it that way: update the plugin"
+                io.err("cheapshot: \(live) earlier approval\(live == 1 ? " was" : "s were") dropped, because \(why), then run the command again for any other file you had approved.\n")
             }
             return Data()
         }
-        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return Data() }
-        return Data(data[...lastNewline])
+        return complete
     }
 
     // MARK: - mask
