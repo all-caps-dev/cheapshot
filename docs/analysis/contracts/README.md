@@ -19,14 +19,15 @@ Foundation and external hosts remain assumptions.
 | Verified temporary to published file | TLC model checked | At most one of two contenders wins an exclusive placement, after verifying its temporary file. Publish.swift lines 163–233 recheck file identity. The abstraction groups exclusive link, rename and create as acquisition. |
 | Ledger batch framing | Proved in Lean for framing | For complete batch appends, concatenating encoded batches preserves order and the last record ends in LF (Ledger.append(contentsOf:), lines 322–331). The optional separating newline belongs to the prior fragment. Two complete batches repairing the same tail insert one extra LF. Assumes a known last byte and contiguous writes. Single-entry append has no tail repair. |
 | A failed write leaves the ledger unchanged | Counterexample in Lean | A three-byte write of the two JSON numbers 1 and 20, each followed by LF, leaves the first row and the digit 2. Ledger reports a short write without rolling back. |
-| Custom rules to built-ins | Proved in Lean for a fold | Evaluating prefix and suffix separately is equivalent when the whole accumulator is threaded through. Redactor.redact carries text, counts, deferred ranges and placeholder state. The lemma gives no permission to reorder rules or finalize twice. |
+| Custom rules to built-ins | Proved in Lean for a fold | The first loop splits at the custom rule count given the same full compiled list for cue lookahead, global indices and one initialization. Pass text, report, fence tracking and typed/spaced caches through unchanged at the split. This does not justify separate redactor calls (Redactor.swift lines 160–310). |
 | Blank buffer to pixel reads | Proved in Lean | Given the successful length check and a four-byte aligned iteration, the fourth channel is in bounds. Two accepted samples in one channel differ by at most four. |
 | All accepted pixels differ by at most two | Counterexample in Lean | First channel 100, then 98 and 102. BlankCheck compares to the first, not pairwise. |
 | Token estimates to resized edges | Proved in Lean for integer arithmetic | Positive edge ceiling formulas agree. Both patch counts are at most 92 after the edge checks, so their product is at most 8,464. Bisection shrinks its interval and the terminal lower bound is maximal given monotone fits and a valid bracket. Floating aspect rounding is outside this lemma. |
 | Minimum-width shortcut to median | Proved in Z3 over reals | A passing bound implies acceptance given positive minimum ≤ median ≤ maximum. Rejecting on that bound is unsound. Widths 10, 10.2, 10.301 pass the median test. The Swift oracle tests cover actual floating behavior. |
-| Fence count between text runs | Proved in Z3 for the transition | Starting closed with zero counts, transitions plus a possible final close equal twice the number of runs opened. Bounds.smt2 checks preservation for both current and next states. |
+| Fence count between text runs | Proved in Z3 for the transition | Starting closed with zero counts, transitions plus a possible final close equal twice the number of runs opened. Z3 checks initialization and preservation. |
+| Fenced line slots | Proved in Lean | Removing fence markers from the modeled indices leaves exactly the original consecutive indices in order (Layout.textParts). |
 | Classifier to CI gate | Proved in Z3 for one job | With valid status values and no cancellation, the scheduler and aggregate agree on when a skip is allowed. The aggregate applies the predicate to every required job. |
-| Parallel differential to serial comparison | Proved in Lean and Z3 for indices | Every nonnegative index has exactly one lane and position. Assumes independent computations, thread-safe scanners and redactors, and a join before reads. |
+| Parallel differential to serial comparison | Proved in Lean and Z3 for indices | Lean proves unique decomposition. Z3 also checks both directions against the finite lane lengths for a nonempty oracle list. Assumes independent computations, thread-safe scanners and redactors, and a join before reads. Eager evaluation before shape checks is outside the model. |
 
 ## Limits
 
@@ -39,7 +40,7 @@ time and content checks appropriate to that operation. A pass does not
 establish the truth of those checks. The model assumes a successful save.
 Seals on records (Seal.swift) are also a premise, not a cryptographic result.
 
-On Linux the proxy suites, plugin/tests/test-originals.sh and
+On Linux the proxy suites, plugin/tests/test-hook.sh, plugin/tests/test-originals.sh and
 scripts/test-ci-test-gate.sh passed with synthetic fixtures. On macOS the
 following tests passed against baseline sources, 130 cases in total.
 They exercise the implementation independently of the models.

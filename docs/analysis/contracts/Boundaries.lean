@@ -27,12 +27,16 @@ theorem exactlyOnce (inputs : List (Option String)) (output : List String) :
   | cons x xs ih =>
     cases x <;> cases output <;> simp [collect, ih] <;> exact and_comm
 
--- Replacements in the redactor are a left fold. Splitting the rule list
--- preserves output only when the whole accumulator passes to the suffix.
-theorem ruleSplit {State Rule : Type} (run : State → Rule → State)
-    (s : State) (custom builtin : List Rule) :
-    (custom ++ builtin).foldl run s = builtin.foldl run (custom.foldl run s) :=
-  List.foldl_append
+-- First pass only. Both parts see the complete compiled list for cue lookahead
+-- and use global indices. Initialize before this fold and finalize after it.
+theorem ruleSplit {State Rule : Type}
+    (step : List Rule → State → Nat → State) (s : State) (custom builtin : List Rule) :
+    let all := custom ++ builtin
+    let run := step all
+    (List.range all.length).foldl run s =
+      ((List.range builtin.length).map (custom.length + ·)).foldl run
+        ((List.range custom.length).foldl run s) := by
+  simp only [List.length_append, List.range_add, List.foldl_append]
 
 -- A successful append writes the entire supplied batch. The optional repair
 -- newline belongs to the prefix, never to a JSON record in the batch.
@@ -93,5 +97,21 @@ theorem statusGate (code : Nat) :
     afterRead code = .checkShape ↔ code = 0 := by
   unfold afterRead
   split <;> simp_all
+
+end Boundaries
+
+namespace Boundaries
+
+-- Layout.textParts models a fence with none, a line with its input index.
+def slots (openFence : Bool) (i : Nat) : List Bool → List (Option Nat)
+  | [] => if openFence then [none] else []
+  | f :: fs => (if f != openFence then [none] else []) ++ some i :: slots f (i+1) fs
+
+theorem orderedSlots (flags : List Bool) (openFence : Bool) (i : Nat) :
+    (slots openFence i flags).filterMap id = List.range' i flags.length := by
+  induction flags generalizing openFence i with
+  | nil => cases openFence <;> rfl
+  | cons f fs ih =>
+    cases f <;> cases openFence <;> simp [slots, ih, List.range']
 
 end Boundaries
