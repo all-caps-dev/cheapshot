@@ -6,16 +6,6 @@ import PDFKit
 @testable import CheapshotCLI
 @testable import CheapshotCore
 
-/// Captures everything the runner writes so tests never touch the real stdout or the real home.
-struct Capture {
-    var out = "", err = ""
-    var stdin = ""
-    var environment: [String: String] = [:]
-    var home: String
-
-    init(home: String) { self.home = home }
-}
-
 final class RunnerTests: XCTestCase {
     var tmp: URL!
 
