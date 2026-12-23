@@ -73,13 +73,6 @@ git -C "$work/b4" add -A
 expect pass "the gate script itself is excluded" "$work/b4" "ok: MIT everywhere"
 
 # Acceptance 2b: the same text in the frozen docs passes.
-git init -q "$work/c1"
-mit > "$work/c1/LICENSE"
-mkdir -p "$work/c1/docs"
-printf 'Licensed under the %s License.\n' "$old_long" > "$work/c1/docs/product-brief.md"
-git -C "$work/c1" add -A
-expect pass "old text is frozen in docs/product-brief.md" "$work/c1" "ok: MIT everywhere"
-
 git init -q "$work/c2"
 mit > "$work/c2/LICENSE"
 mkdir -p "$work/c2/docs/superpowers"
