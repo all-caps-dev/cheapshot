@@ -651,6 +651,22 @@ limit (see [Slow reads](#slow-reads)). The wait never lets pixels through. A `wa
 90 s old, names a process that has ended, or sits in a folder that is a link or
 not yours is ignored.
 
+### The first read after an install
+
+After an install or a macOS update, macOS prepares its text reader for
+cheapshot once. That takes about 30 s, and a read stops at 25 s. So a warm-up that ends well leaves an empty
+`ready.<id>` file beside the stamp, named after this binary and this macOS
+build. When it is missing, the Read hook starts the warm-up itself if none is
+running, waits up to 65 s for it, and then gives an image its usual 30 s. That is
+95 s at most, inside the 120 s hook timeout. While it waits, Claude Code shows
+`cheapshot: checking the file (the first image after an install can take about
+30 seconds)`. If the setup needs longer still, the Read is denied and the
+message says to ask again in a minute.
+
+A pasted image waits the same way (cheapshot-paste 0.1.5 or later), with
+`cheapshot: getting ready on this Mac, about 30 seconds` under the prompt in the
+terminal. The desktop app and T3 Code show nothing until the text is ready.
+
 A read can still start while Vision is cold, such as the first prompt with an
 image after a long pause. The time limit is the backstop for those.
 `CHEAPSHOT_NO_WARM=1` turns the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns

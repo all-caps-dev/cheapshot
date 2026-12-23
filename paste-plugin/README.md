@@ -69,7 +69,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
 
 1. Reads each image's bytes.
 2. Writes them to a private temp folder (`mktemp -d`, mode 0700; each file created 0600 before the bytes go in).
-3. Runs cheapshot once over all of them, as an argv array (no shell), under `/usr/bin/lockf` so only one cheapshot runs at a time across sessions, and waits up to 5 s for it (see "Cold paste"). An image that reads empty is read once more, which can wait up to 5 s again, so a paste can wait about 10 s in all.
+3. Runs cheapshot once over all of them, as an argv array (no shell), under `/usr/bin/lockf` so only one cheapshot runs at a time across sessions, and waits up to 5 s for it (longer once after an install; see "Cold paste"). An image that reads empty is read once more, which can wait up to 5 s again, so a paste can wait about 10 s in all.
 4. Deletes the temp folder.
 5. Builds the text the model reads. Your words come first, followed by each image's OCR and layout, then any notes for the model. An OCR block looks like this:
    ```
@@ -115,7 +115,9 @@ A warm cheapshot takes about 1 s. A cold one (macOS compiling Vision's models af
 
 The block tells the model to ask you to resend the image in about 30 s. It never names a file for the model to read: no host ties a T3 file to the paste in hand, so a T3 line could point at another image.
 
-To make cold pastes rarer, the plugin warms Vision with a blank image at session start and on prompts without images, at most once every 90 s, never awaited and kept out of cheapshot's ledger.
+**The first paste after an install or a macOS update** waits longer. macOS prepares its text reader for cheapshot once, about 30 s, and a read stops at 25 s. So the plugin runs `cheapshot warm` first, waits up to 75 s for it, then reads your image as usual. The terminal shows `cheapshot: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...`; the desktop app and T3 Code show nothing until the text is ready. Past 75 s it is a cold paste as above. An empty file in `$TMPDIR`, named after this binary and this macOS build, records that it is done.
+
+To make cold pastes rarer, the plugin runs `cheapshot warm` at session start and on prompts without images, at most once every 90 s, never awaited and kept out of cheapshot's ledger.
 
 ### What shows while it reads
 
