@@ -1,0 +1,11 @@
+---
+// Astro component: the steps from image to agent. The drawings are in src/charts/.
+import ChartFigure from './ChartFigure.astro';
+import wide from '../charts/on-your-mac.svg?raw';
+import narrow from '../charts/on-your-mac-narrow.svg?raw';
+---
+
+<ChartFigure wide={wide} narrow={narrow} crop="70 335 1460 385" title="The image is read on your Mac.">
+  Reading and redaction use Apple's Vision framework and built-in rules, with no network, no cloud
+  OCR and no extra API calls. The text then goes to your agent.
+</ChartFigure>
