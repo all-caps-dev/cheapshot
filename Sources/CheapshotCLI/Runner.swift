@@ -5,6 +5,8 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
+        // A helper this binary started to read part of a tall image (VisionPool). Not in --help.
+        if arguments == [VisionPool.subcommand] { return VisionPool.serve() }
         // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
         if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }
         // `cheapshot setup` takes no path either (Setup.swift).
@@ -68,6 +70,10 @@ public enum CLI {
         // the Read hook and the MCP server build their error message from that line.
         if let v = Tokens.Tier.unrecognised(in: io.environment) {
             io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting images and video at high\n")
+        }
+        // Speed and memory only: how many helper processes a read may use (SpeedSetting).
+        if let pool = VisionPool.shared {
+            pool.setting = SpeedSetting.load(environment: io.environment, home: io.home) { io.err("cheapshot: warning: \($0)\n") }
         }
 
         switch opts.command {

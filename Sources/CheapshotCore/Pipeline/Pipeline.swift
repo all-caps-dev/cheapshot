@@ -511,6 +511,8 @@ public enum Pipeline {
                           redaction: Redaction, minConfidence: Float, budget: ReadBudget) throws -> ImageRead {
         // One read, one budget: the checked banded read and, on a banded image, the guard's
         // unbanded layout read below.
+        // Each frame of a file gets its own, so an answer never outlives the pixels it is about.
+        budget.ahead = ReadAhead(image: image, guarded: redaction.isRedacting, pool: VisionPool.shared)
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
