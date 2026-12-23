@@ -239,7 +239,8 @@ painted in a masked or redacted picture. With no colon the name says less than
 `password:` does, so the value must also look like a password, a key or a
 number of six or more digits. Ordinary text beside or under the name stays: `On`, `Never`,
 `Change...`, a date, a plan, a person's name, a help sentence. A password that
-reads like an ordinary word, or one in a sentence, may still show.
+reads like an ordinary word, or one in a sentence, may still show, and not every
+layout or way of writing a value is read, so check a screenshot before you share it.
 
 Known limits: a key column beside a value column three or more rows tall is read
 as two columns, not as rows, so there only the reading of field names above

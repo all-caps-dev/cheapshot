@@ -80,6 +80,9 @@ final class RowRedactionLabelsTests: XCTestCase {
             assertHides([Self.password], form([(name, Self.password)]))
         }
         for value in ["482913", "Tr0ub&4dor,3x", "Harbor!Lantern", "HarborLantern!", "qLanTernRiVer"] { assertHides([value], form([("Password", value)])) }
+        // A value with a space in it goes whole: the text shows no more than a painted picture.
+        let spaced = Self.password + " 3x!q"
+        XCTAssertEqual(read(form([("Password", spaced)])).crossed.text, "Password\n[SECRET]")
     }
 
     func testHarmlessFormsStayReadable() {

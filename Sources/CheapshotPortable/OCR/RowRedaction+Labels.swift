@@ -90,8 +90,9 @@ extension RowRedaction {
         return [right?.slot, under?.slot].compactMap { $0 }
     }
 
-    /// Reads every field name with the boxes that may hold its value, and writes a hit over the
-    /// value's first word. A box that is a field name itself is never taken for a value: it is the
+    /// Reads every field name with the boxes that may hold its value, and reads the
+    /// value by its first word. A hit takes the whole box, so the text shows no more than a painted
+    /// picture. A box that is a field name itself is never taken for a value: it is the
     /// next field's name, read as such in its turn. Returns the counts and the slots written.
     static func fields(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, keyed: inout Keyed, names: Set<String>)
         -> (report: RedactionReport, marked: Set<Int>) {
@@ -108,7 +109,7 @@ extension RowRedaction {
                 let quote = field.secret && !word.contains("\"") ? "\"" : ""
                 let read = keyed.redact(field.key + ": " + quote + word + quote)
                 guard let token = tokenTexts(read, names: names).first else { continue }
-                lines[slot] = lead + token + body.dropFirst(word.count)
+                lines[slot] = lead + token  // the whole box, as the painters hide it: a value can hold a space
                 report.counts[String(token.dropFirst().dropLast()), default: 0] += 1
                 marked.insert(slot)
             }
