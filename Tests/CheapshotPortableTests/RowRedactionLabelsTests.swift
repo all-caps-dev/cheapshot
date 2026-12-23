@@ -69,11 +69,13 @@ final class RowRedactionLabelsTests: XCTestCase {
                               ("Wi-Fi password", Self.password), ("Client secret", Self.hex),
                               ("Software version", "27.3.1 (26D5034a)"), ("Password last changed", "November 2, 2026"),
                               ("Two-step sign-in", "On")]))
+        // The next row's name can look like a value itself: it stays, and its own value goes.
+        assertHides([Self.password, Self.hex], settings([("Wi-Fi password", Self.password), ("iCloudKeyChain password", Self.hex)]))
     }
 
     /// The names the rules know, each over a value, with a note, a star or a colon after it.
     func testTheNamesTheRulesKnow() {
-        for name in ["Password", "Confirm new password *", "Passphrase", "API key", "Access token (optional)", "Client Secret",
+        for name in ["Password", "Confirm new password *", "Passphrase", "API key", "Access token (optional)", "Client Secret (required) *",
                      "Secret access key", "Credentials", "Password:"] {
             assertHides([Self.password], form([(name, Self.password)]))
         }

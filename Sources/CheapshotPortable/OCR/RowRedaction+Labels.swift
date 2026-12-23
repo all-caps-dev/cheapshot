@@ -39,8 +39,9 @@ extension RowRedaction {
     static func fieldKey(_ text: String) -> (key: String, secret: Bool)? {
         guard text.utf16.count <= 80 else { return nil }
         var t = Substring(text.trimmingCharacters(in: .whitespaces))
-        if t.hasSuffix(")"), let open = t.lastIndex(of: "(") { t = t[..<open] }
-        while let last = t.last, " *:".contains(last) { t.removeLast() }
+        func dropMarks() { while let last = t.last, " *:".contains(last) { t.removeLast() } }
+        dropMarks()
+        if t.hasSuffix(")"), let open = t.lastIndex(of: "(") { t = t[..<open]; dropMarks() }
         guard t.count >= 3, t.count <= 40, t.first!.isLetter,
               t.allSatisfy({ $0.isLetter || " -_'/’".contains($0) }) else { return nil }
         let words = t.split(separator: " ")
@@ -90,14 +91,16 @@ extension RowRedaction {
     }
 
     /// Reads every field name with the boxes that may hold its value, and writes a hit over the
-    /// value's first word. Returns the counts and the slots written.
+    /// value's first word. A box that is a field name itself is never taken for a value: it is the
+    /// next field's name, read as such in its turn. Returns the counts and the slots written.
     static func fields(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, keyed: inout Keyed, names: Set<String>)
         -> (report: RedactionReport, marked: Set<Int>) {
         var report = RedactionReport()
         var marked = Set<Int>()
-        for k in lines.indices where boxes[k] != nil {
-            guard let field = fieldKey(lines[k]) else { continue }
-            for slot in valueSlots(k, boxes: boxes, fences: fences) {
+        let keys = lines.indices.map { boxes[$0] == nil ? nil : fieldKey(lines[$0]) }
+        for k in lines.indices {
+            guard let field = keys[k] else { continue }
+            for slot in valueSlots(k, boxes: boxes, fences: fences) where keys[slot] == nil {
                 let lead = indent(lines[slot]), body = lines[slot].dropFirst(lead.count)
                 let word = String(body.prefix { !$0.isWhitespace })
                 guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { continue }
