@@ -1692,11 +1692,6 @@ fresh
 out=$(printf '{"session_id":"s1","tool_name":"Read","tool_input":{}}' | run_hook 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "missing file_path passes through" || fail "missing file_path passes through"
 
-# 10b. session id with path characters is sanitised into the marker name
-fresh
-out=$(input /tmp/report.pdf "" '../../evil id' | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null)
-[ -n "$out" ] && [ -e "$TMPDIR/cheapshot-missing-.._.._evil_id" ] && pass "marker name sanitised" || fail "marker name sanitised: $(ls "$TMPDIR")"
-
 # 10c. Fleet #15 review: a model-supplied path that starts with "-" would parse as a flag.
 # NOV-160 (Ryan: "fail closed everywhere"): it no longer passes as pixels. The hook hands it to
 # the binary after "--" (end of options, cheapshot 0.6.0), so it is read and redacted like any

@@ -269,9 +269,10 @@ gone_fix="Install it: brew install all-caps-dev/tap/cheapshot (if Homebrew is up
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode
   # (NOV-160); a PDF Read only in strict mode or when the binary is missing too (older macOS
-  # ships no jq, so there a new install has neither until Homebrew brings both). Without jq the file type comes from a
-  # plain pattern match on the file_path extension in the raw hook JSON, not from the parsed
-  # path: this is the one place the hook decides image versus PDF that way. Static JSON only.
+  # ships no jq, so there a new install has neither until Homebrew brings both). Without jq the
+  # file type comes from a plain pattern match on the file_path extension in the raw hook JSON, not
+  # from the parsed path: this is the one place the hook decides image versus PDF that way. Static
+  # JSON only.
   # CHEAPSHOT_PASSTHROUGH=1 is still honoured; a `cheapshot allow` entry is not, since matching
   # it needs the parsed path (the deny message says to install jq).
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
