@@ -69,6 +69,23 @@ grep -q 'actions/deploy-pages@v5' $p || { echo "pages.yml must use deploy-pages@
 grep -q "path: ./site" $p || { echo "pages.yml must point withastro/action at ./site"; exit 1; }
 grep -q "'site/\*\*'" $p || { echo "pages.yml must include site/** in its paths"; exit 1; }
 grep -q 'check-site.sh' $p || { echo "pages.yml must gate the deploy on scripts/check-site.sh"; exit 1; }
+# A pull request that touches the site runs the check and never builds for or deploys to Pages, and
+# deploying runs share one concurrency group that lets a deploy finish.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  on = y["on"] || y[true] # YAML 1.1 reads the bare key `on` as true
+  bad = []
+  bad << "pull_request paths must equal the push paths" unless on.dig("push", "paths") && on.dig("pull_request", "paths") == on.dig("push", "paths")
+  bad << "the check job must run on pull requests" if y.dig("jobs", "check").key?("if")
+  %w[build deploy].each do |j|
+    bad << "#{j} must skip pull requests" unless y.dig("jobs", j, "if") == "github.event_name != \x27pull_request\x27"
+  end
+  pr = "github.event_name == \x27pull_request\x27"
+  bad << "deploys must share one concurrency group" unless y.dig("concurrency", "group") == "pages-${{ #{pr} && github.ref || \x27deploy\x27 }}"
+  bad << "a running deploy must not be cancelled" unless y.dig("concurrency", "cancel-in-progress") == "${{ #{pr} }}"
+  bad << "pull requests must not get Pages write rights" unless y["permissions"] == { "contents" => "read" } && !y.dig("jobs", "check").key?("permissions")
+  abort("pages.yml: " + bad.join("; ")) unless bad.empty?
+' $p
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
 for s in check-license check-workflows check-readme check-codex-doc check-plugin check-codex-plugin check-mcp check-mask check-antigravity-plugin check-plugin-pin-bump test-check-plugin-pin-bump; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
@@ -290,10 +307,10 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# The mask end-to-end check (scripts/check-mask.sh) runs in test-mask-e2e only, always on GitHub's
-# macos-latest: its headless Chrome crashes on the mini's self-hosted runners, which have no GUI
-# session. It gates like test-core (same docs-only if:, no continue-on-error) and builds the binary
-# it checks in the same job.
+# The mask end-to-end check (scripts/check-mask.sh) runs in test-mask-e2e only, on the runner choice
+# of test-core, under the Vision lock, on the page test-mask-render draws on ubuntu-latest: headless
+# Chrome crashes on the mini's self-hosted runners, which have no GUI session. Both gate like
+# test-core (same docs-only if:, no continue-on-error), and test-mask-e2e builds the binary it checks.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -306,8 +323,8 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test-mask-e2e: job missing"
   else
-    bad << "test-mask-e2e: must run on macos-latest (headless Chrome needs a GUI session)" unless j["runs-on"] == "macos-latest"
-    bad << "test-mask-e2e: must need the changes job" unless j["needs"] == "changes"
+    bad << "test-mask-e2e: must use the runs-on of test-core" unless j["runs-on"] && j["runs-on"] == y.dig("jobs", "test-core", "runs-on")
+    bad << "test-mask-e2e: must need exactly changes and test-mask-render" unless j["needs"] == %w[changes test-mask-render]
     bad << "test-mask-e2e: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
     bad << "test-mask-e2e: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
     bad << "test-mask-e2e: must not be a matrix" if j.key?("strategy")
@@ -315,17 +332,39 @@ ruby -ryaml -e '
     bad << "test-mask-e2e: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
     st = j["steps"] || []
     bi = st.index { |s| s["run"].to_s.strip == "make build" }
+    di = st.index { |s| s["uses"].to_s.start_with?("actions/download-artifact@") && s["with"] == { "name" => "mask-page", "path" => "${{ runner.temp }}/mask-page" } }
     # Exactly the script, as the floors rule above asks: extra shell around it could hide a failure.
-    mi = st.index { |s| s["run"].to_s.strip == "scripts/check-mask.sh ./cheapshot" }
-    bad << "test-mask-e2e: needs a make build step, then a step that runs exactly scripts/check-mask.sh ./cheapshot" unless bi && mi && bi < mi
-    [bi, mi].compact.each do |i|
-      bad << "test-mask-e2e: the build and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
+    # With an image path, check-mask.sh never starts Chrome.
+    cmd = "scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot \"$RUNNER_TEMP/mask-page/page.png\""
+    mi = st.index { |s| s["run"].to_s.strip == cmd }
+    bad << "test-mask-e2e: needs a make build step and a download of mask-page, then a step that runs exactly #{cmd}" unless bi && di && mi && [bi, di].max < mi
+    vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
+    bad << "test-mask-e2e: the mask step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless mi && st[mi].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
+    st.select { |s| s["run"].to_s.include?("brew install") }.each do |s|
+      bad << "test-mask-e2e: brew install may run only on a hosted runner" unless s["if"] == "${{ runner.environment == \x27github-hosted\x27 }}"
     end
+    [bi, di, mi].compact.each do |i|
+      bad << "test-mask-e2e: the build, download and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
+    end
+  end
+  r = y.dig("jobs", "test-mask-render")
+  if r.nil?
+    bad << "test-mask-render: job missing"
+  else
+    bad << "test-mask-render: must run on ubuntu-latest" unless r["runs-on"] == "ubuntu-latest"
+    bad << "test-mask-render: must need the changes job" unless r["needs"] == "changes"
+    bad << "test-mask-render: job-level if: must be the docs-only gate of test-core" unless r["if"] == gate
+    st = r["steps"] || []
+    ri = st.index { |s| s["run"].to_s.strip == "scripts/render-mask-page.sh page.png" }
+    ui = st.index { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") && s.dig("with", "name") == "mask-page" && s.dig("with", "path") == "page.png" }
+    bad << "test-mask-render: needs a step that runs exactly scripts/render-mask-page.sh page.png, then an upload of page.png as mask-page" unless ri && ui && ri < ui
+    bad << "test-mask-render: must gate (no continue-on-error, no step if:)" if r.key?("continue-on-error") || st.any? { |s| s.key?("if") || s.key?("continue-on-error") }
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
 # CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core,
-# test-portable, test-mask-e2e and each test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
+# test-portable, test-mask-render, test-mask-e2e and each test-slow job, runs on always() so a
+# failed or cancelled job makes it fail rather than skip (a
 # skipped job reports Success), and passes only through scripts/ci-test-gate.sh, which counts a
 # skip only on a docs-only pull request.
 ruby -ryaml -e '
@@ -335,7 +374,7 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test: job missing"
   else
-    want = ["changes", "test-core", "test-portable", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
+    want = ["changes", "test-core", "test-portable", "test-mask-render", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
     needs = j["needs"].is_a?(Array) ? j["needs"] : [j["needs"]].compact
     bad << "test: needs must be exactly #{want.sort.join(", ")}" unless needs.sort == want.sort
     bad << "test: job-level if: must be ${{ always() }}" unless j["if"] == "${{ always() }}"

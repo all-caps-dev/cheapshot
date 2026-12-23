@@ -13,6 +13,11 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
   - A screenshot name typed with a plain space before AM or PM finds the screenshot under the name macOS gave it. If it has no text, the Read is denied with the file's exact name to ask for.
 - CI runs the same tests in less time. The seeded fuzz suites (`CookieChainDifferentialTests`, `MaskDifferentialTests`, `SpacedQuadDifferentialTests`, `RedactorCountInvarianceTests`) share each loop out over up to four cores (`Tests/*/Sharded.swift`): the same seeded cases, each checked once. The hook test scripts in `scripts/check-plugin.sh` and `scripts/check-codex-plugin.sh` run side by side (`scripts/lib-parallel.sh`), since most of their time is fixed waits; a run that fails, or ends without a status, fails the script. `CookieChainMain2B15CBE`, a frozen copy no test has compared against since PR #135, is gone. Tests and CI scripts only.
 - `CookieChainDifferentialTests` no longer compares against its two oldest frozen copies of the Cookie rule, `CookieChainMainCE8487D` and `CookieChainMain85B3121` (1,280 lines). A one-time run on every corpus the suite uses, at 400,000 strings each (40,000 for the curl JSON one), found nothing they hide that the kept `CookieChainMainAF48CE4` shows. The repo text sweep now compares against the Cookie rule's regex pass alone, which flags at least the same lines. The cases and test count are unchanged. Tests only.
+- CI no longer waits for a GitHub-hosted Mac to run `test-mask-e2e` when self-hosted Mac runners are set (pull requests from forks still use GitHub's). A new Linux job, `test-mask-render`, draws the test page in headless Chrome, and the mask check runs on the same Mac runners as the other tests. `scripts/check-mask.sh` takes the page image as an optional second argument; without one it still draws the page itself.
+
+### Fixed
+
+- Claude Code plugin 0.3.3: the status line script gives cheapshot 5 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
 
 ## 0.7.3 (2026-12-22)
 
