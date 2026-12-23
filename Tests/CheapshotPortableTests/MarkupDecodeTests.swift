@@ -384,21 +384,24 @@ final class MarkupDecodeTests: XCTestCase {
     /// one shows more than one character, so none is a fallback and all the text stays. Each
     /// group's answer is worked out once; main read a group twice for every level above it, so
     /// the work doubled per level and a file of 22 levels (about 140 bytes) ran for over 30 s.
+    /// These depths read in milliseconds, so ten seconds of CPU time is far from both.
     func testRTFNestedFallbackGroupsReadInLinearTime() {
         for depth in [16, 22, 40] {
             let src = "{\\rtf1 " + String(repeating: "{\\u65", count: depth) + "{ab}" + String(repeating: "}", count: depth) + "}"
             var out = ""
             let t = seconds { out = MarkupDecode.rtfText(src) }
             XCTAssertEqual(out, String(repeating: "A", count: depth) + "ab", "depth \(depth)")
-            XCTAssertLessThan(t, Self.linearBound, "depth \(depth) took \(t) s")
+            XCTAssertLessThan(t, 10, "depth \(depth) took \(t) s")
         }
         // The same shape many times over in one file.
         let nest = String(repeating: "{\\u65", count: 30) + "{ab}" + String(repeating: "}", count: 30)
-        let many = "{\\rtf1 " + String(repeating: nest, count: 200) + "}"
-        var out = ""
-        let t = seconds { out = MarkupDecode.rtfText(many) }
-        XCTAssertEqual(out, String(repeating: String(repeating: "A", count: 30) + "ab", count: 200))
-        XCTAssertLessThan(t, Self.linearBound, "200 nests took \(t) s")
+        assertLinear("nested groups", repeats: 200) { n in
+            let many = "{\\rtf1 " + String(repeating: nest, count: n) + "}"
+            var out = ""
+            let t = seconds { out = MarkupDecode.rtfText(many) }
+            XCTAssertEqual(out, String(repeating: String(repeating: "A", count: 30) + "ab", count: n))
+            return t
+        }
         // With a short group innermost, that group is its `\u65`'s fallback and goes. The group
         // around it then shows one character, so it is the fallback of the `\u65` before it,
         // and so on outward: only the outermost group's own character is left.
