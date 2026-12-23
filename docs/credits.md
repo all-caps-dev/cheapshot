@@ -71,4 +71,4 @@
 - [openai/codex#33235](https://github.com/openai/codex/issues/33235).
 - [Freshmii, screenshot redactor](https://freshmii.com/tools/screenshot-redactor/).
 
-The full source lists live in `docs/research/`.
+The full source lists are in the [research notes](https://all-caps-dev.github.io/cheapshot/research/structured-output/) on the docs site.

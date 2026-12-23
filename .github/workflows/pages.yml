@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
     paths: ['site/**', '.github/workflows/pages.yml', 'scripts/check-site.sh',
-            'scripts/contrast-ratio.sh', 'docs/site-colors.txt', 'docs/research/**']
+            'scripts/contrast-ratio.sh', 'docs/site-colors.txt']
   # A pull request runs only the check job. Keep this list equal to the push one;
   # scripts/check-workflows.sh compares them.
   pull_request:
     branches: [main]
     paths: ['site/**', '.github/workflows/pages.yml', 'scripts/check-site.sh',
-            'scripts/contrast-ratio.sh', 'docs/site-colors.txt', 'docs/research/**']
+            'scripts/contrast-ratio.sh', 'docs/site-colors.txt']
   workflow_dispatch:
 
 # Deploying runs share one group, so two pushes never deploy at once: a run in progress finishes
