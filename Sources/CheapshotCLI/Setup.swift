@@ -32,6 +32,8 @@ enum Setup {
         var warm: () throws -> Void
         /// One line typed by the person, nil at end of input.
         var answer: () -> String?
+        /// A company's settings file for Claude Code (https://code.claude.com/docs/en/managed-settings).
+        var managedSettings = "/Library/Application Support/ClaudeCode/managed-settings.json"
     }
 
     /// Why this Mac is not protected yet, in words for the person.
@@ -69,6 +71,9 @@ enum Setup {
         // Another repository under the same name would install someone else's plugins.
         if let repo = row?["repo"] as? String, repo.lowercased() != source.lowercased() {
             throw NotYet(why: "Claude Code's \"\(marketplace)\" marketplace comes from \(repo), not \(source). Nothing was changed.\nRun `claude plugin marketplace remove \(marketplace)`, then `cheapshot setup` again.")
+        }
+        if known, row?["repo"] == nil {
+            io.out("Note: the \"\(marketplace)\" marketplace was not added from GitHub by name, so setup cannot check that it is \(source).\n")
         }
         let missing = try notInstalled(claude)
         var steps: [[String]] = []
@@ -109,7 +114,7 @@ enum Setup {
             throw NotYet(why: "Claude Code does not list \(still.joined(separator: " or ")) as on.\nLook at `claude plugin list`, then run `cheapshot setup` again.")
         }
         try checkPasteVersion(claude)
-        try checkSwitches(io)
+        try checkSwitches(io, managed: tools.managedSettings)
         // Never a bare "Protected" while a setting lets some pasted pictures through.
         var result = "Protected: in new Claude Code sessions, Claude gets a screenshot's words, with secrets hidden, not the picture."
         if let file = openPasteLevel(io) {
@@ -188,17 +193,21 @@ enum Setup {
         }
     }
 
-    /// Three switches leave the plugins installed and pictures or secrets uncovered. Read only, never changed:
+    /// Four switches leave the plugins installed and pictures or secrets uncovered. Read only, never changed:
     /// whoever set one did it on purpose.
-    private static func checkSwitches(_ io: CLIIO) throws {
+    private static func checkSwitches(_ io: CLIIO, managed: String) throws {
         let folder = io.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? io.home + "/.claude"
         // This account's settings, then a company's, which win.
         var env: [String: Any] = [:], homeFile = ""
-        for file in [folder + "/settings.json", "/Library/Application Support/ClaudeCode/managed-settings.json"] {
+        for file in [folder + "/settings.json", managed] {
             let settings = FileManager.default.contents(atPath: file)
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if settings["disableAllHooks"] as? Bool == true {
                 throw NotYet(why: "\"disableAllHooks\" is true in \(file), which stops both plugins.\nRemove it, then run `cheapshot setup` again.")
+            }
+            // Claude Code honors this one in company settings only.
+            if file == managed, settings["allowManagedHooksOnly"] as? Bool == true {
+                throw NotYet(why: "\"allowManagedHooksOnly\" is true in \(file), which can stop both plugins.\nAsk whoever manages this Mac to allow them, then run `cheapshot setup` again.")
             }
             let own = settings["env"] as? [String: Any] ?? [:]
             if own["CHEAPSHOT_HOME"] != nil { homeFile = file }

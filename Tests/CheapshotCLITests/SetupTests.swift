@@ -47,7 +47,8 @@ final class SetupTests: XCTestCase {
         try prepare(environment, home)
         let io = CLIIO(out: { out += $0 }, err: { err += $0 }, readStdin: { "" },
                        environment: environment, home: home, isInteractive: true)
-        let tools = Setup.Tools(claudePath: { "/fake/claude" }, claude: { claude.run($1) }, warm: {}, answer: { "" })
+        let tools = Setup.Tools(claudePath: { "/fake/claude" }, claude: { claude.run($1) }, warm: {}, answer: { "" },
+                                managedSettings: home + "/managed-settings.json")
         return (Setup.run(arguments: [], io: io, tools: tools), out, err)
     }
 
@@ -92,6 +93,17 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(result.code, 1)
         XCTAssertTrue(result.err.contains("comes from someone-else/cheapshot"), result.err)
         XCTAssertEqual(claude.changes, [])
+    }
+
+    /// A company setting that lets only the company's own hooks run stops both plugins.
+    func testCompanySettingsThatStopThePluginsAreNotProtected() throws {
+        let result = try setup(FakeClaude()) { _, home in
+            try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+            try #"{"allowManagedHooksOnly":true}"#.write(toFile: home + "/managed-settings.json", atomically: true, encoding: .utf8)
+        }
+        XCTAssertEqual(result.code, 1)
+        XCTAssertTrue(result.err.contains("\"allowManagedHooksOnly\" is true in "), result.err)
+        XCTAssertFalse(result.out.contains("\nProtected"), result.out)
     }
 
     /// Both plugins are in and on, but this cheapshot-paste sends the original image on `#pixels`.
