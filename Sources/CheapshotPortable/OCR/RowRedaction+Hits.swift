@@ -23,9 +23,12 @@ extension RowRedaction {
         let names = Set(redactor.rules.map(\.name))
         var keyed = Keyed(redactor)
         var out = Set<Int>()
+        // Each slot's text with its row's hits in place, for the stacked reading below.
+        var settledText = redacted
         for g in groups(boxes) {
             // The row's texts without their indent, joined with a space, as `rows` reads them.
             var cur = g.map { String(redacted[$0].dropFirst(indent(redacted[$0]).count)) }
+            defer { for (j, k) in g.enumerated() { settledText[k] = cur[j] } }
             var settled = false
             for _ in 0 ..< rounds {   // a few re-reads; each must add a token or the loop ends
                 let joined = cur.joined(separator: " ")
@@ -65,6 +68,8 @@ extension RowRedaction {
             // The cap ran out with the row still changing: a further read could find more.
             if !settled { out.formUnion(g) }
         }
+        // Boxes a row left out, read with the row boxes beside them (RowRedaction+Stacked.swift).
+        out.formUnion(stackedHits(settledText, boxes: boxes, keyed: &keyed, names: names))
         return out
     }
 
