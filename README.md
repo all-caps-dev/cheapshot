@@ -66,8 +66,8 @@ A PDF page counts as its image, at most 1,568 tokens on every model, plus its ex
 
 **Many models can't read images, period.** Cheapshot turns screenshots, PDFs and recordings into text they can read. Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction, then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
-<sub>On your Mac: the reading and the redaction. The text then goes to your agent.</sub>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction (on by default), then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
+<sub>On your Mac: the reading and the redaction, which is on by default. The text then goes to your agent.</sub>
 
 ## Redaction
 
