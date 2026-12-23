@@ -1,4 +1,7 @@
 {
+  "modules": [
+    "./mention.ts"
+  ],
   "hooks": {
     "PreToolUse": [
       {

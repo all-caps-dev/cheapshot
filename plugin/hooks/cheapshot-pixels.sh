@@ -69,7 +69,8 @@ prompt_text() {
   if printf '%s' "$page" | jq -ej --arg keyword "$keyword" '
     select(.paths|length > 0) | $keyword, (.paths[] | "\n[Attached image \"Read\" is saved at: \(.)]")'
   then return; fi
-  printf '%s' "$input" | jq -j '.prompt | strings' 2>/dev/null
+  # A picture named with @ (@shot.png, @"my shot.png") is the same file as its plain path.
+  printf '%s' "$input" | jq -j '.prompt | strings | gsub("(?<s>\\A|[ \\t\\r\\n])@(?=[^ \\t\\r\\n])"; .s)' 2>/dev/null
 }
 reply=$(prompt_text |
   cheapshot prompt-pixels --cwd "$cwd" --session "$sid" --tool Read 2>/dev/null) || exit 0
