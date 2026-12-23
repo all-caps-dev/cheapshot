@@ -57,11 +57,17 @@ I dropped four high-resolution screenshots into a Claude session. The cost came 
 | 20 | 181,440 | 14,660 | 166,780 |
 | 30 | 272,160 | 21,990 | 250,170 |
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cost-repeats-dark.png"><img src="docs/images/cost-repeats-light.png" width="800" alt="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction, at turns 1, 5, 10, 15, 20 and 30. Both lines rise from near zero. By turn 30, the images total 272,160 tokens and the text an estimated 21,990. The chart counts tokens read, not dollars. Cached reads can cost less."></picture><br>
+<sub>Tokens read, not dollars. One worked example: four high-resolution screenshots, until compaction. The text tokens are estimated.</sub>
+
 An image can cost up to 4,784 tokens on Claude 4.7 and later ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)). These image tokens stay in the conversation, take up room in the context window, and are sent again on every later turn. Text tokens are estimated at four characters per token.
 
 A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)). A 1920×1080 screenshot is 2,691 tokens, and the text in the maintainer's screenshots averages 197, which saves 93%. Text is not always cheaper: a small image full of words can cost more as text, and Gemini and OpenAI count images differently. See [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
 **Many models can't read images, period.** Cheapshot turns screenshots, PDFs and recordings into text they can read. Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction, then text. An arrow then leaves your Mac and takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
+<sub>On your Mac: the reading and the redaction. The text then goes to your agent.</sub>
 
 ## Redaction
 

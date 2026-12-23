@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="chart" viewBox="0 0 1600 900" role="img" aria-label="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction. By turn 30, 272,160 tokens as images and an estimated 21,990 as text.">
+  <style>
+    /* Colours come from --chart-* properties on any parent. The second value is the light default. */
+    .chart text { font-family: var(--chart-font, "Helvetica Neue", Arial, sans-serif); font-weight: 600; font-size: 34px; letter-spacing: -0.7px; }
+    .chart .end { text-anchor: end; }
+    .chart .mid { text-anchor: middle; }
+    .chart .num { font-size: 59px; font-weight: 700; letter-spacing: -2px; }
+    .chart .h1 { font-size: 82px; font-weight: 700; letter-spacing: -2.8px; }
+    .chart .name { font-size: 42px; font-weight: 700; letter-spacing: -1.9px; }
+    .chart .note { font-size: 38px; letter-spacing: -1px; }
+    .chart .step { font-size: 39px; letter-spacing: -1px; }
+    .chart .axis { font-size: 30px; font-weight: 500; letter-spacing: -0.4px; }
+    .chart .paper { fill: var(--chart-paper, #faf9f3); }
+    .chart .tint { fill: var(--chart-tint, #e3ebff); }
+    .chart .ink { fill: var(--chart-ink, #131f30); }
+    .chart .muted { fill: var(--chart-muted, #425269); }
+    .chart .grid { fill: var(--chart-grid, #c1c8d1); }
+    .chart .blue { fill: var(--chart-blue, #1646bd); }
+    .chart .rust { fill: var(--chart-rust, #ac3617); }
+    .chart .line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .s-paper { stroke: var(--chart-paper, #faf9f3); }
+    .chart .s-ink { stroke: var(--chart-ink, #131f30); }
+    .chart .s-blue { stroke: var(--chart-blue, #1646bd); }
+    .chart .s-rust { stroke: var(--chart-rust, #ac3617); }
+  </style>
+  <!-- frame: only in the README images; the docs page has its own heading and caption -->
+  <g>
+    <rect class="paper" width="1600" height="900"/>
+    <g transform="translate(82 40)">
+      <path class="line s-blue" stroke-width="5" d="M0 12V0H12 M30 0H42V12 M0 30V42H12 M42 30V42H30"/>
+      <rect class="blue" x="10" y="14" width="22" height="5"/>
+      <rect class="blue" x="10" y="24" width="14" height="5"/>
+    </g>
+    <text class="ink name" x="140" y="75">cheapshot</text>
+    <rect class="grid" x="80" y="110" width="1440" height="2"/>
+    <text class="ink h1" x="78" y="205">That cost repeats on every turn</text>
+    <text class="blue h1" x="78" y="291">until compaction.</text>
+    <rect class="tint" y="770" width="1600" height="130"/>
+    <path class="line s-blue" stroke-width="6" transform="translate(80 808)" d="M44 13A22 22 0 1 0 48 37 M44 0V16H28"/>
+    <text class="ink note" x="166" y="849">Tokens read, not dollars. Cached reads can cost less.</text>
+  </g>
+  <!-- /frame -->
+  <!-- x = 248 + (turn - 1) * 862 / 29    y = 679 - tokens * 279 / 272160 -->
+  <text class="muted" x="80" y="370">Tokens read</text>
+  <text class="muted" x="1180" y="370">By turn 30</text>
+  <text class="muted axis end" x="209" y="410">272,160</text>
+  <text class="muted axis end" x="209" y="503">181,440</text>
+  <text class="muted axis end" x="209" y="596">90,720</text>
+  <text class="muted axis end" x="209" y="689">0</text>
+  <rect class="grid" x="235" y="399" width="891" height="2"/>
+  <rect class="grid" x="235" y="492" width="891" height="2"/>
+  <rect class="grid" x="235" y="585" width="891" height="2"/>
+  <text class="muted" x="80" y="731">Turn</text>
+  <text class="ink axis mid" x="248" y="731">1</text>
+  <text class="ink axis mid" x="366.9" y="731">5</text>
+  <text class="ink axis mid" x="515.5" y="731">10</text>
+  <text class="ink axis mid" x="664.1" y="731">15</text>
+  <text class="ink axis mid" x="812.8" y="731">20</text>
+  <text class="ink axis mid" x="1110" y="731">30</text>
+  <!-- Nothing is drawn below the axis: a marker near zero sits on it. -->
+  <clipPath id="cost-repeats-plot"><rect x="235" y="380" width="930" height="299"/></clipPath>
+  <g clip-path="url(#cost-repeats-plot)">
+    <path class="line s-rust" stroke-width="7" d="M248 669.7 L366.9 632.5 L515.5 586 L664.1 539.5 L812.8 493 L1110 400"/>
+    <path class="line s-rust" stroke-width="4" d="M1110 400H1150"/>
+    <path class="rust" d="M243 664.7h10v10h-10z M356.9 622.5h20v20h-20z M505.5 576h20v20h-20z M654.1 529.5h20v20h-20z M802.8 483h20v20h-20z M1100 390h20v20h-20z"/>
+    <path class="line s-blue" stroke-width="7" d="M248 678.2 L366.9 675.2 L515.5 671.5 L664.1 667.7 L812.8 664 L1110 656.5"/>
+    <path class="line s-blue" stroke-width="4" d="M1110 656.5H1150"/>
+    <circle class="blue" cx="248" cy="678.2" r="5"/>
+    <circle class="blue" cx="366.9" cy="675.2" r="10"/>
+    <circle class="blue" cx="515.5" cy="671.5" r="10"/>
+    <circle class="blue" cx="664.1" cy="667.7" r="10"/>
+    <circle class="blue" cx="812.8" cy="664" r="10"/>
+    <circle class="blue" cx="1110" cy="656.5" r="10"/>
+  </g>
+  <path class="muted" d="M235 678h891v2h-891z M247 680h2v13h-2z M365.9 680h2v13h-2z M514.5 680h2v13h-2z M663.1 680h2v13h-2z M811.8 680h2v13h-2z M1109 680h2v13h-2z"/>
+  <text class="rust num" x="1178" y="447">272,160</text>
+  <text class="rust" x="1180" y="492">As images</text>
+  <text class="blue num" x="1178" y="634">21,990</text>
+  <text class="blue" x="1180" y="677">As text</text>
+</svg>
