@@ -91,6 +91,30 @@ final class RowRedactionLabelsTests: XCTestCase {
         assertHides(["0004 8291 7365"], form([("Account number", "0004 8291 7365")]))
     }
 
+    /// A tall picture is read whole and again in bands, and one value can come back as two boxes, one
+    /// loose around the other (the boxes are a real read's). Both are hidden, whichever reading holds a slip.
+    func testAValueReadTwiceIsHiddenTwice() {
+        let name = CGRect(x: 120, y: 594, width: 126, height: 20), beside = CGRect(x: 740, y: 594, width: 140, height: 25)
+        let loose = CGRect(x: 119, y: 618.2, width: 396.7, height: 45), tight = CGRect(x: 130, y: 636, width: 380, height: 20)
+        // The second reading of a value can hold a slip that no longer looks like one.
+        for (first, second) in [(Self.hex, Self.hex), (Self.hex, "9f3b 61c07ad24e58"), ("9f3b 61c07ad24e58", Self.hex)] {
+            let lines = ["Client secret", first, second, "Delivery notes"], boxes = [name, loose, tight, beside]
+            let out = read((lines, boxes)).crossed
+            XCTAssertEqual(out.text, "Client secret\n[SECRET]\n[SECRET]\nDelivery notes")
+            XCTAssertEqual(out.report.counts, ["SECRET": 2])
+            XCTAssertEqual(RowRedaction.rowHits(lines, boxes: boxes, with: Redactor()), [1, 2])
+        }
+        // The first reading is a key the rules know by itself, so it is hidden before this step.
+        let known = "AKIA" + "Q7ZX" + "M4TNP2WRKD6H", slip = known.prefix(7) + " " + known.dropFirst(7)
+        XCTAssertEqual(read((["Client secret", known, String(slip)], [name, loose, tight])).crossed.text, "Client secret\n[AWS_KEY]\n[AWS_KEY]")
+        // The line under the value is not the value, and neither is a box on the next page.
+        let below = CGRect(x: 130, y: 666, width: 200, height: 20)
+        XCTAssertEqual(read((["Client secret", Self.hex, "Shown only once"], [name, loose, below])).crossed.text,
+                       "Client secret\n[SECRET]\nShown only once")
+        XCTAssertEqual(read((["Client secret", Self.hex, "--- page 2 ---", "Harbor Print"], [name, loose, nil, tight])).crossed.text,
+                       "Client secret\n[SECRET]\n--- page 2 ---\nHarbor Print")
+    }
+
     func testHarmlessFormsStayReadable() {
         for (name, value) in [("Password", "Use at least 12 characters, with a number"), ("Password", "Your password was changed on 2026-12-01"),
                               ("Password", "2026-12-01"), ("Password", "Change..."), ("Password", "Authentication"), ("Password", "JavaScript"),
