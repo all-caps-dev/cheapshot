@@ -534,7 +534,9 @@ public enum Masker {
         // between a key and its value is taken out in `shown` and `nonBlank`). Only adds hits.
         if rowBoxes.count == texts.count {
             for r in readings {
-                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] }, with: redactor)
+                // The only lines here with no box are the ``` lines of a rendered pass (`renderedBoxes`).
+                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] },
+                                               fences: Set(r.indices.filter { rowBoxes[r[$0]] == nil }), with: redactor)
                 for k in row { hit[r[k]] = true }
                 // A line this reading took out (faint or blank) between two of its row hits, on
                 // their row, is inside the hit: painted too, as `use.md` promises (Neon N1-2).

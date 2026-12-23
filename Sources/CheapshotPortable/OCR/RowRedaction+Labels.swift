@@ -1,0 +1,124 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+// Swift. A form or a settings page sets a field's name and its value apart, with no colon.
+//
+// Two layouts: the name straight above the value (a sign-up form), and the name at the left with
+// the value far to the right on the same row (a settings page). The keyed rules need `name: value`
+// on one line, and `groups` joins neither: stacked boxes share no height, and a column of names
+// beside a column of values is two columns, so a name and its value are many slots apart.
+//
+// This is the last step of the stacked pass (`stackPass`), so the text path and the painters
+// (`mask`, `redact`) share it. A box that is only a field name the rules know (`fieldKey`) is read
+// once with the nearest box to its right and once with the nearest box under it (`valueSlots`),
+// each as `name: value`, by the same keyed rules every join uses. Like the passes around it, it
+// only swaps printed text for a `[NAME]` token.
+//
+// With no colon the name is weaker evidence than `password:` is, so the value must also look like
+// one by itself (`looksGenerated`): a button, a date, a plan or a help sentence stays readable. The
+// cost is that a value that reads like an ordinary word stays too.
+extension RowRedaction {
+
+    /// How far right of a field name its value may start, in line heights.
+    static let valueReach: CGFloat = 60
+    /// How far under a field name its value may start, in the value's line heights.
+    static let valueDrop: CGFloat = 2
+
+    /// A field name that ends in one of SECRET's key words. A bare `pass` is left out, as in
+    /// `PassPhrase` (`Boarding pass`), and so is a key word inside a longer word (`Compass`).
+    private static let secretName = try! NSRegularExpression(
+        pattern: #"(?<![a-z])(?!pass$)"# + Rule.secretKeywords + "$", options: [.caseInsensitive])
+
+    /// The key the rules read for a box that is only a field name: letters with spaces, `-`, `_`,
+    /// `'` or `/` between them, 40 characters and 5 words at most, less a closing `:` or `*` and a
+    /// closing note in parentheses (`API token (optional)`). nil for any other text, and for a
+    /// name no keyed rule knows. SECRET's key words hold no space (`api_key`), so a name that
+    /// ends in one is read with `_` for its spaces; a name with an account word is read as it is.
+    static func fieldKey(_ text: String) -> (key: String, secret: Bool)? {
+        guard text.utf16.count <= 80 else { return nil }
+        var t = Substring(text.trimmingCharacters(in: .whitespaces))
+        func dropMarks() { while let last = t.last, " *:".contains(last) { t.removeLast() } }
+        dropMarks()
+        if t.hasSuffix(")"), let open = t.lastIndex(of: "(") { t = t[..<open]; dropMarks() }
+        guard t.count >= 3, t.count <= 40, t.first!.isLetter,
+              t.allSatisfy({ $0.isLetter || " -_'/’".contains($0) }) else { return nil }
+        let words = t.split(separator: " ")
+        guard words.count <= 5 else { return nil }
+        let key = words.joined(separator: "_")
+        func has(_ r: NSRegularExpression, _ s: String) -> Bool {
+            r.firstMatch(in: s, range: NSRange(s.startIndex ..< s.endIndex, in: s)) != nil
+        }
+        if has(secretName, key) { return (key, true) }
+        let plain = words.joined(separator: " ")
+        return has(bankCue, plain) ? (plain, false) : nil
+    }
+
+    /// Whether a value under or beside a name with no colon looks made up rather than written: the
+    /// prose rule's own bar (8 or more characters, a letter and a digit, no technical word), six or
+    /// more digits, or, with no digit, 8 or more characters with a symbol or with capitals
+    /// starting in two places after a lowercase letter (`JavaScript` has one).
+    static func looksGenerated(_ word: String) -> Bool {
+        if word.count >= 6, word.allSatisfy({ $0.isASCII && $0.isNumber }) { return true }
+        if Validators.proseSecretValue(word) { return true }
+        let core = word.trimmingCharacters(in: .punctuationCharacters)
+        guard core.count >= 8, !core.contains(where: \.isNumber), !core.contains("/") else { return false }
+        if word.contains(where: { "!@#$%^*+=?~".contains($0) }) { return true }
+        return zip(core, core.dropFirst()).filter { $0.isLowercase && $1.isUppercase }.count >= 2
+    }
+
+    /// The slots that may hold the value of the field name at slot `k`, on its page (a nil slot that
+    /// is not one of `fences` ends a page): the nearest box to its right on its row, and the nearest box
+    /// under it that starts about where it does (a value sits a little inside its field).
+    static func valueSlots(_ k: Int, boxes: [CGRect?], fences: Set<Int>) -> [Int] {
+        guard let name = boxes[k], usable(name) else { return [] }
+        var right: (slot: Int, x: CGFloat)?, under: (slot: Int, y: CGFloat)?
+        func onPage(_ j: Int) -> Bool { boxes[j] != nil || fences.contains(j) }
+        var from = k, to = k
+        while from > 0, onPage(from - 1) { from -= 1 }
+        while to + 1 < boxes.count, onPage(to + 1) { to += 1 }
+        for j in from ... to where j != k {
+            guard let b = boxes[j], usable(b) else { continue }
+            if sameRow(name, b) {
+                if apart(name, b), b.midX > name.midX, b.minX - name.maxX <= valueReach * name.height,
+                   b.minX < right?.x ?? .infinity { right = (j, b.minX) }
+            } else if b.midY > name.midY, b.minY - name.maxY <= valueDrop * b.height,
+                      b.minX >= name.minX - name.height, b.minX <= name.minX + 3 * name.height,
+                      b.minY < under?.y ?? .infinity { under = (j, b.minY) }
+        }
+        return [right?.slot, under?.slot].compactMap { $0 }
+    }
+
+    /// Reads every field name with the boxes that may hold its value, and reads the value
+    /// by its first word (an account number by all its digits). A hit takes the whole box, so the text
+    /// shows no more than a painted picture. A box that is a field name itself is never taken for a value: it is the
+    /// next field's name, read as such in its turn. Returns the counts and the slots written.
+    static func fields(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, keyed: inout Keyed, names: Set<String>)
+        -> (report: RedactionReport, marked: Set<Int>) {
+        var report = RedactionReport()
+        var marked = Set<Int>()
+        let keys = lines.indices.map { boxes[$0] == nil ? nil : fieldKey(lines[$0]) }
+        for k in lines.indices {
+            guard let field = keys[k] else { continue }
+            for slot in valueSlots(k, boxes: boxes, fences: fences) where keys[slot] == nil {
+                let lead = indent(lines[slot]), body = lines[slot].dropFirst(lead.count)
+                // An account number may be printed in groups: its digits are read as one number.
+                let digits = body.filter { !$0.isWhitespace }
+                let grouped = !field.secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
+                let word = grouped ? digits : String(body.prefix { !$0.isWhitespace })
+                guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { continue }
+                // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
+                let quote = field.secret && !word.contains("\"") ? "\"" : ""
+                let read = keyed.redact(field.key + ": " + quote + word + quote)
+                guard let token = tokenTexts(read, names: names).first else { continue }
+                // The whole box, as the painters hide it: a value can hold a space. A token already in
+                // the box stays, so the counts still match the text.
+                lines[slot] = lead + ([token] + tokenTexts(String(body), names: names)).joined(separator: " ")
+                report.counts[String(token.dropFirst().dropLast()), default: 0] += 1
+                marked.insert(slot)
+            }
+        }
+        return (report, marked)
+    }
+}
