@@ -81,7 +81,8 @@ images with `cheapshot_ocr` instead.
    PyPI, Hugging Face, Tailscale, 1Password, Vault), webhook URLs, the value after `password=` or
    `api_key:`, credentials in URLs, Basic and Bearer auth, JWTs, PEM headers, product keys, and
    opaque long tokens become `[LABEL]`. The hook and the MCP server always apply every built-in
-   rule.
+   rule, unless a reply says redaction is OFF: the user turned it off for every read, so the text
+   may hold live secrets. Do not repeat them, and leave the switch to the user.
 6. Quote the lines you rely on. OCR reads UI text cleanly but garbles stylised text and long
    random strings (`0` to `Ø`, `l` to `I`); say what looks odd instead of guessing.
 7. For a folder of screenshots, call `cheapshot_ocr` once with all the paths. Do not view them

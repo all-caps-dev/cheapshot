@@ -257,6 +257,25 @@ fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom' FAKE_TEXT_EXIT=1
 fail_closed "binary error, redaction run fails" "could not be redacted"
 fresh
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[{"n":1,"text":"k","bbox":[0,0,1,1],"confidence":1}]}],"image_tokens":1018,"text_tokens":9}'
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "key plain-value"*"turned redaction off, so this text is not redacted"*) pass "redaction off: the model is told" ;; *) fail "redaction off, model line: $o" ;; esac
+case "$(msg)" in *"Redaction is OFF, nothing was hidden"*) pass "redaction off: the user is told" ;; *) fail "redaction off, user line: $o" ;; esac
+# The reply must say redacted: true, or name the switch. Not redacted without it, or the two
+# contradicting each other, is denied with none of the text.
+for raw in '{"version":"0.7.4","redacted":false,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}' '{"version":"0.7.4","redacted":true,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}'; do
+  fresh
+  input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW="$raw"
+  fail_closed "redaction not confirmed" "did not say it was redacted"
+  case "$o" in *plain-value*) fail "redaction not confirmed: the text got through: $o" ;; *) pass "redaction not confirmed: no text in the reply" ;; esac
+done
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"version":"0.7.4","redacted":true,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}'
+case "$o" in *"redaction off"*|*"Redaction is OFF"*) fail "redaction on: called off: $o" ;; *plain-value*) pass "redaction on: the text goes on as redacted" ;; *) fail "redaction on: $o" ;; esac
+# An empty read is denied as before, and the user still hears that redaction is off.
+fresh
+input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"ocr_status":"empty","retried":true,"lines":[]}],"image_tokens":1018,"text_tokens":0}'
+case "$(msg)" in *"Redaction is OFF."*) pass "redaction off, empty read: the user is told" ;; *) fail "redaction off, empty read: $o" ;; esac
+fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='not json'
 fail_closed "garbage output" "unreadable output"
 fresh

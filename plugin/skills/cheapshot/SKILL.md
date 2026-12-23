@@ -50,8 +50,8 @@ cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read
 clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file
 read; clipboard text is never read (use `pbpaste | cheapshot --text -`). Add `--clipboard-out` to
 put the result back as the clipboard's only item: a masked PNG for an image, or the redacted
-text for a PDF. Without `--clipboard-out` the clipboard is never written. Redaction is always on
-with `--clipboard`, so `--raw` is a usage error. A blank read exits 1, or 3 when a screenshot-like
+text for a PDF. Without `--clipboard-out` the clipboard is never written. `--raw` is a usage
+error with `--clipboard`. A blank read exits 1, or 3 when a screenshot-like
 image is still blank after the retry (likely a cold start; try again); `--clipboard-out` leaves
 the clipboard untouched when the read fails or is blank, or when the clipboard changed during
 the read (exit 1), and exits 3 when OCR cannot prove the masked copy.
@@ -123,7 +123,9 @@ Settings the user controls (never set or unset them yourself):
    Google, Azure, npm, PyPI, Hugging Face, Tailscale, 1Password, Vault), webhook URLs, the value
    after `password=` or `api_key:`, credentials in URLs, Basic and Bearer auth, JWTs, PEM
    headers, product keys, and opaque long tokens become `[LABEL]`. Use `--raw` only when the frame is known-safe and the literal
-   text matters.
+   text matters. If a reply says redaction is OFF, the user turned it off for every read with
+   `cheapshot redaction off`: the text may hold live secrets, so do not repeat them. Turning it
+   off or on is the user's choice, never yours.
 5. Quote the lines you rely on. OCR reads UI text cleanly but garbles stylised text and long
    random strings (`0` to `Ø`, `l` to `I`); check anything odd against the image, do not guess.
 6. For a folder of screenshots, run once with a glob and grep the output. Do not open them one
