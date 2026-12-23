@@ -12,7 +12,8 @@
 # how to fix it, or names `cheapshot allow` or CHEAPSHOT_PASSTHROUGH=1; the model's reason names
 # none of them. A path starting with "-" is read like any other, after "--". By default the hook
 # asks before sending a PDF if the binary fails, times out or reports over 20 pages with no
-# range (CHE-895). With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
+# range (CHE-895). A missing binary denies a PDF too, in every mode: there is no one to ask in a
+# headless run, and a new install can have the plugin before the program. With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
 # reach the model unless a person chose that (CHEAPSHOT_PASSTHROUGH=1 for the session, or
 # `cheapshot allow <path>` from a terminal) or the image has no text to redact (Fleet #290 item
 # 4). "No text" passes only when the binary says so for a photo (ocr_status
@@ -26,14 +27,16 @@
 # that does not look like a screenshot only when its empty first pass took 3 s or more (CHE-34)
 # or the fast probe found text the pass missed (a thin read), so a photo or JPEG scan whose text
 # Vision drops on a faster pass that the probe misses too reads as "empty", retried false,
-# screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
-# denies in both modes: passing the pixels would skip the built-in redaction as well as the
-# custom rules. The same holds when the hook has no temp file to read the binary's error from
-# and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
-# rules.json never gets here: the binary warns and keeps its built-in rules.)
+# screenshot_like false, and passes as pixels in every mode. A broken rules file, the one
+# $CHEAPSHOT_RULES names or the default rules.json, denies in both modes: passing the pixels
+# would skip the built-in redaction as well as the custom rules. cs_read sees the binary's error
+# itself (exit 123), so this holds with no temp file too. With no temp file and CHEAPSHOT_RULES
+# set, any failed read is denied as well (CHE-134). (An older binary only warns about a broken
+# default rules.json and keeps its built-in rules, so its read does not fail.)
 #
 # A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
-# at the 120 s timeout in hooks.json and then runs the Read raw, so the hook gives all its binary
+# at the 120 s timeout in hooks.json and, before 2.1.295 (which honours hooks.json's
+# "onFailure": "block"), then runs the Read raw, so the hook gives all its binary
 # runs together a 30 s budget (CHE-201; it was 100 s) and stops the binary (and its children)
 # when that is spent. Then,
 # for an image or a PDF, and when the binary itself says Vision ran out of time on a PDF (its own
@@ -48,8 +51,9 @@
 # Every pass-through of an image or PDF is recorded in the ledger as a zero-token line with a
 # reason and no path (`cheapshot --note-passthrough <reason>`). Needs jq.
 set -u
-# CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json) and then runs the
-# Read as if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
+# CHE-144: Claude Code kills a hook that passes its 120 s timeout (hooks.json). From 2.1.295 it
+# then blocks the Read, since hooks.json sets "onFailure": "block"; an older one runs the Read as
+# if the hook had said nothing, so the file goes to the model raw. The hook therefore keeps
 # its own budget for every binary run together (probe, read, old-binary retry), counted from here.
 # CHE-201: 30 s, down from 100 s. It sits above the binary's own read budget plus its cancel grace
 # (25 + 2 s, OCR.readBudget), so a slow image read ends with the binary's own "took too long"
@@ -86,6 +90,14 @@ deadline=$((start + budget))
 # budget is chosen; the test override shrinks it with the budget (6 gives 4).
 warm_wait=$((budget * 2 / 3))
 warm_until=$((start + warm_wait))
+# The first read after an install or a macOS update: macOS compiles Vision's models once per code
+# signature, about 25 to 32 s (measured 2026-12-23, M4 Pro), so a read, which stops at 25 s, is
+# refused every time. When the warm-up hook's ready file is missing, this hook starts
+# the warm-up itself (its own 60 s budget, built-in image only) and waits for it up to 65 s from
+# the start; the read then gets its usual 30 s. 65 + 30 = 95 s stays under the 120 s timeout in
+# hooks.json. Images only. The binary's 25 s read limit does not change.
+first_wait=$((budget * 2 + 5))
+first_read=0
 # A pid file older than this is stale, whatever pid it names (a crashed run, or the pid reused
 # by another process): the throttle in cheapshot-warm.sh (`every`), which a warm-up ends inside:
 # one try is its 60 s budget plus 2 s grace (OCR.warmBudget), and with the CHE-364 retry a run
@@ -198,6 +210,9 @@ raw_kind() {
       heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) echo img; return ;;
       dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) echo img; return ;;
       dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) echo img; return ;;
+      # A notebook's image outputs are found by parsing it (the notebook check below), which
+      # needs jq: on these branches it cannot be checked, so it fails closed like an image.
+      ipynb) echo img; return ;;
       ''|pdf) ;;
       *) IFS=$rk_nl; continue ;;
     esac
@@ -245,11 +260,19 @@ raw_kind() {
   return 0
 }
 
+# The binary is not on PATH: never installed, or away for a moment while Homebrew upgrades it. The
+# model's reason names no fix; the user's message ends with $gone_fix. Neither holds a character
+# JSON would need escaped, since the jq-missing branch prints them in static JSON.
+gone_reason="the cheapshot program was not found, so this file was not read. Tell the user; do not retry another way."
+gone_fix="Install it: brew install all-caps-dev/tap/cheapshot (if Homebrew is upgrading it now, ask again in a minute). To turn this plugin off: claude plugin disable cheapshot@all-caps-dev, then start a new session. To send images and PDFs as they are, set CHEAPSHOT_PASSTHROUGH=1 for the session."
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode
-  # (NOV-160); a PDF Read only in strict mode, as before. Without jq the file type comes from a
-  # plain pattern match on the file_path extension in the raw hook JSON, not from the parsed
-  # path: this is the one place the hook decides image versus PDF that way. Static JSON only.
+  # (NOV-160); a PDF Read only in strict mode or when the binary is missing too (older macOS
+  # ships no jq, so there a new install has neither until Homebrew brings both). Without jq the
+  # file type comes from a plain pattern match on the file_path extension in the raw hook JSON, not
+  # from the parsed path: this is the one place the hook decides image versus PDF that way. Static
+  # JSON only.
   # CHEAPSHOT_PASSTHROUGH=1 is still honoured; a `cheapshot allow` entry is not, since matching
   # it needs the parsed path (the deny message says to install jq).
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
@@ -257,7 +280,10 @@ if ! command -v jq >/dev/null 2>&1; then
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
   rk=$(raw_kind)
-  if [ "$rk" = img ]; then
+  if [ -n "$rk" ] && ! command -v cheapshot >/dev/null 2>&1; then
+    echo "cheapshot: the cheapshot program was not found, so the file was NOT sent. $gone_fix" >&2
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"},"systemMessage":"cheapshot: the cheapshot program was not found, so the file was NOT sent. %s"}\n' "$gone_reason" "$gone_fix"
+  elif [ "$rk" = img ]; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
   elif [ "$strict" = 1 ] && [ "$rk" = pdf ]; then
@@ -267,8 +293,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
-# came from. $sid below is the sanitised form, for marker filenames only; it must not be used
-# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
+# came from, so it is never sanitised: it has to match a transcript name.
 # No session_id means no --session flag at all, rather than an empty value. An id that starts
 # with - is left off too: the binary reads -h or --version anywhere before -- as a request for
 # help or the version, and a --flag value as a missing one, so such an id could fail the read.
@@ -350,6 +375,30 @@ fi
 # .cwd is absent), so they look at the file the Read will open (PR #21 review).
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 case "$path" in /*) rpath="$path" ;; *) rpath="${cwd:-$PWD}/$path" ;; esac
+# A screenshot's name on macOS has a narrow no-break space (U+202F) before AM or PM, and a name
+# typed by hand or by a model usually has a plain space there. When the name as given is not on
+# disk and that one other spelling is, the hook takes that file as the one asked for: it is read
+# and redacted like any image, and an allow entry is matched by its real name. Any other image
+# name that is not there is denied in failed(). The Read itself still holds the name as given, so
+# $nf_swapped marks the case for the one image reply that passes with no decision (no text, below).
+nnbsp=$(printf '\342\200\257')
+nf_swapped=
+if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
+  nf_stem=${path%??????}
+  nf_tail=${path#"$nf_stem"}
+  nf_alt=
+  case "$nf_tail" in
+    [AaPp][Mm].[Pp][Nn][Gg])
+      case "$nf_stem" in
+        *"$nnbsp") nf_alt="${nf_stem%"$nnbsp"} $nf_tail" ;;
+        *" ") nf_alt="${nf_stem% }$nnbsp$nf_tail" ;;
+      esac ;;
+  esac
+  if [ -n "$nf_alt" ]; then
+    case "$nf_alt" in /*) nf_r="$nf_alt" ;; *) nf_r="${cwd:-$PWD}/$nf_alt" ;; esac
+    if [ -e "$nf_r" ] || [ -L "$nf_r" ]; then path="$nf_alt"; rpath="$nf_r"; nf_swapped=1; fi
+  fi
+fi
 # CHE-903: cheapshot's per-session state (the #pixels queue and the #originals offer) is never
 # handed to the model. The folder is
 # compared by name and, when it exists, by its physical path. This deny is a second layer: a batch
@@ -389,7 +438,12 @@ noext_img=
 # StripMetadataTests. Claude Code's Read shows a .jxl, .jp2, .heics or camera raw as raw bytes,
 # EXIF strings included, so each is read here first. SVG is left out on purpose: Read shows it as
 # XML text, its own source, which OCR of a render would only replace with less.
+# A notebook is not an image, but Read shows the image outputs saved in one as pixels. $nb sends it
+# to the notebook check below, and to nothing else: it is never handed to the binary.
+nb=
+[ "$ext" = ipynb ] && nb=1
 [ -n "$noext_img" ] || case "$ext" in
+  ipynb) ;;
   png|jpg|jpeg|jpe|webp|gif|heic|heif|heics|hif|avif|jxl|jp2|j2k|jpf|jpx|j2c) ;;
   heifs|avci|mpo|tif|tiff|bmp|ico|icns|psd|tga|exr|pbm|pgm|ppm|hdr|sgi|pict|qtif) ;;
   dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
@@ -410,7 +464,7 @@ nl='
 # -f, keeps the name.
 # CHE-356: the other way round, a .pdf-named link to an image-named file (doc.pdf -> shot.png) is
 # read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the ask on
-# a failure or a spent budget, the pass on a missing binary, the plain allow entry's pass (it would
+# a failure or a spent budget, the plain allow entry's pass (it would
 # hand over the original, metadata and all), the page probe and the PDF budget. $pdf_name is the
 # one test for that leniency: a .pdf name whose target is not image-named. What only a .pdf name
 # decides (mask refuses one, Runner.swift) still reads $ext.
@@ -468,7 +522,7 @@ if [ -n "$older_type" ] && [ -L "$rpath" ]; then
 fi
 pdf_name=
 [ "$ext" = pdf ] && [ -z "$tgt_img" ] && pdf_name=1
-[ -n "$pdf_name" ] || begin_image 2>/dev/null
+[ -n "$pdf_name" ] || [ -n "$nb" ] || begin_image 2>/dev/null
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
@@ -510,8 +564,7 @@ sweep() {
   ( { find "$1" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} +; rmdir "$sw_m"; } & ) </dev/null >/dev/null 2>&1
 }
 # Since CHE-915 the hook makes no cheapshot-read.* folder in $TMPDIR (it still writes the sweep
-# lock here and, when the binary is missing, a cheapshot-missing-<sid> marker), so this sweep only
-# clears folders an older hook left there.
+# lock here), so this sweep only clears folders an older hook left there.
 sweep "$tmp"
 # CHE-847: the copies a Read is pointed at now live in "<home>/read-copies" (read_copies, below),
 # swept the same way, and only while that folder passes the same private-folder checks. Since
@@ -522,19 +575,17 @@ if [ -n "$grants" ]; then
     sweep "$rc_sweep"
   fi
 fi
-sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
-# A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
-hint() {
-  echo "$1" >&2
-  jq -n --arg m "$1" '{systemMessage: $m}'
-}
 
 # A deny: $1 is what the model sees, $2 what the user sees.
 # If jq fails, a fixed deny goes out instead, as in ask() (CHE-331): an empty reply would let the
 # Read through. The user's full message is still on stderr.
+# What the finished read said about redaction (redaction_word, below); empty until then, so a value
+# left in the environment counts for nothing.
+rw=
 deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
   dm=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
+  [ "$rw" = off ] && dm="$dm Redaction is OFF."
   echo "$dm" >&2
   # Buffered, so a jq that fails part-way prints none of its output before the fixed deny, and an
   # empty reply never stands in for one (Neon review).
@@ -561,7 +612,7 @@ ask() {
 # budget (deadline, above) is spent. POSIX sh, no timeout(1) (macOS has none): the command runs in
 # the background and a watchdog polls it once a second. Exit 124 means the budget ran out, before
 # the start or during the run (the watchdog fired); otherwise the command's own exit status, with
-# its own 124 or 125 read as 1. stdout and stderr are the command's, so a caller's capture
+# its own 123, 124 or 125 read as 1. stdout and stderr are the command's, so a caller's capture
 # ($(...), 2>file, or the fd 3 swap with no temp file) is
 # unchanged; the watchdog has its streams on /dev/null so it never holds a capture open.
 
@@ -624,9 +675,10 @@ bounded() {
   wait "$b_dog" 2>/dev/null
   b_fired=$?
   [ "$b_fired" = 3 ] && return 124
-  # The command's own 124 or 125 is a plain failure: only the watchdog (124) and a matched
-  # timeout line (125, in cs_read) mean "out of time".
-  case "$b_rc" in 124|125) b_rc=1 ;; esac
+  # The command's own 123, 124 or 125 is a plain failure: only the watchdog (124) and a matched
+  # timeout line (125, in cs_read) mean "out of time", and only a matched rules line (123, in
+  # cs_read) means "could not load its rules".
+  case "$b_rc" in 123|124|125) b_rc=1 ;; esac
   return "$b_rc"
 }
 
@@ -719,6 +771,11 @@ format_name() {
 # timeout_hint picks failed()'s timeout message (CHE-147). Only out_of_time sets it; a value left
 # in the environment must not change which message a non-timeout failure gets.
 timeout_hint=0
+deny_setting_up() {
+  deny "cheapshot is still getting ready on this Mac, so $path was not read yet. Tell the user to ask again in a minute; do not retry another way." \
+       "cheapshot: still getting ready on this Mac. macOS loads its text reader once after an install or a macOS update, usually in about 30 seconds. $path was NOT sent. Ask again in a minute."
+  exit 0
+}
 out_of_time() {
   if [ -z "$pdf_name" ] && [ "$strict" != 1 ]; then
     # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy
@@ -746,6 +803,7 @@ out_of_time() {
   run="cheapshot $qpath"
   { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && run="$run (for a big PDF, a page range at a time: cheapshot --pages 1-5 $qpath)"
   if [ "$strict" = 1 ]; then
+    setting_up && deny_setting_up
     deny "cheapshot could not read $path in time, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "$why Strict mode denied the Read. For the redacted text, run cheapshot directly in a terminal: $run"
   else
@@ -855,13 +913,13 @@ ed_none=0
 # longer than 4096 characters is withheld with a fixed note and never redacted in part: a cut there
 # can split a key, and when redaction shrinks what comes before it (a long blob becomes one
 # placeholder) the cut piece would land inside the 300 shown. When the redaction run fails, the line
-# is withheld and a fixed note says so: an unredacted line is never shown.
+# is withheld and a fixed note says so. With redaction switched off, the user sees the line as it is.
 # Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
 # holds no error then). The model is never told any of it.
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
   [ "${ed_none:-0}" = 1 ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: redaction is OFF ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
   [ -n "$ed_l" ] || return 0
   # Over 4096 characters: cut's own count, so the test means the same thing in every locale.
   if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
@@ -894,18 +952,26 @@ err_detail() {
 
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise ask before sending the PDF. A rules file error denies in every mode,
-# since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
-# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
+# since the pixels would also skip the built-in redaction: failed() finds it in the temp file, and
+# cs_read's exit 123 (rules_seen) says so when there is none. With no temp file the rest of the
+# binary's stderr is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
 # past the PDF's end is denied in every mode, and so is any failed read with pages when its error
 # is unseen (CHE-822). The range line's form is pinned by
 # Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 # A pages read whose error is PDFSource's "<path> has no pages" is denied in every mode too
 # (CHE-835). It is a guard only: current macOS refuses a zero-page PDF at open ("cannot open PDF",
 # Tests/CheapshotCoreTests/PDFPageRangeEdgeTests.swift), which prompts in default mode.
+# The lines the binary prints when it cannot load its rules, from the file CHEAPSHOT_RULES names
+# or the default rules.json next to the ledger. The same pattern as the `if` in failed(), which
+# Tests/CheapshotPortableTests/RuleFileErrorTextTests.swift pins: change all three together.
+rules_re='^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)'
+rules_seen=0
 failed() {
-  if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
+  if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null || [ "$rules_seen" = 1 ]; then
+    # The line that says why, never a warning printed before it. With no temp file there is none.
+    f_rl=$(/usr/bin/grep -E -m1 "$rules_re" "$errf" 2>/dev/null | cut -c12-200)
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
+         "cheapshot: a rules file is broken${f_rl:+ ($f_rl)}. Denied the Read of $path. Run cheapshot --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
        && /usr/bin/grep -q '^cheapshot: .* has no pages$' "$errf" 2>/dev/null; then
     # CHE-835: PDFSource.openChecked checks the page count before the range, so a platform
@@ -924,16 +990,14 @@ failed() {
     # cannot quietly turn this back into a fail-open.
     deny "pages $pages is past the end of $path, which has $pg_n page(s): 1-$pg_n. Read it again with a page range inside 1-$pg_n." \
          "cheapshot: denied a Read of $path with pages $pages: the PDF has $pg_n page(s)."
-  elif [ -z "$pdf_name" ] && [ "$strict" != 1 ] && [ ! -e "$path" ] && [ ! -L "$path" ] \
-       && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
+  elif [ -z "$pdf_name" ] && [ ! -e "$rpath" ] && [ ! -L "$rpath" ] \
        && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
-    # The binary said there is no such file, and there is none, neither where the binary looked
-    # nor where the Read will look (.cwd): no pixels to keep out. Let the Read run and report the
-    # missing file itself, instead of a deny that blames the install. A file that exists but will
-    # not decode stays denied. Known limit: a file created between this check and the Read
-    # passes unredacted (a small check-then-use window on a fail-open path).
-    note error
-    hint "cheapshot: $path does not exist; letting the Read report it."
+    # The binary said there is no such file, and there is none where the binary and the Read
+    # look ($rpath: the name against .cwd). That is not a broken install, so the deny says what is
+    # wrong and names no reinstall. It is a deny in every mode, not a pass: the hook lets a Read
+    # go ahead only for a file it has looked at, and there is none here.
+    deny "$path does not exist, so there is nothing to read. Check the name." \
+         "cheapshot: $path does not exist; denied the Read."
   elif [ -z "$pdf_name" ] && [ -n "${sep:-}" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
     # A dash path on a binary older than 0.6.0, which does not know "--": a reinstall of the
     # same version will not help, an update will (PR #21 review).
@@ -953,6 +1017,7 @@ failed() {
     # CHE-201: the read budget is 25 s, so a cold Vision start can run out of it; a retry then
     # finds Vision warm, and a smaller crop reads faster.
     qpath=$(qp)
+    setting_up && deny_setting_up
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ -z "$pdf_name" ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
@@ -983,10 +1048,10 @@ failed() {
     deny "cheapshot could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapshot: $1 Strict mode denied the Read of $path."
   elif [ "$errf" = /dev/null ] && [ -n "${CHEAPSHOT_RULES:-}" ]; then
-    # CHE-134: no temp file, so none of the checks above saw the binary's stderr. A rules file
-    # error is only possible when CHEAPSHOT_RULES names a file (the binary reads the default
-    # rules.json leniently), and here it cannot be ruled out, so this must not fail open: the
-    # pixels would skip the built-in redaction too.
+    # CHE-134: no temp file, so none of the checks above saw the binary's stderr. cs_read saw
+    # it and reports a rules line it knows (exit 123, denied above). This is the backstop for
+    # a rules error it does not know, from the file CHEAPSHOT_RULES names: it cannot be ruled
+    # out here, so this must not fail open: the pixels would skip the built-in redaction too.
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $errf_where to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix that folder, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
@@ -1006,7 +1071,63 @@ failed() {
 }
 
 if [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ]; then
-  note passthrough_env
+  # The ledger records a pass-through of an image or a PDF. A notebook is neither, and most hold
+  # no image at all, so its Read is not a ledger line.
+  [ -n "$nb" ] || note passthrough_env
+  exit 0
+fi
+
+# A notebook (.ipynb). Read shows an image output saved in a notebook as pixels, which no OCR has
+# read, so the notebook is parsed here first. Every object key that starts with "image/" counts,
+# wherever it sits (a cell output's data, a markdown cell's attachment), whatever its case, and
+# so does a "png" or "jpeg" key (an image output in the older nbformat 3): more than Read shows,
+# never less. None: the Read goes ahead with no decision from the hook, as
+# before, so Claude Code's own permission rules run on the path as given. Any: the Read is
+# denied, and the user is told how to let the agent read the notebook (clear its outputs and
+# take out pasted images; the count is of image entries of any kind, so the message says so). The
+# Read is never pointed at a copy: an "allow" for a rewritten path would make the permission
+# rules check the copy and not the notebook (the CHE-464 decision for photos, below). A notebook
+# that is not there, is not a regular file (or whose path is not absolute, so it could be taken
+# for an option), holds a NUL byte (jq 1.7 stops reading at one), is
+# not one JSON document to jq, or takes longer than the budget is denied too: nothing unchecked
+# is opened. The binary is not used, so this works without it, in every mode.
+# Known limit: the notebook is checked and then read in place, so one rewritten between the check
+# and the Read (an editor's autosave, say) is not checked again.
+if [ -n "$nb" ]; then
+  nb_q=$(jq -rn --arg p "$rpath" '$p | @sh' 2>/dev/null) || nb_q=
+  [ -n "$nb_q" ] || nb_q="<the notebook>"
+  nb_fix="To let the agent read it, clear its saved outputs and take out any image pasted into a markdown cell, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are. In a terminal, jupyter nbconvert --clear-output --inplace $nb_q clears the outputs: it deletes them from the file, so work on a copy to keep them."
+  if [ ! -f "$rpath" ] || [ "${rpath#/}" = "$rpath" ]; then
+    if [ ! -e "$rpath" ] && [ ! -L "$rpath" ]; then
+      deny "$path does not exist, so there is nothing to read. Check the name." \
+           "cheapshot: $path does not exist; denied the Read."
+    else
+      deny "$path is not a regular file, so cheapshot could not check it for image outputs and it was not read. Tell the user." \
+           "cheapshot: $path is not a regular file, so it could not be checked for image outputs; denied the Read."
+    fi
+    exit 0
+  fi
+  bounded /bin/sh -c 'LC_ALL=C /usr/bin/tr -d "\000" < "$1" | /usr/bin/cmp -s - "$1"' sh "$rpath" 2>/dev/null; nb_rc=$?
+  nb_n=
+  if [ "$nb_rc" = 0 ]; then
+    nb_count='[.. | objects | keys_unsorted[] | ascii_downcase | select(startswith("image/") or . == "png" or . == "jpeg")] | length'
+    nb_n=$(bounded jq -r "$nb_count" "$rpath" 2>/dev/null); nb_rc=$?
+    [ "$nb_rc" = 0 ] || nb_n=
+  fi
+  case "$nb_n" in
+    0) exit 0 ;;
+    ''|*[!0-9]*)
+      if [ "$nb_rc" = 124 ]; then
+        deny "cheapshot could not check $path for image outputs in time, so it was not read. Tell the user." \
+             "cheapshot: checking the notebook $path for image outputs took too long; denied the Read. Run it again to retry. $nb_fix"
+      else
+        deny "cheapshot could not check $path for image outputs (it could not be read as one JSON document), so it was not read. Tell the user." \
+             "cheapshot: the notebook $path could not be read as one JSON document, so it could not be checked for image outputs; denied the Read. Check that the file can be read, or open it in a notebook editor and save it again, or set CHEAPSHOT_PASSTHROUGH=1 for the session to send images and notebooks as they are."
+      fi
+      exit 0 ;;
+  esac
+  deny "$path holds images (saved outputs, or images pasted into cells), which cheapshot keeps out, so it was not read. Tell the user." \
+       "cheapshot: the notebook $path holds $nb_n image(s), in saved outputs or pasted into cells, which Read can show as pixels; denied the Read. $nb_fix"
   exit 0
 fi
 
@@ -1026,24 +1147,10 @@ cpath="$path"
 case "$path" in -*) cpath="$rpath" ;; esac
 
 if ! command -v cheapshot >/dev/null 2>&1; then
-  # An image is denied in every mode (NOV-160). `cheapshot allow` cannot help here (it needs the
-  # binary, and the allowlist is only read once the binary is found), so the user message offers
-  # the install and the session-wide CHEAPSHOT_PASSTHROUGH=1 instead.
-  if [ -z "$pdf_name" ]; then
-    deny "cheapshot is not installed, so the pixels were kept out. Tell the user." \
-         "cheapshot: binary not found; denied the Read of $path. Install it: brew install all-caps-dev/tap/cheapshot (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."
-    exit 0
-  fi
-  if [ "$strict" = 1 ]; then
-    deny "cheapshot is not installed, and strict mode keeps the pixels out. Tell the user." \
-         "cheapshot: binary not found; strict mode denied the Read of $path. Install it: brew install all-caps-dev/tap/cheapshot"
-    exit 0
-  fi
-  marker="$tmp/cheapshot-missing-$sid"
-  if [ ! -e "$marker" ]; then
-    : > "$marker"
-    hint "cheapshot: binary not found, reading $path as pixels. Install it: brew install all-caps-dev/tap/cheapshot"
-  fi
+  # An image and a PDF are denied in every mode. `cheapshot allow` cannot help here (it needs the
+  # binary, and the allowlist is only read once the binary is found), so $gone_fix offers the
+  # install, the plugin's off switch and the session-wide CHEAPSHOT_PASSTHROUGH=1 instead.
+  deny "$gone_reason" "cheapshot: the cheapshot program was not found, so $path was NOT sent. $gone_fix"
   exit 0
 fi
 
@@ -1554,18 +1661,22 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
     if bounded cp "$rpath" "$f" 2>/dev/null && chmod 600 "$f" &&
        got=$(bounded shasum -a 256 "$f" 2>/dev/null); then
       got=${got%% *}
-      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 --sealed 2>/dev/null)
+      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 --sealed 2>"$rd/redeem.err")
       rc=$?
+      # A copy made while redaction was switched off has nothing painted, and the binary says so.
+      view=masked
+      /usr/bin/grep -q '^cheapshot: mask --redeem: nothing is hidden ' "$rd/redeem.err" 2>/dev/null && view=unredacted
+      rm -f "$rd/redeem.err"
       r_path=${redeemed%%"$nl"*}
       r_hash=${redeemed#*"$nl"}
       case "$r_hash" in *[!0-9a-f]*|'') r_hash="" ;; esac
       if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ "${#r_hash}" = 64 ] &&
          [ "$got" = "$r_hash" ] &&
-         reply=$(printf '%s' "$input" | jq -ce --arg f "$f" '
+         reply=$(printf '%s' "$input" | jq -ce --arg f "$f" --arg v "$view" '
            {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-             permissionDecisionReason: "cheapshot: one masked view",
+             permissionDecisionReason: "cheapshot: one \($v) view",
              updatedInput: (.tool_input | .file_path = $f)},
-            systemMessage: "cheapshot: showing one masked copy."}' 2>/dev/null) && [ -n "$reply" ]; then
+            systemMessage: ("cheapshot: showing one " + (if $v == "masked" then "masked copy." else "copy with nothing hidden (redaction is OFF)." end))}' 2>/dev/null) && [ -n "$reply" ]; then
         printf '%s\n' "$reply"
         exit 0
       fi
@@ -1595,8 +1706,9 @@ fi
 #
 # Every run is bounded by the hook's budget (CHE-144). Exit 124: the budget ran out and the hook
 # stopped the binary. Exit 125: the binary failed and its stderr says Vision ran out of time
-# (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
-# cs_err never reaches the caller.
+# (said_out_of_time). Exit 123: the binary failed and its stderr says it could not load its rules
+# (rules_re). All are checked here, inside the caller's $(...), because the stderr in
+# cs_err never reaches the caller, and with no temp file failed() cannot read it either.
 cs_read() {
   # Flags an older binary may not know, dropped one at a time on its exact refusal: --via (before
   # the ledger via field, CHE-95), --all-rules (before 0.6.5) and --session (before the ledger
@@ -1626,7 +1738,21 @@ cs_read() {
     break
   done
   case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
+  case "$rc" in 0|124|125) ;; *) printf '%s\n' "$cs_err" | /usr/bin/grep -Eq "$rules_re" && rc=123 ;; esac
   return "$rc"
+}
+
+# One word for what $1, the JSON of a read, says about redaction:
+#   on    redacted: true, or no such field (an older binary)
+#   off   redacted: false with redaction_switch "off": a person ran `cheapshot redaction off`
+#   bad   anything else, or jq failed. Unredacted text with no such record never reaches the model.
+redaction_word() {
+  rw_w=$(printf '%s' "$1" | jq -r '
+    if type != "object" then "bad"
+    elif has("redaction_switch") then (if .redaction_switch == "off" and .redacted == false then "off" else "bad" end)
+    elif has("redacted") and .redacted != true then "bad"
+    else "on" end' 2>/dev/null)
+  case "$rw_w" in on|off) printf '%s' "$rw_w" ;; *) printf bad ;; esac
 }
 
 # The warm-up wait (set up at the top, by `warm_wait`). Only after the pass-through, allow and
@@ -1655,6 +1781,15 @@ warm_running() {
   { [ "$w_at" -le "$w_now" ] && [ $((w_now - w_at)) -lt "$warm_stale" ]; } 2>/dev/null || return 1
   kill -0 "$w_pid" 2>/dev/null
 }
+# The ready file's name for this binary and this macOS. cheapshot-warm.sh has the same function.
+ready_name() {
+  set -- $(ls -Lldin -- "$(command -v cheapshot)" 2>/dev/null)
+  [ "$#" -ge 6 ] && printf 'ready.%s-%s-%s' "$1" "$6" "$(sw_vers -buildVersion 2>/dev/null)"
+}
+vision_ready() { [ -f "$warm_dir/$ready" ]; }
+# True when a first read ran out of time because the one-time setup is still going. Not when that
+# setup has failed (the "tried." file): asking again would not help, so the ordinary refusal applies.
+setting_up() { [ "$first_read" = 1 ] && ! vision_ready && [ ! -f "$warm_dir/tried.${ready#ready.}" ]; }
 # CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
 # -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
 # failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and
@@ -1684,10 +1819,30 @@ if [ -n "$pages" ]; then
   fi
 fi
 
+# First read (`first_wait`, at the top): start the warm-up unless one is running, and wait for it.
+# With no ready file name, with the warm-up switched off, or after a warm-up this hook started has
+# failed once ("tried.", cheapshot-warm.sh), the read goes ahead as before. So does every PDF: the
+# wait would come out of its 100 s, and a PDF that runs out of time asks to send the original.
+ready=$(ready_name)
+if [ -n "$ready" ] && [ "${CHEAPSHOT_NO_WARM:-0}" != 1 ] && [ -z "$pdf_name" ] && [ -z "$tgt_pdf" ] &&
+   ! vision_ready && [ ! -f "$warm_dir/tried.${ready#ready.}" ]; then
+  warm_until=$((start + first_wait))
+  # The launcher only forks, so it gets 5 s. Unbounded, a FIFO put at warm.stamp would hold it past
+  # the 120 s hook timeout, which sends the file raw. The cut deadline lives only in the subshell.
+  warm_running || (deadline=$(($(date +%s) + 5)); bounded "$(dirname "$0")/cheapshot-warm.sh" first) >/dev/null 2>&1
+  # The warm-up writes warm.pid a moment after it starts.
+  i=0
+  while [ "$i" -lt 4 ] && ! warm_running && ! vision_ready; do
+    i=$((i + 1)); sleep 0.25 2>/dev/null || sleep 1
+  done
+  warm_running && first_read=1
+fi
 # `sleep 0.25` is not POSIX; a sleep that refuses it sleeps 1 s instead.
 while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
   sleep 0.25 2>/dev/null || sleep 1
 done
+# Only a first read moves the deadline.
+[ "$first_read" = 1 ] && deadline=$(($(date +%s) + budget))
 
 if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
@@ -1697,9 +1852,13 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
     0) ;;
     124) out_of_time hook ;;
     125) out_of_time binary ;;
+    123) rules_seen=1; failed "could not load the redaction rules." ;;
     *) failed "could not probe the page count (exit $pc)." ;;
   esac
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
+  # What a page range would give: not redacted text while the user has redaction switched off.
+  rt="redacted text"
+  [ "$(redaction_word "$probe")" = off ] && rt="text (redaction is OFF, so not redacted)"
   if [ "$count" -gt 20 ] 2>/dev/null; then
     if [ -n "$tgt_pdf" ]; then
       # The hook keeps an image-named link on the image rules, so it does not offer the .pdf
@@ -1707,13 +1866,13 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
       # (#141 review: whether Read honours pages on an image name was never measured). So a long
       # PDF behind an image-named link is denied in every mode, with the terminal page range.
       deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
-           "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For redacted text of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
+           "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For $rt of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
     elif [ "$strict" = 1 ]; then
-      deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get redacted text of a range." \
+      deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get $rt of a range." \
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
-      ask "This PDF has $count pages. For redacted text instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
-          "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For redacted text, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
+      ask "This PDF has $count pages. For $rt instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+          "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For $rt, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
     fi
     exit 0
   fi
@@ -1725,7 +1884,7 @@ else
   out=$(cs_read --json --stats ${sep:+"$sep"} "$rpath")
 fi
 code=$?
-case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
+case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; 123) rules_seen=1; failed "could not load the redaction rules." ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote
@@ -1747,6 +1906,14 @@ elif [ "$sc" != 0 ]; then
   fi
   deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
        "cheapshot: jq failed while checking the read of $path, so the Read was denied."
+  exit 0
+fi
+
+# Checked before any text is taken out of the result, so this deny can hold none of it.
+rw=$(redaction_word "$out")
+if [ "$rw" = bad ]; then
+  deny "cheapshot read $path but did not confirm the text was redacted, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: the read of $path did not say it was redacted, and did not say you turned redaction off, so the Read was denied. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot)."
   exit 0
 fi
 
@@ -1863,8 +2030,20 @@ if [ -z "$text" ]; then
     exit 0
   fi
   if [ "$is_pdf" = pdf ] || [ "$ocr" = blank ]; then
+    # PR #407 review: this pass makes no decision, so the Read opens the name it was given. When
+    # the hook took the file from the name's other spelling (the screenshot rename above), that is
+    # not the name of the file it checked, and a file put under the given name in between would be
+    # read unchecked. Every other reply for an image denies the Read or points it at a checked
+    # file. This one is denied and names the file, so the next Read asks for it by its own name.
+    if [ -n "$nf_swapped" ]; then
+      deny "cheapshot found no text in $path, but this Read asked for it under another spelling of its name (a plain space or a narrow no-break space before AM or PM), so it was not passed on. Read it again with the name exactly as written here." \
+           "cheapshot: no text in $path, but the Read asked for it under another spelling of its name (a plain space or a narrow no-break space before AM or PM). Passing it on would let the Read open the name as typed, not the file that was checked, so the Read was denied. The agent can ask again with the file's exact name."
+      exit 0
+    fi
     note no_text
-    echo "cheapshot: no text in $path, reading it as pixels." >&2
+    pt_off=
+    [ "$rw" = off ] && pt_off=" Redaction is OFF."
+    echo "cheapshot: no text in $path, reading it as pixels.$pt_off" >&2
     exit 0
   fi
   # Any other empty image result fails closed, in every mode: the pixels may hold a secret that
@@ -2017,6 +2196,12 @@ if [ -n "$flag" ]; then
   # A flagged read is quoted with its gap warning too, so a host that folds the systemMessage
   # never shows a partial read as a clean success (pre-push review).
   [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
+fi
+# Redaction switched off: the text is as read, and the model, the user and the quoted line all say so.
+if [ "$rw" = off ]; then
+  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
+  user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
+  [ -n "$say" ] && say="cheapshot: Redaction is OFF, nothing was hidden. ${say#cheapshot: }"
 fi
 [ -n "$say" ] && model_line="$model_line Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: $say"
 printf '%s\n' "$user_line" >&2

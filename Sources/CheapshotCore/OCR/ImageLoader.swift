@@ -90,9 +90,9 @@ public enum ImageLoader {
         CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)
     }
 
-    /// EXIF orientation 1 to 8 of the first image, 1 when the file does not say.
-    static func orientation(_ src: CGImageSource) -> Int {
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+    /// EXIF orientation 1 to 8 of the first image (or of `frame`), 1 when the file does not say.
+    static func orientation(_ src: CGImageSource, frame: Int = 0) -> Int {
+        let props = CGImageSourceCopyPropertiesAtIndex(src, frame, nil) as? [CFString: Any]
         let o = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         return (1...8).contains(o) ? o : 1
     }
@@ -104,9 +104,15 @@ public enum ImageLoader {
     /// NSImage exactly. ImageIO's "thumbnail with transform" shortcut decodes lossy HEIC slightly
     /// differently, so it is not used here. This is the one decode path (CHE-65): the read path,
     /// `cheapshot mask` and `cheapshot allow` all decode through it, so they see the same pixels.
-    static func decode(_ src: CGImageSource) -> CGImage? {
-        guard CGImageSourceGetCount(src) > 0, let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        let o = orientation(src)
+    static func decode(_ src: CGImageSource) -> CGImage? { decode(src, frame: 0) }
+
+    /// The image at `frame` (0 is the first: a later frame of a GIF, a later page of a TIFF),
+    /// turned upright by that frame's own orientation, as ``decode(_:)`` turns the first. Nil
+    /// when the file has no such frame or it cannot be decoded.
+    static func decode(_ src: CGImageSource, frame: Int) -> CGImage? {
+        guard frame >= 0, frame < CGImageSourceGetCount(src),
+              let raw = CGImageSourceCreateImageAtIndex(src, frame, nil) else { return nil }
+        let o = orientation(src, frame: frame)
         guard o != 1 else { return raw }
         return upright(raw, orientation: o)
     }

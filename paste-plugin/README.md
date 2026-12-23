@@ -69,7 +69,7 @@ On every submitted prompt that carries pasted images, from any origin but a plug
 
 1. Reads each image's bytes.
 2. Writes them to a private temp folder (`mktemp -d`, mode 0700; each file created 0600 before the bytes go in).
-3. Runs cheapshot once over all of them, as an argv array (no shell), under `/usr/bin/lockf` so only one cheapshot runs at a time across sessions, and waits up to 5 s for it (see "Cold paste"). An image that reads empty is read once more, which can wait up to 5 s again, so a paste can wait about 10 s in all.
+3. Runs cheapshot once over all of them, as an argv array (no shell), under `/usr/bin/lockf` so only one cheapshot runs at a time across sessions, and waits up to 5 s for it (longer once after an install; see "Cold paste"). An image that reads empty is read once more, which can wait up to 5 s again, so a paste can wait about 10 s in all.
 4. Deletes the temp folder.
 5. Builds the text the model reads. Your words come first, followed by each image's OCR and layout, then any notes for the model. An OCR block looks like this:
    ```
@@ -93,6 +93,8 @@ If cheapshot is missing, errors, exits non-zero, returns no JSON, or the image b
 cheapshot: prompt held back, image NOT sent (<reason>). Press Enter to retry, or add #pixels to send a masked copy
 ```
 
+When cheapshot is missing, the line gives the install command and how to turn this plugin off instead, since a masked copy needs cheapshot too.
+
 The terminal puts a dropped prompt back in the box, image attached, so Enter retries and `#pixels` sends a masked copy on purpose. Where there is no box (T3 Code, `claude -p` with stream-json, a peer or a notification), the plugin resubmits your typed text with one visible line saying the image was not sent and why. If the hook itself throws or runs out of time, its `.catch` holds back any prompt with an attachment, or with a line that looks like a T3 attachment line (parsed or not), the same way, and resubmits only your typed words, never a path.
 
 Every image that reads empty is read once more, in a fresh process (a cold start can return no text). A retry that exits non-zero, errors on a file, or leaves an image out holds the prompt back. One still empty after that is not sent: the model gets a note that no text was found and to ask you first (`#pixels` resends it), and the result line says no text was found.
@@ -115,7 +117,9 @@ A warm cheapshot takes about 1 s. A cold one (macOS compiling Vision's models af
 
 The block tells the model to ask you to resend the image in about 30 s. It never names a file for the model to read: no host ties a T3 file to the paste in hand, so a T3 line could point at another image.
 
-To make cold pastes rarer, the plugin warms Vision with a blank image at session start and on prompts without images, at most once every 90 s, never awaited and kept out of cheapshot's ledger.
+**The first paste after an install or a macOS update** waits longer. macOS prepares its text reader for cheapshot once, about 30 s, and a read stops at 25 s. So the plugin runs `cheapshot warm` first, waits up to 75 s for it, then reads your image as usual. The terminal shows `cheapshot: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...`; the desktop app and T3 Code show nothing until the text is ready. Past 75 s it is a cold paste as above. An empty file in `$TMPDIR`, named after this binary and this macOS build, records that it is done.
+
+To make cold pastes rarer, the plugin runs `cheapshot warm` at session start and on prompts without images, at most once every 90 s, never awaited and kept out of cheapshot's ledger.
 
 ### What shows while it reads
 
@@ -226,8 +230,8 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
   - A saved path is not inside T3's attachments folder once resolved with `realpath` (a `..`, `.` or empty segment, or a folder that links elsewhere, counts as outside). Such a path is never read.
 
   The plugin does not guess a path, and no `is saved at:` line is sent on.
-- **`@image.png` mentions are not covered.** An image pulled in by an `@` mention is expanded by the engine, not pasted, and is likely not seen by this hook (not confirmed). Paste the image instead, or use level 02 or 04 with care.
-- **cheapshot must say it redacted.** The prompt goes on only when cheapshot's JSON has `redacted: true`. A `redacted` field that is anything else, or a payload without it (a binary older than 0.7.1), holds the prompt back.
+- **`@image.png` mentions are the `cheapshot` plugin's job, not this one's.** An image named with `@` is not a paste, so this hook does not see it, at any level. With the `cheapshot` plugin beside this one, Claude gets its text, as for a plain path (Claude Code 2.1.290 or newer). Without that plugin the picture goes to Claude as it is.
+- **cheapshot must say it redacted.** The prompt goes on only when cheapshot's JSON has `redacted: true`. A `redacted` field that is anything else, or a payload without it (a binary older than 0.7.1), holds the prompt back. The one exception is your own [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), which the JSON names: the text then goes on unredacted, `#pixels` sends a copy with nothing painted over, and the header, the result line and the first-paste note say redaction is OFF.
 
 ## Trade-offs
 

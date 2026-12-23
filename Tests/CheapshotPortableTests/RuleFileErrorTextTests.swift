@@ -44,6 +44,9 @@ final class RuleFileErrorTextTests: XCTestCase {
         let live = lines.filter { $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix(want) }
         XCTAssertEqual(live.count, 1,
                        "the Read hook's broken-rules pattern changed; update hookPattern and the doc comment")
+        // cs_read (a run with no temp file) and the quoted line use the same pattern as `rules_re`.
+        XCTAssertTrue(lines.contains { $0 == "rules_re='\(Self.hookPattern)'" },
+                      "the Read hook's rules_re must be the pattern of the `if` in failed()")
     }
 
     /// The text of a version 1 parse failure, or nil when it parses.
@@ -180,6 +183,60 @@ final class RuleFileErrorTextTests: XCTestCase {
             XCTAssertEqual(contentsError(c.json, strict: true), c.want, c.json)
             assertHookDenies(c.want)
         }
+    }
+
+    /// The default rules file's errors carry its path (``RuleFile/LoadError/naming(file:)``),
+    /// because nobody typed that path. Each family of message keeps an opening the hook denies
+    /// on, names the file once, and keeps its reason word for word.
+    func testNamingTheFileKeepsTheHookOpeningAndTheReason() throws {
+        let path = "/Users/me/.config/cheapshot/rules.json"
+        let cases: [(json: String, want: String)] = [
+            ("not json",
+             "rules file \(path) must be a JSON array of rules or a version 2 object"),
+            (#"{"version":3}"#,
+             "rules file \(path) version 3 is newer than this cheapshot understands (2); upgrade cheapshot"),
+            (#"{"version":1}"#,
+             "rules file \(path) object version 1 is not valid; the object form is version 2 (version 1 is the plain array)"),
+            (#"[{"name":"bad name","pattern":"x"}]"#,
+             "rules file \(path): rule name \"bad name\" must be letters, digits, _ or - only"),
+            (#"[{"name":"a","pattern":"x"},{"name":"A","pattern":"y"}]"#,
+             "rules file \(path): duplicate rule name A"),
+        ]
+        for c in cases {
+            let plain = try XCTUnwrap(contentsError(c.json, strict: false), c.json)
+            let named = RuleFile.LoadError(message: plain).naming(file: path).message
+            // "not json" goes through the version 1 parser first, whose reason ends in the
+            // system's own JSON error text. Its opening is fixed, and the rest is the plain
+            // message's, to the last character.
+            if c.json == "not json" {
+                let lead = "rules file "
+                XCTAssertTrue(plain.hasPrefix(lead + "must be a JSON array of "), plain)
+                XCTAssertEqual(named, "\(lead)\(path) \(plain.dropFirst(lead.count))", c.json)
+            } else {
+                XCTAssertEqual(named, c.want, c.json)
+            }
+            XCTAssertEqual(named.components(separatedBy: path).count, 2, "the path appears once: \(named)")
+            assertHookDenies(named)
+            // Naming the same file again changes nothing.
+            let once = RuleFile.LoadError(message: plain).naming(file: path)
+            XCTAssertEqual(once.naming(file: path), once, c.json)
+        }
+        // A malformed object and a bad pattern: the reason after the path is the plain message's.
+        for json in [#"{"version":2,"disabled":"IPV4"}"#, #"[{"name":"open","pattern":"("}]"#] {
+            let plain = try XCTUnwrap(contentsError(json, strict: false), json)
+            let named = RuleFile.LoadError(message: plain).naming(file: path).message
+            let lead = "rules file "
+            let want = plain.hasPrefix(lead) ? "\(lead)\(path) \(plain.dropFirst(lead.count))" : "\(lead)\(path): \(plain)"
+            XCTAssertEqual(named, want, json)
+            assertHookDenies(named)
+        }
+        // A file that cannot be read names itself already, so nothing is added.
+        let unread = RuleFile.LoadError(message: "cannot read rules file \(path): no such file")
+        XCTAssertEqual(unread.naming(file: path), unread)
+        assertHookDenies(unread.message)
+        // The strict-only opening "rules file: " (never thrown for the default file) keeps one colon.
+        XCTAssertEqual(RuleFile.LoadError(message: #"rules file: unknown preset "x""#).naming(file: path).message,
+                       #"rules file \#(path): unknown preset "x""#)
     }
 
     func testStrictOnlyProblemsDoNotThrowWhenNotStrict() {

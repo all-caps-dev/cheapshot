@@ -25,23 +25,35 @@ test "$(jq -r '.hooks.PreToolUse[0].matcher' plugin/hooks/hooks.json)" = "Read" 
 jq -e '.owner.name | type == "string" and length > 0' .claude-plugin/marketplace.json >/dev/null || { echo "marketplace.json needs a non-empty owner.name"; exit 1; }
 jq -e '.hooks.PreToolUse[0].hooks[0].type == "command"' plugin/hooks/hooks.json >/dev/null || { echo "hook type must be command"; exit 1; }
 jq -e '.hooks.PreToolUse[0].hooks[0].timeout | type == "number"' plugin/hooks/hooks.json >/dev/null || { echo "hook timeout must be a number"; exit 1; }
+# A Read hook that cannot start, crashes or runs past its timeout must block the Read, not let it
+# through (Claude Code 2.1.295 and later; code.claude.com/docs/en/hooks, "Block the action when a
+# hook fails").
+jq -e '.hooks.PreToolUse[0].hooks[0].onFailure == "block"' plugin/hooks/hooks.json >/dev/null || { echo "the Read hook must set onFailure to block"; exit 1; }
 cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' plugin/hooks/hooks.json)
 case "$cmd" in
   *'${CLAUDE_PLUGIN_ROOT}'*/hooks/cheapshot-read.sh) ;;
   *) echo "hook command must go through \${CLAUDE_PLUGIN_ROOT}/hooks/cheapshot-read.sh, got $cmd"; exit 1 ;;
 esac
+# A picture named with @ in a prompt never reaches the Read hook: this module sends it there. Its
+# tests (plugin/tests/mention.test.ts) need `claude plugin test plugin`, which CI does not have.
+jq -e '.modules == ["./mention.ts"]' plugin/hooks/hooks.json >/dev/null || { echo "plugin hooks.json must name ./mention.ts"; exit 1; }
+test -f plugin/hooks/mention.ts || { echo "plugin/hooks/mention.ts missing"; exit 1; }
+# The module and the Read hook must name the same kinds of file: one the module misses goes out unread.
+hook_names=$(sed -n '/^\[ -n "\$noext_img" \] || case "\$ext" in$/,/^esac$/p' plugin/hooks/cheapshot-read.sh | sed -n 's/^  \([a-z0-9|]*\)) ;;$/\1/p' | tr '|' '\n' | sort)
+module_names=$(sed -n '/^const NAMES = `$/,/^`$/p' plugin/hooks/mention.ts | sed '1d;$d' | tr -s ' ' '\n' | sed '/^$/d' | sort)
+[ "$(printf '%s\n' "$hook_names" | grep -c .)" -gt 50 ] || { echo "check-plugin: could not read the file kinds in cheapshot-read.sh"; exit 1; }
+[ "$hook_names" = "$module_names" ] || { echo "mention.ts and cheapshot-read.sh name different kinds of file"; exit 1; }
 test -x plugin/hooks/cheapshot-read.sh || { echo "hook is not executable"; exit 1; }
 test -x plugin/tests/fake-bin/cheapshot || { echo "fake binary is not executable"; exit 1; }
-# The plugin and MCP tests share one fake binary kept as two copies (audit P1 #3). This was
-# only checked by scripts/check-phase3.sh, which no workflow runs, so the copies drifted apart.
-cmp plugin/tests/fake-bin/cheapshot mcp/test/fake-bin/cheapshot || { echo "the two fake binaries drifted apart: copy plugin/tests/fake-bin/cheapshot over mcp/test/fake-bin/cheapshot"; exit 1; }
-sh plugin/tests/test-hook.sh
-sh plugin/tests/test-pixels.sh
-sh plugin/tests/test-originals.sh
 # The warm-up hook (SessionStart and UserPromptSubmit) and the image it reads ship with the plugin.
 test -x plugin/hooks/cheapshot-warm.sh || { echo "warm-up hook is not executable"; exit 1; }
 test -f plugin/hooks/warm-up.png || { echo "plugin/hooks/warm-up.png missing"; exit 1; }
-sh plugin/tests/test-warm.sh
+. scripts/lib-parallel.sh
+start "hook tests" sh plugin/tests/test-hook.sh
+start "#pixels tests" sh plugin/tests/test-pixels.sh
+start "#originals tests" sh plugin/tests/test-originals.sh
+start "warm-up tests" sh plugin/tests/test-warm.sh
+finish || exit 1
 skill=plugin/skills/cheapshot/SKILL.md
 test -f "$skill" || { echo "$skill missing"; exit 1; }
 head -1 "$skill" | grep -q '^---$' || { echo "SKILL.md needs frontmatter"; exit 1; }

@@ -172,6 +172,8 @@ final class ReadBudget: @unchecked Sendable {
     let requestDeadline: TimeInterval
     private let now: () -> Double
     private let start: Double
+    /// The answers this read already has; nil (every request runs) unless the read sets it.
+    var ahead: ReadAhead? = nil
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.

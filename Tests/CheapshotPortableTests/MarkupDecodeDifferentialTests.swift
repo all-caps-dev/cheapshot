@@ -77,6 +77,41 @@ final class MarkupDecodeDifferentialTests: XCTestCase {
         }
     }
 
+    /// Nested groups after `\uN`, where the live view keeps each group's fallback answer and
+    /// main works it out again on every read: the same text, plain and separated. Every nest of
+    /// 1 to 12 levels with a short or a long innermost group, then seeded strings of up to 12
+    /// pieces that are mostly `{`, `\uN` and `}`, closed at the end so the groups nest. Short
+    /// on purpose: main's cost doubles with each level.
+    func testRTFNestedFallbackGroupsMatchMain() {
+        func same(_ s: String, _ note: String) {
+            XCTAssertEqual(MarkupDecode.rtfText(s), MarkupDecodeMainE59E3E2.rtfText(s), note)
+            let mark = MarkupDecode.viewBreak
+            XCTAssertEqual(MarkupDecode.rtfText(s, separated: true, breakMark: mark),
+                           MarkupDecodeMainE59E3E2.rtfText(s, separated: true, breakMark: mark), note)
+        }
+        for depth in 1...12 {
+            for inner in ["{ab}", "{?}", "{}", "{\\b ?}", "{\\u66?}", "?", "ab"] {
+                for open in ["{\\u65", "{\\uc2\\u65", "{\\u65 x"] {
+                    let s = "{\\rtf1 " + String(repeating: open, count: depth) + inner + String(repeating: "}", count: depth) + "KIA}"
+                    same(s, "depth \(depth), \(open) ... \(inner)")
+                }
+            }
+        }
+        let pieces = ["{", "{", "{", "\\u65", "\\u65", "\\u65", "}", "}", "?", "ab", "\\uc0", "\\uc2", "\\'41", "\\b", " ", "{\\*", "\\}"]
+        var rng = Rng(state: 0xC4E2_8907)
+        for n in 0..<5_000 {
+            var s = "{\\rtf1 "
+            var open = 0
+            for _ in 0..<rng.int(13) {
+                let piece = pieces[rng.int(pieces.count)]
+                s += piece
+                if piece.hasPrefix("{") { open += 1 }
+            }
+            s += String(repeating: "}", count: open) + "}"
+            same(s, "#\(n): \(s.debugDescription)")
+        }
+    }
+
     /// A fallback group exactly at, under and over the 256-character limit (braces counted).
     /// Each group shows at most one character, so it goes whole only when it closes within the
     /// limit: plain, ending on a shown `?`, ending on an escaped `\}`, and a lone backslash with

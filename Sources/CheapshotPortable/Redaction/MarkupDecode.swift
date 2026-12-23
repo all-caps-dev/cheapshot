@@ -670,11 +670,16 @@ public enum MarkupDecode {
     /// destination group that opens mid-line (after text on its line, not after a break) and is
     /// not in ``asideDestinations``: a footer, header, font table or the like between a key and
     /// its value, which a reader does not show in the body there.
+    ///
+    /// `fallbacks` and `base` are for the view's own use (the fallback-group check below): the
+    /// answers one outermost call has worked out, and where this text starts in that call's text.
     static func rtfView(_ text: String, separated: Bool = false, breakMark: String = "\n",
-                        groupMark: String? = nil, variants: Bool = true, foldLineEnds: Bool = MarkupDecode.foldsLineEnds)
+                        groupMark: String? = nil, variants: Bool = true, foldLineEnds: Bool = MarkupDecode.foldsLineEnds,
+                        fallbacks: FallbackGroups? = nil, base: Int = 0)
         -> (text: String, anchors: [(open: Int, close: Int)], bookmarks: [(open: Int, close: Int)],
             joins: [(open: Int, close: Int)], marks: Int, skipped: [(open: Int, close: Int)]) {
         let u = Array(text.unicodeScalars)
+        let fallbacks = fallbacks ?? FallbackGroups()
         var out = String.UnicodeScalarView()
         var ucStack: [Int] = []
         var sepStack: [Bool] = []   // per group: set off by line breaks (separated view only)
@@ -739,10 +744,28 @@ public enum MarkupDecode {
                 // goes whole, as an RTF reader skips it (Neon N1-7). Only a short closed group
                 // that shows at most one character: a longer one keeps its text in the view, so
                 // this never hides more than one character.
-                if skip > 0, let end = groupEnd(u, from: i, within: 256),
-                   rtfView(String(String.UnicodeScalarView(u[i..<end])), variants: variants, foldLineEnds: false)
-                    .text.unicodeScalars.count <= 1 {
-                    skip -= 1; i = end; continue
+                //
+                // The answer for a group is worked out once per outermost call and kept by where
+                // the group opens (`FallbackGroups`). Without that, a group that is not skipped is
+                // read twice, once to answer and once in place, and so is every group nested in
+                // it on each of those reads: `{\u1{\u1{\u1 ... {ab}}}}` doubled the work with
+                // each level, so a file of a few hundred bytes did not finish. The answer is the
+                // same wherever it is asked from: it reads the group's own text from a clean
+                // state, and `variants` only changes a separated view.
+                // The group's end is kept with the answer (Opus review): a group inside
+                // nested ones is asked about once by each group around it, and looking for its
+                // end again each time was up to 256 steps per ask.
+                let known = skip > 0 ? fallbacks.known[base + i] : nil
+                if skip > 0, let end = known.map({ $0.end - base }) ?? groupEnd(u, from: i, within: 256) {
+                    let short: Bool
+                    if let known {
+                        short = known.short
+                    } else {
+                        short = rtfView(String(String.UnicodeScalarView(u[i..<end])), variants: variants, foldLineEnds: false,
+                                        fallbacks: fallbacks, base: base + i).text.unicodeScalars.count <= 1
+                        fallbacks.known[base + i] = (short, base + end)
+                    }
+                    if short { skip -= 1; i = end; continue }
                 }
                 let opens = separated && opensDestination(u, at: i, variants: variants)
                 let sep = separated && ((sepStack.last ?? false) || opens)
@@ -862,6 +885,15 @@ public enum MarkupDecode {
             }
         }
         return (String(out), anchors, bookmarks, joins, marks, skipped)
+    }
+
+    /// For one outermost ``rtfView(_:separated:breakMark:groupMark:variants:foldLineEnds:fallbacks:base:)``
+    /// call: whether the group that opens at a place in that call's text shows at most one
+    /// character, for each group asked about so far. Made by the outermost call, handed to the
+    /// calls it makes on a group's text, and dropped with it.
+    final class FallbackGroups {
+        /// By the place of the group's `{`: the answer, and the place just past its `}`.
+        var known: [Int: (short: Bool, end: Int)] = [:]
     }
 
     /// RTF destinations whose text a reader does not show in the body.
@@ -1330,9 +1362,26 @@ extension Redactor {
         // so a view's `redact` keeps a key-alone Bearer tail after a placeholder an earlier pass
         // placed (pre-push review of cada361c, ``Redactor/droppingTypedKeyTails(_:in:input:report:)``).
         guard ledger != nil else {
-            var run = self
-            run.ledger = PlaceholderLedger(input: input, format: format)
-            return run.redactMarkup(input, format: format)
+            func reading() -> (text: String, report: RedactionReport) {
+                var run = self
+                run.ledger = PlaceholderLedger(input: input, format: format)
+                return run.redactMarkup(input, format: format)
+            }
+            // The added late readings (``AddedReadings``) can change which of the readings
+            // below is picked: a mask of theirs in a first reading stops a later one from
+            // running. When one of them found something, the file is read once more without
+            // them, as it was read before they existed, and the result with them stands only
+            // when it shows nothing that reading hides. A file where they find nothing is read
+            // once, as before.
+            let around = AddedReadings.witness
+            let witness = AddedReadings.Witness()
+            let added = AddedReadings.$witness.withValue(witness) { reading() }
+            guard witness.hit else { return added }
+            // A reading that runs inside another one's (a fresh redactor called from a view)
+            // tells that one too, so its own check still runs.
+            around?.hit = true
+            let before = AddedReadings.$off.withValue(true) { reading() }
+            return Self.addedStands(added.text, over: before.text, input: input, format: format) ? added : before
         }
         // CHE-841: the views read a decoded CR as LF. That reading is used only when main's reading
         // (the same views with their CRs as decoded, run with its own ledger) masked nothing, so
@@ -1359,6 +1408,33 @@ extension Redactor {
             ? [main.text, MarkupDecode.rtfText(main.text), MarkupDecode.rtfText(main.text, separated: true)]
             : [main.text, MarkupDecode.renderedText(main.text), MarkupDecode.decodeReferencesToFixedPoint(main.text)]
         return mainViews.contains { Self.onlyMasksMore(folded.text, than: LineEnds.lf($0)) } ? folded : main
+    }
+
+    /// Whether `added`, a file's result with the added late readings (``AddedReadings``), shows
+    /// nothing that `before`, its result without them, hides. Three ways to know:
+    ///
+    /// - `before` is the input: that reading masked nothing, so it shows the whole file and no
+    ///   result can show more. This is the file where only a view finds the late hit (a value
+    ///   with a control word inside it), so the result is a view and `before` is the source.
+    /// - `added` is `before`, or one of the texts `before` reads as, with more masked
+    ///   (``onlyMasksMore(_:than:)``), as the check on folded line ends below compares them.
+    /// - RTF only, where a mask can change which view is printed: `added` passes the three
+    ///   checks ``redactRTFKeepingMain(_:variants:)`` makes before it lets one reading stand
+    ///   for another (no word of any length and no run between spaces that `before`'s texts
+    ///   do not show, and no run `before` hid).
+    ///
+    /// Anything else, and `before` stands: the result is then the one from before the added
+    /// readings existed, and the late hit is lost for that file.
+    static func addedStands(_ added: String, over before: String, input: String, format: MarkupDecode.Format) -> Bool {
+        if before == input { return true }
+        let views = format == .rtf
+            ? [before, MarkupDecode.rtfText(before), MarkupDecode.rtfText(before, separated: true)]
+            : [before, MarkupDecode.renderedText(before), MarkupDecode.decodeReferencesToFixedPoint(before)]
+        if views.contains(where: { onlyMasksMore(added, than: $0) || onlyMasksMore(added, than: LineEnds.lf($0)) }) { return true }
+        guard format == .rtf else { return false }
+        return maskCheck(before: views, minWord: 1)([added])[0]
+            && showsNoNewRun([added], before: views)
+            && showsNoHiddenRun(added, source: input, redacted: before)
     }
 
     /// One reading of ``redactMarkup(_:format:)``, with the views folding line ends or not as

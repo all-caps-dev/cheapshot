@@ -1,0 +1,30 @@
+---
+// Astro component: the graph of tokens read per turn. The numbers are the README's four-screenshot
+// table, and the drawings are in src/charts/.
+import ChartFigure from './ChartFigure.astro';
+import wide from '../charts/cost-repeats.svg?raw';
+import narrow from '../charts/cost-repeats-narrow.svg?raw';
+
+const IMAGE_TOKENS = 9072;
+const TEXT_TOKENS = 733;
+const n = (value: number) => value.toLocaleString('en-US');
+---
+
+<ChartFigure wide={wide} narrow={narrow} crop="70 330 1460 425" title="That cost repeats on every turn until compaction.">
+  Tokens read, not dollars. Cached reads can cost less. One worked example: four high-resolution
+  screenshots, read again on every turn until compaction. The text tokens are estimated.
+</ChartFigure>
+
+<details>
+  <summary>The graph's numbers as a table</summary>
+  <table>
+    <thead>
+      <tr><th scope="col">Turn</th><th scope="col">Tokens read as images</th><th scope="col">Tokens read as text</th></tr>
+    </thead>
+    <tbody>
+      {[1, 5, 10, 15, 20, 30].map((turn) => (
+        <tr><td>{turn}</td><td>{n(turn * IMAGE_TOKENS)}</td><td>{n(turn * TEXT_TOKENS)}</td></tr>
+      ))}
+    </tbody>
+  </table>
+</details>

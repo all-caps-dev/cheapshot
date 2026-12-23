@@ -16,16 +16,36 @@ permissions:
 
 jobs:
   # Which paths a pull request changes (CHE-182): scripts/ci-changes.sh prints code=false when
-  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. A push
-  # to main always counts as code. Fails open: if this job fails or is cancelled, they still run.
+  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. Fails
+  # open: if this job fails or is cancelled, they still run.
+  # A push to main counts as code, with one exception: scripts/ci-same-tree.sh prints code=false
+  # when a green pull request run of this workflow already tested exactly this tree (same git tree
+  # hash, so the same sources, tests, scripts and this file). After a squash merge onto an unmoved
+  # main that is the pull request's own last run, and running the macOS jobs again here only held
+  # the Mac runners the next pull request waits for. The script's header lists what it checks and
+  # what it cannot see; anything unclear, missing or failed is code=true. The step shows the run
+  # it relies on as a notice and in the job summary, and the `test` job prints it again. Only the
+  # first attempt of this workflow's push to main asks: "Re-run all jobs" on a run on main runs
+  # every job (the way to test a commit there in full by hand), and tags, manual and scheduled
+  # runs live in other workflows (release.yml, ios-core.yml, windows-weekly.yml), always in full.
   changes:
     runs-on: ubuntu-latest
+    # The same-tree step reads this repository's pull requests and workflow runs through the API.
+    # Read only: a job-level block sets every permission it does not name to none.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      code: ${{ steps.classify.outputs.code }}
+      # A non-empty string is true in an expression, 'false' too, so the same-tree answer wins
+      # when its step ran, and the path answer stands when it was skipped.
+      code: ${{ steps.same-tree.outputs.code || steps.classify.outputs.code }}
+      reused_run: ${{ steps.same-tree.outputs.reused_run }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The pull request merge commit and its first parent, the base branch tip.
+          # The pull request merge commit and its first parent, the base branch tip. On a push,
+          # the pushed commit and its parent, which ci-same-tree.sh compares with the old tip.
           fetch-depth: 2
       - name: Classify changed paths
         id: classify
@@ -37,11 +57,29 @@ jobs:
           else
             echo code=true >> "$GITHUB_OUTPUT"
           fi
+      # JOBS: every job below that carries the docs-only gate, so every job this answer can skip.
+      # Each must have succeeded in the pull request run; scripts/check-workflows.sh keeps the
+      # list and the gated jobs the same.
+      - name: Same tree as a green pull request run (push to main only)
+        id: same-tree
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          JOBS: test-core test-portable test-slow-banding test-slow-mask test-slow-redact test-mask-render test-mask-e2e linux-portable
+        run: |
+          scripts/ci-same-tree.sh | tee -a "$GITHUB_OUTPUT"
+          run=$(sed -n 's/^reused_run=//p' "$GITHUB_OUTPUT" | tail -n 1)
+          if [ -n "$run" ]; then
+            echo "::notice title=macOS tests not repeated::A green pull request run tested this exact tree: $run"
+            echo "The macOS test jobs were skipped: a green pull request run already tested this exact tree. Run relied on: $run" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   test-core:
     needs: changes
-    # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
-    # job below counts that skip as passing, so `test` stays green on a docs-only PR.
+    # Skipped only when `changes` succeeded and printed code=false: documentation alone on a pull
+    # request, or on a push to main a tree a green pull request run already tested. The aggregate
+    # `test` job below counts that skip as passing.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     # Keep the fork guard and the MACOS_RUNNER off switch outside the Vision override.
     # See test-slow-banding for the rollout order.
@@ -54,9 +92,9 @@ jobs:
     timeout-minutes: 90
     # One Vision-heavy test step at a time on a self-hosted Mac (CHE-730): the mini's runners
     # ran this job and the test-slow jobs at once, and Vision under that load failed OCR reads in
-    # tests the diff never touched. The locked swift test step here and run-slow-suite.sh in the test-slow
-    # jobs run under scripts/vision-lock.sh, which takes the lock file that CHEAPSHOT_VISION_LOCK names
-    # in those steps' env (step level: the runner context is not allowed in job env). Empty on
+    # tests the diff never touched. The locked swift test step here, run-slow-suite.sh in the test-slow
+    # jobs and check-mask.sh in test-mask-e2e run under scripts/vision-lock.sh, which takes the lock
+    # file that CHEAPSHOT_VISION_LOCK names in those steps' env (step level: the runner context is not allowed in job env). Empty on
     # GitHub's hosted runners (one job per machine), so the lock does nothing there. Builds stay
     # outside the lock: this assumes the failures come from parallel Vision clients, not from the
     # machine's CPU (if flakes come back while builds overlap a locked step, lock the builds too).
@@ -119,6 +157,7 @@ jobs:
     # Measured on the mini (run 50401213932, #376): the Portable step took 18.7 minutes, 12.8 of them
     # CookieChainDifferentialTests; the build was warm. Fork PRs run this job on macos-latest with a
     # cold build, where the whole target has not been timed alone (the fuzz took 1551 s on Linux).
+    # Those figures are from before the fuzz loops ran on up to four cores (Tests/*/Sharded.swift).
     # 60, not test-core's 90: this job never waits for the Vision lock.
     timeout-minutes: 60
     steps:
@@ -146,30 +185,36 @@ jobs:
   # a suite is renamed or compiled out. Each floor is scripts/test-floors/slow/<Suite> (CHE-389), the
   # file ios-core.yml's ios-slow jobs read too. Skipped tests do not count: three of the mask
   # suite's tests skip unless CHEAPSHOT_LARGE_FUZZ=1. Raise a floor with its suite.
-  # test-core, test-portable and all three slow jobs use MACOS_RUNNER (a JSON label list) until the
-  # Vision pool is ready. GitHub queues jobs with unmatched labels. First add cheapshot-vision
-  # only to mini-cheapshot-1 through -3, then set the repository variable MACOS_VISION_RUNNER
+  # test-core, test-portable, test-mask-e2e and all three slow jobs use MACOS_RUNNER (a JSON
+  # label list) until the Vision pool is ready. GitHub queues jobs with unmatched labels. First add
+  # cheapshot-vision only to mini-cheapshot-1 through -3, then set the repository variable MACOS_VISION_RUNNER
   # to ["self-hosted","macOS","cheapshot-mini","cheapshot-vision"]. Runner 4 keeps its labels.
   # Clear the override before removing labels. Unset MACOS_RUNNER still selects macos-latest.
-  # test-core joined them once its mask end-to-end step moved to test-mask-e2e, which stays on
-  # macos-latest because headless Chrome needs a GUI session the mini's runners do not have.
+  # test-mask-e2e joined them once test-mask-render drew its page on Linux: headless Chrome needs a
+  # GUI session the mini's runners do not have.
   # The runs-on expression keeps pull requests from forks on macos-latest, but only while the
   # fork leaves it alone: a pull_request run uses the PR's own copy of this file, so a fork can
   # name any runner label (CHE-485). What keeps fork code off the mini is repo settings this file
   # cannot show: Actions approval for pull requests from outside contributors, which runners are
   # registered to the repo, and whether MACOS_RUNNER is set.
   # While the variable is set:
-  # - A green `test` ran every ci.yml macOS test but the mask end-to-end check on the mini's
-  #   macOS (27) only, so a regression that shows only on macos-latest's Vision or toolchain can
-  #   pass; test-mask-e2e, ios-core.yml and release.yml still run on GitHub's hosted Mac.
+  # - A green `test` ran every ci.yml macOS test on the mini's macOS (27) only, so a regression
+  #   that shows only on macos-latest's Vision or toolchain can pass; ios-core.yml and
+  #   release.yml still run on GitHub's hosted Mac.
   # - The mini's runners are persistent (not --ephemeral), share one OS user and run at the
   #   same time. A job from any branch in this repo can change a job running now on another
   #   runner (its _work checkout or build products), leave code that keeps running between jobs
   #   (the runner binaries, its .env and .path, ~/Library/LaunchAgents, shell rc files), and fill
   #   the SwiftPM caches later runs use, main included. The gate trusts everyone who can push a
   #   branch here, not only main.
+  # Give core, portable and slow-mask first use of the three self-hosted slots. test-mask-e2e
+  # asks for one a little later, after its render, and usually takes whichever frees first.
+  # Banding and large-page redaction would contend with core for one Vision
+  # lock. Queue those two after the short Ubuntu checks job, which usually
+  # finishes after changes. This is a head start, not an ordering guarantee.
+  # The explicit !cancelled() gate still runs them when checks fails.
   test-slow-banding:
-    needs: changes
+    needs: [changes, checks]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -210,7 +255,7 @@ jobs:
   # The large-page Redact.image test (PR #185): about 18 minutes on GitHub's runner Vision, which
   # pushed test-core toward its 60-minute limit.
   test-slow-redact:
-    needs: changes
+    needs: [changes, checks]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -228,27 +273,59 @@ jobs:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
         run: scripts/run-slow-suite.sh RedactLargePageTests
 
-  # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run on
-  # a universal binary built here (audit P1 #7: the script sat unrun, mode 644). Always GitHub's
-  # macos-latest, never MACOS_RUNNER: check-mask.sh renders its page in headless Chrome, and Chrome
-  # crashes on the mini's runners, which run as a LaunchDaemon with no GUI session. Chrome and jq
-  # ship on GitHub's macOS runner image; exiftool does not. Same docs-only gate as test-core; the
-  # `test` job below needs it.
-  test-mask-e2e:
+  # Draws the page test-mask-e2e masks, in headless Chrome. On Linux because Chrome crashes on the
+  # mini's runners, which run as a LaunchDaemon with no GUI session, and GitHub's hosted Macs can
+  # queue for a long time. Chrome and Liberation Mono, the page's Linux font, ship on the Ubuntu
+  # runner image. Same docs-only gate as test-core.
+  test-mask-render:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Render the page
+        run: scripts/render-mask-page.sh page.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mask-page
+          path: page.png
+          if-no-files-found: error
+          overwrite: true
+
+  # The only end-to-end proof of mask plus the plugin's Read hook plus the metadata strip, run on
+  # a universal binary built here (audit P1 #7: the script sat unrun, mode 644) and the page
+  # test-mask-render drew. Same docs-only gate, runner choice and fork guard as test-core. The gate
+  # does not look at the render job: if that failed, the download step fails this job, and `test`
+  # needs both.
+  test-mask-e2e:
+    needs: [changes, test-mask-render]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && vars.MACOS_RUNNER && (vars.MACOS_VISION_RUNNER || vars.MACOS_RUNNER) || '"macos-latest"') }}
+    # 60, as the test-slow jobs: the Vision lock wait is up to 40 of them.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mask-page
+          path: ${{ runner.temp }}/mask-page
+      # Outside the Vision lock, as in test-core (CHE-730).
       - name: Universal release build
         run: make build
-      - name: Install exiftool
+      # GitHub's macOS image has no exiftool. The mini already has one on the runners' PATH, and a
+      # job must not install anything there; check-mask.sh fails if it is missing.
+      - name: Install exiftool (hosted runner only)
+        if: ${{ runner.environment == 'github-hosted' }}
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install exiftool
-      - name: Mask end to end (render, mask, hook, metadata strip)
-        run: scripts/check-mask.sh ./cheapshot
+      - name: Mask end to end (mask, hook, metadata strip; Vision lock)
+        env:
+          CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
+        run: scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot "$RUNNER_TEMP/mask-page/page.png"
 
   # CheapshotPortable on Linux, on every pull request (off-mini plan, move 4). On Linux the manifest
   # declares only CheapshotPortable and CheapshotPortableTests (Package.swift: `!os(Windows) &&
@@ -290,12 +367,14 @@ jobs:
         run: scripts/check-redaction-tests.sh --parallel-log "$RUNNER_TEMP/swift-test.log"
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
-  # test-portable, test-mask-e2e and each test-slow job succeeded, or skipped on a docs-only pull request.
+  # test-portable, test-mask-render (Linux, draws the page for test-mask-e2e), test-mask-e2e and each
+  # test-slow job succeeded, or skipped on a docs-only pull request, or on a push to main whose tree
+  # a green pull request run already tested (`changes` above; the log names that run).
   # always() keeps it running when one of them fails or is cancelled, so it reports a failure
   # instead of a skip, which GitHub would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
   test:
-    needs: [changes, test-core, test-portable, test-mask-e2e, test-slow-banding, test-slow-mask, test-slow-redact]
+    needs: [changes, test-core, test-portable, test-mask-render, test-mask-e2e, test-slow-banding, test-slow-mask, test-slow-redact]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -307,6 +386,8 @@ jobs:
         run: scripts/ci-test-gate.sh
 
   checks:
+    # Two slow suites wait for this job to finish, even on failure.
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -55,7 +55,9 @@ enum PromptPixels {
 
     // MARK: prompt-pixels
 
-    static func run(cwd: String?, tool: String, session: String?, io: CLIIO,
+    /// `switchedOff`: a person ran `cheapshot redaction off`, so each copy has nothing painted; it is
+    /// still a re-encoded PNG with no metadata, and the Read hook still opens it once, by its ticket.
+    static func run(cwd: String?, tool: String, session: String?, switchedOff: Bool = false, io: CLIIO,
                     deps: Dependencies = Dependencies()) -> Int32 {
         let start = Date()
         let deadline = start.addingTimeInterval(deps.budget)
@@ -70,12 +72,17 @@ enum PromptPixels {
         // notice and each ticket. nil with a stub masker or a clean rules file.
         var mark: RulesMark? = nil
         if !selected.isEmpty {
-            // Cold Vision is the slow part (plan, decision row 3), so it is loaded first, inside
-            // the same budget. A failed warm-up does not stop the run: each mask then fails or
-            // succeeds on its own. A warm-up still running at the deadline means Vision is stuck.
-            let warmed = runBefore(deadline) { Result { try deps.warm() } }
-            if warmed == nil { timedOut = true }
-            if masker == nil { (masker, mark) = realMasker(io) }
+            if switchedOff {
+                // Nothing is read, so Vision is not loaded.
+                masker = unpaintedCopy
+            } else {
+                // Cold Vision is the slow part (plan, decision row 3), so it is loaded first, inside
+                // the same budget. A failed warm-up does not stop the run: each mask then fails or
+                // succeeds on its own. A warm-up still running at the deadline means Vision is stuck.
+                let warmed = runBefore(deadline) { Result { try deps.warm() } }
+                if warmed == nil { timedOut = true }
+                if masker == nil { (masker, mark) = realMasker(io) }
+            }
         }
 
         var outcomes: [Outcome] = []
@@ -104,12 +111,25 @@ enum PromptPixels {
                                             checkTimedOut: f.checkTimedOut))
                 case .success(let png):
                     outcomes.append(keep(png, for: candidate.path, session: session, rulesIgnoredKeys: mark?.ignoredKeys.count,
-                                         store: store, io: io))
+                                         raw: switchedOff, store: store, io: io))
                 }
             }
         }
-        let text = Text(mode: request.mode, tool: tool, pastedOnly: request.pastedOnly, outcomes: outcomes, rulesMark: mark)
-        return emit(mode: request.mode, skip: nil, outcomes: outcomes, context: text.context, notice: text.notice, io: io)
+        let text = Text(mode: request.mode, tool: tool, pastedOnly: request.pastedOnly, outcomes: outcomes, rulesMark: mark,
+                        switchedOff: switchedOff)
+        return emit(mode: request.mode, skip: nil, outcomes: outcomes, context: text.context, notice: text.notice,
+                    switchedOff: switchedOff, io: io)
+    }
+
+    /// The copy `#pixels` makes while redaction is switched off: the same file checks as a mask,
+    /// then the pixels as they are, with no metadata.
+    static func unpaintedCopy(_ path: String) -> Result<Data, CLI.MaskFailure> {
+        switch CLI.loadForMask(path: path) {
+        case .failure(let f): return .failure(f)
+        case .success(let image):
+            do { return .success(try Masker.unmaskedPNG(image)) }
+            catch { return .failure(CLI.MaskFailure(message: "cannot encode the copy: \(error)")) }
+        }
     }
 
     /// The folder relative prompt paths join: `--cwd` when given, resolved against the process's
@@ -171,13 +191,13 @@ enum PromptPixels {
     /// Writes the copy where `cheapshot mask` writes one, then its ticket. No ticket means no copy:
     /// a copy is removed when its ticket cannot be written, since nothing could open it.
     static func keep(_ png: Data, for path: String, session: String?, rulesIgnoredKeys: Int? = nil,
-                     store: PixelsTicketStore, io: CLIIO) -> Outcome {
-        let dest = CLI.defaultMaskURL(for: path, io)
+                     raw: Bool = false, store: PixelsTicketStore, io: CLIIO) -> Outcome {
+        let dest = CLI.defaultMaskURL(for: path, tag: raw ? "unredacted" : "masked", io)
         if case .failure(let f) = CLI.writeMaskedCopy({ png }, to: dest, explicitOut: false) {
             io.err("cheapshot: prompt-pixels: no masked copy of \(path): \(f.message)\n")
             return Outcome(source: path, masked: nil, status: .failed)
         }
-        do { try store.write(original: path, copy: dest.path, session: session, rulesIgnoredKeys: rulesIgnoredKeys) }
+        do { try store.write(original: path, copy: dest.path, session: session, rulesIgnoredKeys: rulesIgnoredKeys, raw: raw) }
         catch {
             try? FileManager.default.removeItem(at: dest)
             io.err("cheapshot: prompt-pixels: no ticket for the masked copy of \(path): \(describe(error))\n")
@@ -210,7 +230,7 @@ enum PromptPixels {
 
     /// The one JSON object, on one line: keys sorted, slashes unescaped so a path reads as typed.
     static func emit(mode: PixelsMode, skip: PixelsSkipReason?, outcomes: [Outcome], context: String,
-                     notice: String, io: CLIIO) -> Int32 {
+                     notice: String, switchedOff: Bool = false, io: CLIIO) -> Int32 {
         var object: [String: Any] = [
             "mode": mode.rawValue,
             "images": outcomes.map { o -> [String: Any] in
@@ -219,6 +239,7 @@ enum PromptPixels {
             "context": context,
             "notice": notice,
         ]
+        if switchedOff { object["redaction_switch"] = "off" }
         if let skip = skip { object["skip"] = skip == .off ? "off" : "command_prompt" }
         do {
             let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -238,7 +259,8 @@ enum PromptPixels {
         var context = ""
         var notice = ""
 
-        init(mode: PixelsMode, tool: String, pastedOnly: Bool, outcomes: [Outcome], rulesMark: RulesMark? = nil) {
+        init(mode: PixelsMode, tool: String, pastedOnly: Bool, outcomes: [Outcome], rulesMark: RulesMark? = nil,
+             switchedOff: Bool = false) {
             var model: [String] = [], person: [String] = []
             if pastedOnly {
                 model.append("#pixels does nothing for a pasted image: it already reached you as pixels.")
@@ -249,8 +271,12 @@ enum PromptPixels {
             }
             let maskedCount = outcomes.filter { $0.status == .masked }.count
             if !outcomes.isEmpty {
-                let painted = maskedCount > 0 ? " Lines with secrets or low-confidence text are painted black." : ""
-                person.append("cheapshot #pixels: masked \(maskedCount) of \(outcomes.count) file(s).\(painted)")
+                if switchedOff {
+                    person.append("cheapshot #pixels: copied \(maskedCount) of \(outcomes.count) file(s). Redaction is OFF, so nothing is hidden in them. To turn it on: cheapshot redaction on")
+                } else {
+                    let painted = maskedCount > 0 ? " Lines with secrets or low-confidence text are painted black." : ""
+                    person.append("cheapshot #pixels: masked \(maskedCount) of \(outcomes.count) file(s).\(painted)")
+                }
             }
             // CHE-821: the person only. The keys are escaped to ASCII (RulesMark), so the line
             // cannot be split; the model's context says nothing about the rules file.
@@ -260,6 +286,8 @@ enum PromptPixels {
             for o in outcomes {
                 let path = o.source ?? ""
                 switch o.status {
+                case .masked where switchedOff:
+                    model.append("Copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.")
                 case .masked:
                     model.append("Masked copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.")
                 case .failed:
@@ -287,7 +315,8 @@ enum PromptPixels {
                     person.append("cheapshot #pixels: \(path) is a PDF; PDFs are never masked, so the model gets its text.")
                 }
             }
-            if mode == .raw {
+            // Skipped with redaction switched off: the copy already hides nothing.
+            if mode == .raw, !switchedOff {
                 // Nothing raw is granted here: raw pixels still need a person at a terminal.
                 let originals = outcomes.filter { [.masked, .failed, .timeout].contains($0.status) }.compactMap(\.source)
                 if !originals.isEmpty {
@@ -324,6 +353,12 @@ enum PromptPixels {
             io.err("cheapshot: mask --redeem: refused: \(describe(error))\n")
             return 1
         }
+        // A copy with nothing painted opens only while redaction is still off. On, or a state that
+        // cannot be verified, refuses it: no path is printed, and the ticket is used up.
+        if ticket.raw == true, RedactionSwitch.state(environment: io.environment, home: io.home).offSince == nil {
+            io.err("cheapshot: mask --redeem: refused: this copy was made while redaction was off, and redaction is on\n")
+            return 1
+        }
         io.out(ticket.copyPath + "\n")
         // CHE-916: the hash the ticket was written with, which the redeem just checked the copy
         // against. The Read hook compares its own private copy with this, so a copy swapped
@@ -333,9 +368,17 @@ enum PromptPixels {
         // line, as a read run's line does (RulesMark.stamp). A count only, never the keys.
         var entry = LedgerEntry.passthrough(reason: "masked")
         if let n = ticket.rulesIgnoredKeys, n > 0 { entry.rulesIgnoredKeys = n }
+        if ticket.raw == true {
+            entry.raw = true
+            // On stderr: plugin 0.3.2 and older read every stdout line after the first as the hash.
+            io.err(unpaintedLine)
+        }
         CLI.record(entry, opts, io)
         return 0
     }
+
+    /// What a redeem prints on stderr for a copy with nothing painted. The Read hook looks for it.
+    static let unpaintedLine = "cheapshot: mask --redeem: nothing is hidden in this copy: redaction was OFF when it was made\n"
 
     /// A short reason for a ticket error, for one stderr line. Names no path.
     static func describe(_ error: Error) -> String {

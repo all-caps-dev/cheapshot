@@ -1,6 +1,5 @@
 import XCTest
 import CoreGraphics
-import CoreText
 import PDFKit
 @testable import CheapshotCore
 
@@ -10,62 +9,7 @@ import PDFKit
 /// `PDFLayerBoxes.swift:40` fail, so the text layer is never read at all: `layerLines == 0` and no
 /// boxes. Only PDFKit's text layer is used here, no OCR. The fake key and its rule come from
 /// `PDFLayerBoxesTests`, so both files pin the same fixture.
-final class PDFLayerBoxesGuardTests: XCTestCase {
-    var tmp: URL!
-    /// Documents are kept alive for the test, as in `PDFLayerBoxesTests`.
-    var docs: [PDFDocument] = []
-
-    override func setUpWithError() throws {
-        tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("layer-guard-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-    }
-    override func tearDownWithError() throws {
-        docs = []
-        try? FileManager.default.removeItem(at: tmp)
-    }
-
-    func page(of url: URL) throws -> PDFPage {
-        let doc = try XCTUnwrap(PDFDocument(url: url))
-        docs.append(doc)
-        return try XCTUnwrap(doc.page(at: 0))
-    }
-
-    struct Line {
-        var text: String
-        var x: CGFloat
-        var y: CGFloat
-        var size: CGFloat
-        var grey: CGFloat
-    }
-
-    /// A real PDF with a real text layer, drawn with CoreText so PDFKit can read it back. The
-    /// crop box and `/Rotate` are set through PDFKit and written out (a copy of
-    /// `PDFLayerBoxesTests.makePDF`, which is an instance method on that class).
-    func makePDF(_ lines: [Line], media: CGRect = CGRect(x: 0, y: 0, width: 612, height: 792),
-                 crop: CGRect? = nil, rotation: Int = 0, name: String) throws -> URL {
-        let source = tmp.appendingPathComponent("source-" + name)
-        var box = media
-        let ctx = try XCTUnwrap(CGContext(source as CFURL, mediaBox: &box, nil))
-        ctx.beginPDFPage(nil)
-        for line in lines {
-            let font = CTFontCreateWithName("Helvetica" as CFString, line.size, nil)
-            let attr = NSAttributedString(string: line.text,
-                                          attributes: [kCTFontAttributeName as NSAttributedString.Key: font])
-            ctx.setFillColor(CGColor(gray: line.grey, alpha: 1))
-            ctx.textPosition = CGPoint(x: line.x, y: line.y)
-            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
-        }
-        ctx.endPDFPage()
-        ctx.closePDF()
-        let doc = try XCTUnwrap(PDFDocument(url: source))
-        let page = try XCTUnwrap(doc.page(at: 0))
-        if let crop { page.setBounds(crop, for: .cropBox) }
-        page.rotation = rotation
-        let out = tmp.appendingPathComponent(name)
-        XCTAssertTrue(doc.write(to: out))
-        return out
-    }
-
+final class PDFLayerBoxesGuardTests: PDFLayerFixture {
     /// The one line that holds the key, and one that does not: the same pair of fixtures for every
     /// guard, so each test shows both sides of the backstop in `PDFLayerBoxes.flagged`.
     static let keyLine = Line(text: "api key: " + PDFLayerBoxesTests.key, x: 72, y: 704, size: 12, grey: 0)

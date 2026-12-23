@@ -1,0 +1,9 @@
+[PRIVATE_KEY]
+[PRIVATE_KEY]
+[PRIVATE_KEY]
+[PRIVATE_KEY]
+-----END RSA PRIVATE KEY-----
+/usr/local/Cellar/python/3/Frameworks/Python/Versions/Current/lib
+-----BEGIN PUBLIC KEY-----
+/usr/local/lib
+-----END PUBLIC KEY-----

@@ -47,6 +47,13 @@
 #   PDF file by extension (png, jpg, jpeg, heic, heif, gif, tif, tiff, webp, bmp, pdf, any case),
 #   such as "read ~/Desktop/shot.png": that Read would start at once, and a warm-up racing it
 #   would slow it (PR #109 review). Matched on the raw JSON, so jq is not needed.
+# - A warm-up that ends well leaves an empty file "ready.<inode>-<size>-<macOS build>" beside the
+#   stamp (`ready_name`). macOS compiles Vision's models once per code signature and again after a
+#   macOS update, about 25 to 32 s, longer than a read gets. Without that file the Read hook runs this
+#   script itself (argument "first") and waits for it, so the first image after an install or
+#   a macOS update gets read. An upgrade changes the name too; its warm-up is short when macOS has
+#   kept the models. "first" shares the throttle and both switches. A "first" that fails leaves
+#   "tried.<same name>", so later Reads do not wait for it again; the next good warm-up removes it.
 # - CHEAPSHOT_NO_WARM=1 turns the warm-up off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook
 #   steps aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no
 #   warm-up. On a prompt either switch makes the hook do nothing at all.
@@ -126,6 +133,11 @@ if [ "${1:-}" = session ] && command -v jq >/dev/null 2>&1; then
 fi
 [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
 [ "${CHEAPSHOT_NO_WARM:-0}" = "1" ] && exit 0
+# The ready file's name for this binary and this macOS. cheapshot-read.sh has the same function.
+ready_name() {
+  set -- $(ls -Lldin -- "$(command -v cheapshot)" 2>/dev/null)
+  [ "$#" -ge 6 ] && printf 'ready.%s-%s-%s' "$1" "$6" "$(sw_vers -buildVersion 2>/dev/null)"
+}
 stamp="$dir/warm.stamp"
 now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null)
@@ -151,9 +163,10 @@ esac
     cd "$1" || exit 0
     { printf "%s %s\n" "$$" "$3" > "$1/warm.pid"; } 2>/dev/null
     t0=$(date +%s)
+    ready=0
     cheapshot warm; rc=$?
     case $rc in
-      0) ;;
+      0) ready=1 ;;
       3)
         # CHE-364: a cold start often fails once then passes, so retry once after $5 s
         # (retry_pause), but only when the first try took under $4 s (retry_under); see the header.
@@ -165,9 +178,14 @@ esac
         fi
         # Remove the stamp only while it still holds the epoch this run wrote: a run that went long
         # may see a later prompt start its own warm-up and rewrite it, and that one is not ours.
-        [ "$rc" = 0 ] || { [ "$(cat "$1/warm.stamp" 2>/dev/null)" = "$3" ] && rm -f "$1/warm.stamp"; } ;;
-      *) cheapshot --json --no-ledger "$2" || rm -f "$1/warm.stamp" ;;
+        [ "$rc" = 0 ] && ready=1 || { [ "$(cat "$1/warm.stamp" 2>/dev/null)" = "$3" ] && rm -f "$1/warm.stamp"; } ;;
+      *) cheapshot --json --no-ledger "$2" && ready=1 || rm -f "$1/warm.stamp" ;;
     esac
+    # Before warm.pid goes, so a Read waiting on that pid finds the ready file.
+    if [ -n "$6" ]; then
+      if [ "$ready" = 1 ]; then rm -f "$1"/ready.* "$1"/tried.*; : > "$1/$6"
+      elif [ "$7" = first ]; then : > "$1/tried.${6#ready.}"; fi
+    fi
     [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"
-  ' sh "$dir" "$png" "$now" "$retry_under" "$retry_pause" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+  ' sh "$dir" "$png" "$now" "$retry_under" "$retry_pause" "$(ready_name)" "${1:-}" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 exit 0
