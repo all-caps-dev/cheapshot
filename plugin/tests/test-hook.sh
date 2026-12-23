@@ -35,6 +35,9 @@ stamp_pixels() {
 # The cases below write the allow file by hand. input() and run_hook() seal it as cheapshot would,
 # before the hook has read its stdin; NO_SEAL=1 leaves it as written.
 seal_dir="$here"; . "$here/seal.sh"
+# A fresh TMPDIR has no ready file, so every case would start a warm-up. Only the first-read cases
+# below want that; they set this to 0.
+export CHEAPSHOT_NO_WARM=1
 input() {
   [ "${NO_SEAL:-0}" = 1 ] || seal "$G/allow"
   # $1 file_path, $2 optional pages, $3 optional session id
@@ -2889,6 +2892,81 @@ t0=$(date +%s); o=$(input /tmp/slow.png | FAKE_SLEEP=12 CHEAPSHOT_TEST_HOOK_BUDG
 cap=$((wbudget + 3))
 slow_image "warm wait then slow png" /tmp/slow.png
 kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+
+# The first read after an install: macOS has not compiled Vision's models for this binary yet. The
+# stub's `warm` takes WARM_S seconds, and any read before it has finished hangs, as a cold read does.
+mkdir "$ROOT/cold-bin"
+cat > "$ROOT/cold-bin/cheapshot" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = warm ]; then
+  echo warm >> "\$FAKE_LOG"; sleep "\$WARM_S"
+  [ "\${WARM_RC:-0}" = 0 ] || exit "\$WARM_RC"
+  : > "\$TMPDIR/compiled"; exit 0
+fi
+[ -f "\$TMPDIR/compiled" ] && [ "\${READ_HANGS:-0}" = 0 ] || sleep 60
+exec "$fake/cheapshot" "\$@"
+EOF
+chmod +x "$ROOT/cold-bin/cheapshot"
+first_hook() { # $1 the warm-up's seconds, $2 the test budget
+  t0=$(date +%s)
+  o=$(input /tmp/shot.png | PATH="$ROOT/cold-bin:$PATH" WARM_S=$1 CHEAPSHOT_NO_WARM=0 CHEAPSHOT_TEST_HOOK_BUDGET=$2 ${HOOK_SH:-sh} "$hook" 2>/dev/null)
+  el=$(($(date +%s) - t0))
+}
+# The warm-up outlasts the whole ordinary budget (6 s), and the read still comes back as text.
+fresh
+first_hook 7 6
+read_done "first read: waits for the one-time setup (${el}s)"
+# The next read starts no second warm-up.
+first_hook 7 6
+read_done "first read: the next one"
+[ "$el" -le 2 ] && [ "$(grep -cx warm "$FAKE_LOG")" = 1 ] && pass "first read: set up once (${el}s)" || fail "first read: the next one took ${el}s, $(grep -cx warm "$FAKE_LOG") warm-ups"
+# A setup that outlasts the longer wait: denied in time, with a message that says to ask again.
+fresh
+first_hook 30 3
+denied "first read: setup still running"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*"NOT sent"*) pass "first read: says it is getting ready (${el}s)";; *) fail "first read: message: $o";; esac
+[ "$el" -le 17 ] && pass "first read: ends inside its limit (${el}s)" || fail "first read: took ${el}s"
+# Strict mode says the same.
+fresh
+export CHEAPSHOT_STRICT=1; first_hook 30 3; unset CHEAPSHOT_STRICT
+denied "first read, strict: setup still running"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*"NOT sent"*) pass "first read, strict: says it is getting ready";; *) fail "first read, strict: message: $o";; esac
+# The setup has finished and the read itself is slow: the ordinary timeout message.
+fresh
+export READ_HANGS=1; first_hook 1 3; unset READ_HANGS
+denied "first read: slow read after the setup"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: a slow read is called setup";; *"cheapshot allow"*) pass "first read: a slow read gets the ordinary message";; *) fail "first read: slow read message: $o";; esac
+# A warm-up that fails is waited for once. The next read starts none and gets the ordinary message.
+fresh
+export WARM_RC=3; first_hook 1 3
+denied "first read: the setup failed"
+n=$(grep -cx warm "$FAKE_LOG"); first_hook 1 3; unset WARM_RC
+denied "first read: after a failed setup"
+[ "$(grep -cx warm "$FAKE_LOG")" = "$n" ] && pass "first read: a failed setup is not run again (${el}s)" || fail "first read: a failed setup ran again"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: a failed setup is still called setup";; *"cheapshot allow"*) pass "first read: after a failed setup, the ordinary message";; *) fail "first read: failed setup message: $o";; esac
+# A PDF never waits for the setup: its time is for its pages.
+fresh
+: > "$TMPDIR/compiled"; t0=$(date +%s)
+input /tmp/shot.pdf | PATH="$ROOT/cold-bin:$PATH" WARM_S=7 CHEAPSHOT_NO_WARM=0 ${HOOK_SH:-sh} "$hook" >/dev/null 2>&1
+el=$(($(date +%s) - t0))
+[ "$el" -le 3 ] && ! grep -qx warm "$FAKE_LOG" && pass "first read: a PDF does not wait for the setup (${el}s)" || fail "first read: a PDF waited for the setup (${el}s)"
+# A FIFO at warm.stamp blocks the warm-up launcher. The hook must not hang on it: past Claude
+# Code's hook timeout an older version sends the file raw.
+fresh
+mkdir -p -m 700 "$TMPDIR/cheapshot-$(id -u)"; mkfifo "$TMPDIR/cheapshot-$(id -u)/warm.stamp"
+: > "$TMPDIR/compiled"
+input /tmp/shot.png | PATH="$ROOT/cold-bin:$PATH" WARM_S=1 CHEAPSHOT_NO_WARM=0 ${HOOK_SH:-sh} "$hook" >"$TMPDIR/bg.out" 2>/dev/null & bg=$!
+i=0; while kill -0 "$bg" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
+if kill -0 "$bg" 2>/dev/null; then
+  fail "first read: a FIFO at warm.stamp held the hook"; sh -c ': 1<>"$1"' _ "$TMPDIR/cheapshot-$(id -u)/warm.stamp"
+  # The launcher blocks again when it opens the FIFO to write, so end it before the hook.
+  sleep 1; pkill -P "$bg"; kill "$bg" 2>/dev/null
+else pass "first read: a FIFO at warm.stamp does not hold the hook (${i}s)"; fi
+wait "$bg" 2>/dev/null
+o=$(cat "$TMPDIR/bg.out"); read_done "first read: FIFO at warm.stamp"
+# At full size the longest first read has to end before Claude Code's own hook timeout.
+b=$(sed -n 's/^budget=//p' "$hook"); lim=$(jq '.hooks.PreToolUse[0].hooks[0].timeout' "$here/../hooks/hooks.json")
+[ $((b * 3 + 5)) -lt $((lim - 10)) ] && pass "first read: $((b * 3 + 5)) s at most, under the $lim s hook timeout" || fail "first read: $((b * 3 + 5)) s against a $lim s hook timeout"
 
 # CHEAPSHOT_READ_BUDGET (CHE-287 follow-up) raises the binary's read budget past the hook's 30 s
 # watchdog, which would fail open, so the hook must never pass it on: the binary sees it unset.

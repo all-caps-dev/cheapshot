@@ -525,6 +525,30 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     return `${dir.slice(0, dir.lastIndexOf('/'))}/${LOCK_NAME}`
   }
 
+  /**
+   * The empty file that says `cheapshot warm` finished for this binary (inode and size) on this
+   * macOS build, beside the lock. Undefined when either cannot be told: then the paste goes ahead
+   * as if it were there.
+   */
+  async function readyPath(bin: string, dir: string): Promise<string | undefined> {
+    const of = async (argv: string[]) => {
+      const r = await deps.run(argv).catch(() => undefined)
+      const word = r?.exitCode === 0 ? r.stdout.trim() : ''
+      return /^[A-Za-z0-9-]+$/.test(word) ? word : undefined
+    }
+    const file = await of(['/usr/bin/stat', '-L', '-f', '%i-%z', bin])
+    const os = await of(['/usr/bin/sw_vers', '-buildVersion'])
+    return file && os ? `${dir.slice(0, dir.lastIndexOf('/'))}/cheapshot-paste-ready.${file}-${os}` : undefined
+  }
+
+  async function isReady(path: string | undefined): Promise<boolean> {
+    return path === undefined || (await deps.run(['/bin/test', '-f', path]).catch(() => undefined))?.exitCode === 0
+  }
+
+  async function markReady(path: string | undefined): Promise<void> {
+    if (path) await deps.run(['/usr/bin/install', '-m', '600', '/dev/null', path]).catch(() => undefined)
+  }
+
   async function makeTempDir(): Promise<string> {
     const made = await deps.run(['/usr/bin/mktemp', '-d', '-t', 'cheapshot-paste'])
     const dir = made.stdout.trim()
@@ -692,7 +716,7 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     return w && h ? { width: Number(w), height: Number(h) } : undefined
   }
 
-  return { findBinary, firstNoteDue, isConfined, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes }
+  return { findBinary, firstNoteDue, isConfined, isReady, isT3File, isUnlocked, lockPath, makeTempDir, markReady, readLevel, readNotice, readyPath, removeTempDir, sipsSize, unlock, writeBytes }
 }
 
 // ---------- Levels 00 to 04 ----------
@@ -1131,21 +1155,26 @@ export function layoutBlock(
   return out.join('\n')
 }
 
-/** How long the warm-up run may take: a cold Vision load measured 25 to 36 s alone. */
-export const WARM_UP_TIMEOUT_MS = 60_000
+/** How long the warm-up run may take: `cheapshot warm` stops itself at 60 s, plus 2 s to cancel. */
+export const WARM_UP_TIMEOUT_MS = 70_000
 
 /**
- * A blank 64x32 white PNG (1-bit grayscale, IHDR, IDAT and IEND only, no text or date
- * chunks): enough for Vision to load its text model.
+ * How long the first paste after an install or a macOS update waits for `cheapshot warm`. macOS
+ * compiles Vision's models once per code signature, about 25 to 32 s, longer than the 25 s a read
+ * gets.
+ * `cheapshot warm` has 60 s and reads only its built-in image. Every other paste keeps CUTOFF_MS.
  */
-export const WARM_UP_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgAQAAAACK5kMpAAAAEElEQVR42mP4DwUMowxsDAB5gf8BCzqC0wAAAABJRU5ErkJggg=='
+export const FIRST_WAIT_MS = 75_000
+/** A warm-up that exits 3 sooner than this is tried once more (`retry_under` in cheapshot-warm.sh). */
+const WARM_RETRY_UNDER_MS = 20_000
+
+/** The status line and toast during that wait. */
+export const GETTING_READY = 'cheapshot: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...'
 
 /**
- * Runs cheapshot once over a blank image so macOS Vision has its model
- * loaded before the first paste (a cold first run takes ~13 s). Meant to be
- * started and not awaited at session start. Never rejects: resolves 'warm',
- * or the reason it could not warm. `--no-ledger` keeps it out of the ledger.
+ * Runs `cheapshot warm` (its own built-in image, no ledger line) so macOS Vision has its
+ * models loaded before the first paste. Meant to be started and not awaited at session start.
+ * Never rejects: resolves 'warm', or the reason it could not warm.
  */
 export async function warmUp(deps: Pick<Deps, 'run' | 'getHome'>): Promise<string> {
   const t = tools(deps)
@@ -1153,16 +1182,16 @@ export async function warmUp(deps: Pick<Deps, 'run' | 'getHome'>): Promise<strin
   try {
     const bin = await t.findBinary()
     dir = await t.makeTempDir()
-    const file = `${dir}/warm-up.png`
-    await t.writeBytes(file, WARM_UP_PNG_B64)
     // -t 0: when another cheapshot holds the lock it is loading the same
     // models, so this warm-up is not needed and gets out of the way.
     const ran = await deps.run(
-      [LOCKF, '-k', '-s', '-t', '0', t.lockPath(dir), bin, '--json', '--no-ledger', file],
+      [LOCKF, '-k', '-s', '-t', '0', t.lockPath(dir), bin, 'warm'],
       { timeoutMs: WARM_UP_TIMEOUT_MS },
     )
     if (ran.exitCode === EX_TEMPFAIL) return 'skipped: another cheapshot run is warming it'
-    return ran.exitCode === 0 ? 'warm' : `cheapshot exited ${ran.exitCode}`
+    if (ran.exitCode !== 0) return `cheapshot exited ${ran.exitCode}`
+    await t.markReady(await t.readyPath(bin, dir))
+    return 'warm'
   } catch (err) {
     return short(err)
   } finally {
@@ -1227,7 +1256,7 @@ export function hasNoBox(e: PromptSubmitInput): boolean {
 }
 
 export function createHandler(deps: Deps) {
-  const { findBinary, firstNoteDue, isConfined, isT3File, isUnlocked, lockPath, makeTempDir, readLevel, readNotice, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
+  const { findBinary, firstNoteDue, isConfined, isReady, isT3File, isUnlocked, lockPath, makeTempDir, markReady, readLevel, readNotice, readyPath, removeTempDir, sipsSize, unlock, writeBytes } = tools(deps)
 
   /** Reads every slice of one attachment and joins the base64. */
   async function readAll(id: string): Promise<{ base64: string; mediaType: string }> {
@@ -1317,6 +1346,34 @@ export function createHandler(deps: Deps) {
   }
 
   /**
+   * The first paste after an install or a macOS update (FIRST_WAIT_MS): run
+   * `cheapshot warm` under the lock, wait for it, and say so. A warm-up already running holds the
+   * lock, so this waits for it too. Past the wait it throws Pending, like a cut-off read, and the
+   * warm-up goes on in the background. A quick exit 3 (a cold start often fails once, then passes)
+   * is tried once more at once, inside the same wait. One that
+   * fails is not marked, and the read goes ahead on its usual limits.
+   */
+  async function getReady(bin: string, dir: string, n: number): Promise<void> {
+    const ready = await readyPath(bin, dir)
+    if (await isReady(ready)) return
+    status(GETTING_READY)
+    toast(GETTING_READY)
+    const now = deps.now ?? Date.now
+    const t0 = now()
+    const warm = (waitMs: number) => deps
+      .run(detachedArgv(dir, lockPath(dir), [bin, 'warm'], waitMs), { timeoutMs: waitMs + 10_000 })
+      .catch(() => undefined)
+    let ran = await warm(FIRST_WAIT_MS)
+    const took = now() - t0
+    if (ran?.exitCode === 3 && took >= 0 && took < WARM_RETRY_UNDER_MS) ran = await warm(FIRST_WAIT_MS - took)
+    if (ran?.exitCode === PENDING_EXIT && ran.stderr.includes(PENDING_MARK)) {
+      throw new Pending('cheapshot is still getting ready')
+    }
+    if (ran?.exitCode === 0) await markReady(ready)
+    status(readingStatus(n))
+  }
+
+  /**
    * Runs cheapshot over every image at once and returns one result per image.
    * Every image with line boxes gets a layout block. An image is read from the
    * engine (`id`, copied into the private temp folder) or, for T3's path-only
@@ -1348,6 +1405,7 @@ export function createHandler(deps: Deps) {
 
       let results: CheapshotResult[]
       try {
+        await getReady(bin, dir, images.length)
         results = await runCheapshot(bin, dir, files)
       } catch (err) {
         if (err instanceof Pending) {
