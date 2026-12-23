@@ -26,11 +26,12 @@
 # that does not look like a screenshot only when its empty first pass took 3 s or more (CHE-34)
 # or the fast probe found text the pass missed (a thin read), so a photo or JPEG scan whose text
 # Vision drops on a faster pass that the probe misses too reads as "empty", retried false,
-# screenshot_like false, and passes as pixels in every mode. A broken rules file named by $CHEAPSHOT_RULES
-# denies in both modes: passing the pixels would skip the built-in redaction as well as the
-# custom rules. The same holds when the hook has no temp file to read the binary's error from
-# and CHEAPSHOT_RULES is set: any failed read is then denied (CHE-134). (A broken default
-# rules.json never gets here: the binary warns and keeps its built-in rules.)
+# screenshot_like false, and passes as pixels in every mode. A broken rules file, the one
+# $CHEAPSHOT_RULES names or the default rules.json, denies in both modes: passing the pixels
+# would skip the built-in redaction as well as the custom rules. cs_read sees the binary's error
+# itself (exit 123), so this holds with no temp file too. With no temp file and CHEAPSHOT_RULES
+# set, any failed read is denied as well (CHE-134). (An older binary only warns about a broken
+# default rules.json and keeps its built-in rules, so its read does not fail.)
 #
 # A read that does not finish in time (CHE-144) is never passed through: Claude Code kills a hook
 # at the 120 s timeout in hooks.json and, before 2.1.295 (which honours hooks.json's
@@ -607,7 +608,7 @@ ask() {
 # budget (deadline, above) is spent. POSIX sh, no timeout(1) (macOS has none): the command runs in
 # the background and a watchdog polls it once a second. Exit 124 means the budget ran out, before
 # the start or during the run (the watchdog fired); otherwise the command's own exit status, with
-# its own 124 or 125 read as 1. stdout and stderr are the command's, so a caller's capture
+# its own 123, 124 or 125 read as 1. stdout and stderr are the command's, so a caller's capture
 # ($(...), 2>file, or the fd 3 swap with no temp file) is
 # unchanged; the watchdog has its streams on /dev/null so it never holds a capture open.
 
@@ -670,9 +671,10 @@ bounded() {
   wait "$b_dog" 2>/dev/null
   b_fired=$?
   [ "$b_fired" = 3 ] && return 124
-  # The command's own 124 or 125 is a plain failure: only the watchdog (124) and a matched
-  # timeout line (125, in cs_read) mean "out of time".
-  case "$b_rc" in 124|125) b_rc=1 ;; esac
+  # The command's own 123, 124 or 125 is a plain failure: only the watchdog (124) and a matched
+  # timeout line (125, in cs_read) mean "out of time", and only a matched rules line (123, in
+  # cs_read) means "could not load its rules".
+  case "$b_rc" in 123|124|125) b_rc=1 ;; esac
   return "$b_rc"
 }
 
@@ -946,18 +948,26 @@ err_detail() {
 
 # A failure: deny for an image in every mode (NOV-160), and in strict mode for a PDF too;
 # otherwise ask before sending the PDF. A rules file error denies in every mode,
-# since the pixels would also skip the built-in redaction. With no temp file the binary's stderr
-# is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
+# since the pixels would also skip the built-in redaction: failed() finds it in the temp file, and
+# cs_read's exit 123 (rules_seen) says so when there is none. With no temp file the rest of the
+# binary's stderr is unseen, so a failed PDF read with CHEAPSHOT_RULES set is denied too (CHE-134). A pages range
 # past the PDF's end is denied in every mode, and so is any failed read with pages when its error
 # is unseen (CHE-822). The range line's form is pinned by
 # Tests/CheapshotCLITests/PagesPastEndStderrTests.swift: change the sed below and that test together.
 # A pages read whose error is PDFSource's "<path> has no pages" is denied in every mode too
 # (CHE-835). It is a guard only: current macOS refuses a zero-page PDF at open ("cannot open PDF",
 # Tests/CheapshotCoreTests/PDFPageRangeEdgeTests.swift), which prompts in default mode.
+# The lines the binary prints when it cannot load its rules, from the file CHEAPSHOT_RULES names
+# or the default rules.json next to the ledger. The same pattern as the `if` in failed(), which
+# Tests/CheapshotPortableTests/RuleFileErrorTextTests.swift pins: change all three together.
+rules_re='^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)'
+rules_seen=0
 failed() {
-  if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
+  if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null || [ "$rules_seen" = 1 ]; then
+    # The line that says why, never a warning printed before it. With no temp file there is none.
+    f_rl=$(/usr/bin/grep -E -m1 "$rules_re" "$errf" 2>/dev/null | cut -c12-200)
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken ($(/usr/bin/grep -m1 '^cheapshot: ' "$errf" | cut -c12-200)). Denied the Read of $path; fix the file or unset CHEAPSHOT_RULES."
+         "cheapshot: a rules file is broken${f_rl:+ ($f_rl)}. Denied the Read of $path. Run cheapshot --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
        && /usr/bin/grep -q '^cheapshot: .* has no pages$' "$errf" 2>/dev/null; then
     # CHE-835: PDFSource.openChecked checks the page count before the range, so a platform
@@ -1034,10 +1044,10 @@ failed() {
     deny "cheapshot could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapshot: $1 Strict mode denied the Read of $path."
   elif [ "$errf" = /dev/null ] && [ -n "${CHEAPSHOT_RULES:-}" ]; then
-    # CHE-134: no temp file, so none of the checks above saw the binary's stderr. A rules file
-    # error is only possible when CHEAPSHOT_RULES names a file (the binary reads the default
-    # rules.json leniently), and here it cannot be ruled out, so this must not fail open: the
-    # pixels would skip the built-in redaction too.
+    # CHE-134: no temp file, so none of the checks above saw the binary's stderr. cs_read saw
+    # it and reports a rules line it knows (exit 123, denied above). This is the backstop for
+    # a rules error it does not know, from the file CHEAPSHOT_RULES names: it cannot be ruled
+    # out here, so this must not fail open: the pixels would skip the built-in redaction too.
     qpath=$(qp)
     deny "cheapshot could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
          "cheapshot: $1 The hook could not make a temp file in $errf_where to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix that folder, or fix the rules file or unset CHEAPSHOT_RULES; run cheapshot $qpath in a terminal to see the error."
@@ -1706,8 +1716,9 @@ fi
 #
 # Every run is bounded by the hook's budget (CHE-144). Exit 124: the budget ran out and the hook
 # stopped the binary. Exit 125: the binary failed and its stderr says Vision ran out of time
-# (said_out_of_time). Both are checked here, inside the caller's $(...), because the stderr in
-# cs_err never reaches the caller.
+# (said_out_of_time). Exit 123: the binary failed and its stderr says it could not load its rules
+# (rules_re). All are checked here, inside the caller's $(...), because the stderr in
+# cs_err never reaches the caller, and with no temp file failed() cannot read it either.
 cs_read() {
   # Flags an older binary may not know, dropped one at a time on its exact refusal: --via (before
   # the ledger via field, CHE-95), --all-rules (before 0.6.5) and --session (before the ledger
@@ -1737,6 +1748,7 @@ cs_read() {
     break
   done
   case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
+  case "$rc" in 0|124|125) ;; *) printf '%s\n' "$cs_err" | /usr/bin/grep -Eq "$rules_re" && rc=123 ;; esac
   return "$rc"
 }
 
@@ -1849,6 +1861,7 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
     0) ;;
     124) out_of_time hook ;;
     125) out_of_time binary ;;
+    123) rules_seen=1; failed "could not load the redaction rules." ;;
     *) failed "could not probe the page count (exit $pc)." ;;
   esac
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
@@ -1880,7 +1893,7 @@ else
   out=$(cs_read --json --stats ${sep:+"$sep"} "$rpath")
 fi
 code=$?
-case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; esac
+case "$code" in 124) out_of_time hook ;; 125) out_of_time binary ;; 123) rules_seen=1; failed "could not load the redaction rules." ;; esac
 [ "$code" = 0 ] || failed "could not read $path (exit $code)."
 
 ed_none=1   # exit 0: stderr holds no error for err_detail to quote

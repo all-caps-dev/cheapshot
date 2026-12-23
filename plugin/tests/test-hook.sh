@@ -2001,6 +2001,39 @@ fresh
 o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=1 run_hook 2>/dev/null); code=$?
 pdf_ask "no temp file, CHEAPSHOT_RULES unset" "$o"
 [ "$code" = 0 ] && pass "no temp file, CHEAPSHOT_RULES unset: exit 0" || fail "no temp file, rules var unset: code $code $o"
+
+# 14c. A broken default rules.json is the same error since the binary stopped skipping such a
+# file: with CHEAPSHOT_RULES unset the read is denied in default mode, with or without a temp
+# file (cs_read reports the rules line as exit 123), and the user message quotes the line that
+# says why, never a warning printed before it.
+default_err='cheapshot: rules file /h/rules.json: rule OPEN: invalid pattern ('
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=2 FAKE_STDERR="$default_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken default rules, PDF probe" "a rules file is broken"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp FAKE_EXIT=2 FAKE_STDERR="$default_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken default rules, PDF with pages" "a rules file is broken"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/shot.png | CHEAPSHOT_HOME=$notmp FAKE_EXIT=2 FAKE_STDERR="$default_err" run_hook 2>/dev/null)
+fail_closed "no temp file, broken default rules, image" "a rules file is broken"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=2 FAKE_STDERR='cheapshot: cannot read rules file /h/rules.json: no such file' run_hook 2>/dev/null)
+fail_closed "no temp file, unreadable default rules, PDF probe" "cheapshot --list-rules"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | FAKE_EXIT=2 FAKE_STDERR="$default_err" run_hook 2>/dev/null)
+fail_closed "temp file, broken default rules, PDF probe" "(rules file /h/rules.json: rule OPEN: invalid pattern ()"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/shot.png | FAKE_EXIT=2 FAKE_STDERR="$(printf 'cheapshot: warning: /h/rules.json: unknown preset "nope"; using everything\n%s' "$default_err")" run_hook 2>/dev/null)
+fail_closed "temp file, a warning before the rules error" "(rules file /h/rules.json: rule OPEN: invalid pattern ()"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"warning"*) fail "rules warning quoted as the rules error: $o";; *) pass "the rules error is quoted, not the warning before it";; esac
+# Controls: a failure with no rules line keeps the PDF default, also when the binary's own exit
+# status is 123, and a warning alone is not a rules error.
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=123 run_hook 2>/dev/null)
+pdf_ask "no temp file, the binary's own exit 123" "$o"
+fresh
+o=$(unset CHEAPSHOT_RULES; input /tmp/report.pdf | CHEAPSHOT_HOME=$notmp FAKE_EXIT=1 FAKE_STDERR='cheapshot: warning: /h/rules.json: unknown preset "nope"; using everything' run_hook 2>/dev/null)
+pdf_ask "no temp file, a rules warning and another failure" "$o"
 # The third failed() call site: unreadable output on a PDF, no temp file, CHEAPSHOT_RULES set.
 fresh
 o=$(input /tmp/report.pdf 1-2 | CHEAPSHOT_HOME=$notmp CHEAPSHOT_RULES=/x.json FAKE_RAW='not json' run_hook 2>/dev/null)
