@@ -13,7 +13,7 @@ final class RowRedactionLabelsTests: XCTestCase {
     static let password = "Lantern" + "x7Kq2m"
     static let account = "0004829" + "17365"
     static let hex = "9f3b61c07ad24e58" + "b1c6f02e7d9a4835"
-    static let token = "k7m2xq9d4hbn" + "3wvz8rt5cy6p"
+    static let token = GoldenTests.assemble("k7m2xq9d4hbn" + GoldenTests.joinMarker + "3wvz8rt5cy6p")
 
     /// A form: each field's name over its value, two columns.
     func form(_ fields: [(String, String)]) -> (lines: [String], boxes: [CGRect?]) {
