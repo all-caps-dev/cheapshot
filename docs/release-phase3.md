@@ -3,7 +3,7 @@
 Everything below is a hand step for Ryan unless marked AGENT. Do them in order, after a binary release has gone out by the "Binary release order" section of `docs/release.md` (a tagged vX.Y.Z with `brew install all-caps-dev/tap/cheapshot` working), because the plugin and the MCP server both depend on the brew binary. The v0.5.0 steps in `docs/release.md` are the record of that first release, not the live order.
 
 ## 0. Preconditions (AGENT, done in Phase 3)
-- `scripts/check-phase3.sh` prints `ok: phase 3` on a clean main.
+- `scripts/check-phase3.sh` (since removed) prints `ok: phase 3` on a clean main.
 - The plugin and MCP versions are read from the tree, not assumed. `jq -r .version plugin/.claude-plugin/plugin.json` and `jq -r .version mcp/package.json` print them, and `.claude-plugin/marketplace.json` `plugins[0].version` matches the plugin one: `jq -r '.plugins[0].version' .claude-plugin/marketplace.json`. Both read `0.1.0` when Phase 3 first ran.
 
 ## 1. Re-sign the unsigned commits, then push main (RYAN, 5 minutes)
