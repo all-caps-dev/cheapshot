@@ -722,7 +722,7 @@ unknown key: a misspelt `rules` key still drops the rules under it, with a
 notice
 ([what the default file allows](/redaction/#rules-file-version-2)).
 The hook's message quotes that error, and `cheapshot --list-rules` in a
-terminal prints it too. Use a plugin that has this change with a binary that does this:
+terminal prints it too. Use plugin 0.3.6 or later with a binary that does this:
 an older hook, when it cannot keep the binary's error, asks about sending a PDF
 as-is where this one denies.
 
