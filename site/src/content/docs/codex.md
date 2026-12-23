@@ -9,11 +9,11 @@ instead of reading the pixels itself. The config below adds the server and turns
 Codex's own image reading off.
 
 To block native image attachments and automatically read image paths in prompts,
-install the [managed Codex image guard](/cheapshot/codex-image-guard/).
+install the [managed Codex image guard](/codex-image-guard/).
 It includes the same `view_image` hook as the plugin. To turn pasted and dragged
 images into redacted text in the ChatGPT desktop app, start it through
 [codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md).
-[Supported apps](/cheapshot/install/#codex-and-chatgpt) shows what each setup does.
+[Supported apps](/install/#codex-and-chatgpt) shows what each setup does.
 
 ## Limits
 
@@ -106,7 +106,7 @@ view_image = false
 
 On an Intel Mac use `/usr/local/bin` in all three places. `CHEAPSHOT_BIN` is the
 server's own variable for the binary's location; the [MCP
-page](/cheapshot/mcp/#environment) has the rest.
+page](/mcp/#environment) has the rest.
 
 ## Tell Codex to use it
 
@@ -168,7 +168,7 @@ enable it for a session that needs the tool, with `codex --enable view_image`.
 
 All three tools are marked read-only (`readOnlyHint`) since cheapshot-mcp 0.1.6;
 `cheapshot_ocr` and `cheapshot_video` still append a line to the
-[ledger](/cheapshot/ledger/) when they run. In Codex's default `auto` approval
+[ledger](/ledger/) when they run. In Codex's default `auto` approval
 mode a tool with `readOnlyHint` needs no approval, so there is no approval
 setting to add. Do not set `default_tools_approval_mode = "approve"`: it would
 skip the prompt for every tool on the server, raw reads included.
@@ -208,4 +208,4 @@ The MCP configuration and plugin hook were tried in Codex CLI 0.175.0 on
 
 The keyword above applies to Claude Code. Codex uses the explicit one-shot grants in the plugin section. The MCP server returns text.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
+See [redaction limits](/redaction/#masked-images), including what a shell outside a sandbox can still do.

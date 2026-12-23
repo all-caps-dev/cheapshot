@@ -31,7 +31,7 @@ import { join, relative, sep } from 'node:path';
  * @property {'ltr' | 'rtl'} [dir]
  */
 
-// Folder names are the keys: es -> src/content/docs/es/ and /cheapshot/es/.
+// Folder names are the keys: es -> src/content/docs/es/ and /es/.
 // Chinese is tagged zh-Hans (Simplified script), matching ilano.fyi. Starlight
 // 0.42 cannot map that tag to its built-in Chinese UI strings, so they are
 // supplied in src/content/i18n/zh-Hans.json.
@@ -42,7 +42,7 @@ export const LOCALES = {
   zh: { label: '简体中文', lang: 'zh-Hans' },
 };
 
-/** English stays at the root (/cheapshot/use/). */
+/** English stays at the root (/use/). */
 export const ROOT_LOCALE = { label: 'English', lang: 'en' };
 
 // Paths are worked out from this file's location, so the module behaves the
