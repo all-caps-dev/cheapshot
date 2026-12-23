@@ -28,6 +28,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Fixed
 
+- `CARD`: a card number written with wide gaps between its groups is now hidden when its expiry date comes right after it, with or without the security code between them, as a card form reads in a screenshot when it is read as one line (`4111  1111  1111  1111  12/27`) (binary). The text read, `cheapshot mask` and `cheapshot redact` all hide it. A table of numbers stays as it was unless a row is four figures and then a month and a year, and the four happen to pass the card checksum. A card number with other numbers around it in a screenshot may still show, so check a screenshot before you share it.
 - The first image after an install or a macOS update gets read (Claude Code plugin 0.3.5, cheapshot-paste 0.1.5; the binary is unchanged). macOS prepares its text reader once for each new program, about 30 s, longer than the 25 s a read gets, so the first image was refused.
   - The Read hook now runs `cheapshot warm` first when it has not finished for this binary and macOS build, waits up to 65 s for it, then reads the image. If that warm-up fails, later reads do not wait for it again. PDFs keep their usual limits. The spinner says the first image can take about 30 seconds.
   - A first paste waits for `cheapshot warm` too, up to 75 s, and says it is getting ready. Before, it stopped after 5 s and asked for the image again.

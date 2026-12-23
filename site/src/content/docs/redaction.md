@@ -49,7 +49,7 @@ fails, and one only fires when an account cue sits nearby.
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
 | `IBAN` | international bank account numbers, spaced or not; a number or currency code after one is left out | ISO 13616 mod-97 | `DE89 3704 0044 0532 0130 00` |
 | `ROUTING` | a 9 digit ABA number | ABA checksum | `routing 021000021` |
-| `CARD` | 13 to 19 digits, outside product IDs in URL paths; also with dots or wide gaps between the groups (`4111.1111.1111.1111`), and with a short number beside it, such as an expiry date or a security code | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped; the dotted, wide and beside-a-number forms are checked more strictly, so they are read only where they look like a card as printed | `card 4111 1111 1111 1111` |
+| `CARD` | 13 to 19 digits, outside product IDs in URL paths; also with dots or wide gaps between the groups (`4111.1111.1111.1111`), and with a short number beside it, such as an expiry date or a security code; with wide gaps, when the expiry date comes right after the card, as a card form reads in a screenshot | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped; the dotted, wide and beside-a-number forms are checked more strictly, so they are read only where they look like a card as printed | `card 4111 1111 1111 1111` |
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
 | `PHONE` | US phone formats, `+` international numbers with 8 to 15 digits, and a bare ten digits after a phone word (`phone 4155552671`, `phone_number: 4155552671`) | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
@@ -142,6 +142,18 @@ the host, the path or the 32 characters before the URL names a card or a payment
 numbers, query and fragment values, chat and media paths (`/messages/`,
 `/photos/`, with or without `.html`), `file://` paths and bare card numbers, `4111111111111111.html`
 included, are still masked.
+
+A card form in a screenshot, read as one line, often has wide gaps between the
+groups and the expiry date right after the number
+(`4111  1111  1111  1111  12/27`), sometimes with the security code between
+them. The card is hidden there. A longer number, an amount, a time, a phone
+number or a bare three-digit figure after four figures is not taken for an
+expiry date, so a table of numbers stays as it is. One case is left: four
+figures followed by a month and a year, such as
+`2023  2024  2025  2026  12/27`, are hidden as a card when they happen to pass
+the card checksum and start with 2 to 6. A card number with other numbers
+around it in a screenshot may still show, so check a screenshot before you
+share it.
 
 An empty pair does not stop the Cookie check. In `Cookie: foo=; sid=<value>`
 the first pair has no value; an empty or `""` value is read and kept, and the
