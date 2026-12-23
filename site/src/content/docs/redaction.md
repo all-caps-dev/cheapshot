@@ -161,8 +161,26 @@ by less than half, is checked against it too: the hidden value as read, or its
 end spilling past the reading's edge (exact characters only, no misread allowed).
 Like the fence reading, both come last and only add tokens to what is printed.
 
+A form often sets a tall label beside two short lines, one over the other: a
+caption and, under it, the value. The caption joins the label's row and the
+value is left out of it. Boxes left out of a row are read once more as one
+line, together with the boxes of that row they sit beside, by the same key-word
+rules, so the value under `Password:` is hidden and `cheapshot mask` paints it.
+The same holds the other way round, for a label under a caption with a tall
+value beside both. Text in that place reads as it would right beside the
+label: a hint (`At least 8 characters`) stays, a second line of a table
+(`Changed` then a date) stays because the word before the date is read with
+it, and a date or one long word alone under the caption is hidden, as it is
+right beside `Password:`. A box that is itself a field label
+(`Username:`) is never hidden by this reading, so an empty field does not take
+the next field's label for its value. This reading comes last too, and only
+adds tokens to what is printed.
+
 Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows; in an image, or a whole PDF, where a custom rule
+as two columns, not as rows; the reading of boxes left out of a row has a short reach, in
+reading order and along the line, and reads a value OCR split into several boxes as it
+would on one line, so a form may still show a value or part of one (check what a form
+prints before you share it); in an image, or a whole PDF, where a custom rule
 hit took a line break, every fence line still ends a row; a box split inside one
 word is not rejoined; a shape cut across two boxes (a phone number, an IPv6
 address split at `::`) is not joined; and a custom rule hit that takes a line
