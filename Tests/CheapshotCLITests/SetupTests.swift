@@ -32,18 +32,23 @@ final class SetupTests: XCTestCase {
     }
 
     /// Runs setup in a terminal where the person presses Return.
-    private func setup(_ claude: FakeClaude) -> (code: Int32, out: String, err: String) {
+    private func setup(_ claude: FakeClaude, pasteLevel: String? = nil) throws -> (code: Int32, out: String, err: String) {
         var out = "", err = ""
         let home = NSTemporaryDirectory() + "cheapshot-setup-tests-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        if let level = pasteLevel {
+            try FileManager.default.createDirectory(atPath: home + "/.config/cheapshot", withIntermediateDirectories: true)
+            try level.write(toFile: home + "/.config/cheapshot/paste-mode", atomically: true, encoding: .utf8)
+        }
         let io = CLIIO(out: { out += $0 }, err: { err += $0 }, readStdin: { "" },
                        environment: ["CLAUDE_CONFIG_DIR": home, "CHEAPSHOT_HOME": home], home: home, isInteractive: true)
         let tools = Setup.Tools(claudePath: { "/fake/claude" }, claude: { claude.run($1) }, warm: {}, answer: { "" })
         return (Setup.run(arguments: [], io: io, tools: tools), out, err)
     }
 
-    func testFromNothingToProtectedAndASecondRunChangesNothing() {
+    func testFromNothingToProtectedAndASecondRunChangesNothing() throws {
         let claude = FakeClaude()
-        let first = setup(claude)
+        let first = try setup(claude)
         XCTAssertEqual(first.code, 0, first.err)
         let expected = [
             "plugin marketplace add all-caps-dev/cheapshot",
@@ -57,16 +62,16 @@ final class SetupTests: XCTestCase {
         }
         XCTAssertTrue(first.out.contains("\nProtected: "), first.out)
 
-        let second = setup(claude)
+        let second = try setup(claude)
         XCTAssertEqual(second.code, 0, second.err)
         XCTAssertEqual(claude.changes, expected, "a second run must change nothing")
         XCTAssertFalse(second.out.contains("Go ahead?"))
     }
 
-    func testAPluginThatDidNotGoInIsNotProtected() {
+    func testAPluginThatDidNotGoInIsNotProtected() throws {
         let claude = FakeClaude()
         claude.lost = "cheapshot-paste@all-caps-dev"
-        let result = setup(claude)
+        let result = try setup(claude)
         XCTAssertEqual(result.code, 1)
         XCTAssertTrue(result.err.contains("Not protected yet: "), result.err)
         XCTAssertTrue(result.err.contains("cheapshot-paste@all-caps-dev"), result.err)
@@ -74,12 +79,21 @@ final class SetupTests: XCTestCase {
     }
 
     /// Both plugins are in and on, but this cheapshot-paste sends the original image on `#pixels`.
-    func testAnOldPastePluginIsNotProtected() {
+    func testAnOldPastePluginIsNotProtected() throws {
         let old = FakeClaude()
         old.version = "0.1.2"
-        let outdated = setup(old)
+        let outdated = try setup(old)
         XCTAssertEqual(outdated.code, 1)
         XCTAssertTrue(outdated.err.contains("claude plugin update cheapshot-paste@all-caps-dev"), outdated.err)
         XCTAssertFalse(outdated.out.contains("\nProtected: "), outdated.out)
+    }
+
+    /// Paste level 00 lets some pictures through, so the result must not be a bare "Protected".
+    func testPasteLevelZeroIsNotABareProtected() throws {
+        let result = try setup(FakeClaude(), pasteLevel: "00\n")
+        XCTAssertEqual(result.code, 0, result.err)
+        XCTAssertTrue(result.out.contains("\nProtected, except for some pastes: "), result.out)
+        XCTAssertTrue(result.out.contains("/.config/cheapshot/paste-mode is set to 00"), result.out)
+        XCTAssertFalse(result.out.contains("\nProtected: "), result.out)
     }
 }

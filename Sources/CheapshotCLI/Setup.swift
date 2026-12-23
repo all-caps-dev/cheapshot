@@ -105,9 +105,17 @@ enum Setup {
         }
         try checkPasteVersion(claude)
         try checkSwitches(io)
+        // Never a bare "Protected" while a setting lets some pasted pictures through.
+        var result = "Protected: in new Claude Code sessions, Claude gets a screenshot's words, with secrets hidden, not the picture."
+        if let file = openPasteLevel(io) {
+            result = """
+                Protected, except for some pastes: in new Claude Code sessions, Claude gets a screenshot's words, with secrets hidden.
+                \(file) is set to 00, so a picture pasted beside a document, or one with no words in it, still goes to Claude as a picture. Put 01 in that file to stop that.
+                """
+        }
         io.out("""
 
-            Protected: in new Claude Code sessions, Claude gets a screenshot's words, with secrets hidden, not the picture.
+            \(result)
 
             Now restart Claude. Sessions already open are not protected.
               Terminal: start a new session with `claude`.
@@ -189,6 +197,15 @@ enum Setup {
         if inSettings == "1" || io.environment["CHEAPSHOT_PASSTHROUGH"] == "1" {
             throw NotYet(why: "CHEAPSHOT_PASSTHROUGH=1 is set, which lets original images through.\nUnset it, then run `cheapshot setup` again.")
         }
+    }
+
+    /// The paste level file when it holds 00, the one level where cheapshot-paste sends some pictures
+    /// as they are (paste-plugin/README.md, "Levels"). The person chose it, so setup says so and goes on.
+    private static func openPasteLevel(_ io: CLIIO) -> String? {
+        let file = io.home + "/.config/cheapshot/paste-mode"
+        guard let data = FileManager.default.contents(atPath: file) else { return nil }
+        let level = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["0", "00"].contains(level) ? file : nil
     }
 
     /// What a failed command said: its stderr, else its stdout, else only the exit code.
