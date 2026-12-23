@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="chart" viewBox="0 0 720 1060" role="img" aria-label="Image, then Vision OCR, then redaction, then text: these four steps run on your Mac. The text then goes to the agent, outside your Mac.">
+<svg xmlns="http://www.w3.org/2000/svg" class="chart" viewBox="0 0 720 1060" role="img" aria-label="Image, then Vision OCR, then redaction, then text: these four steps run on your Mac. The text then goes to the agent.">
   <style>
     /* Colours come from --chart-* properties on any parent. The second value is the light default. */
     .chart text { font-family: var(--chart-font, "Helvetica Neue", Arial, sans-serif); font-weight: 600; font-size: 34px; letter-spacing: -0.7px; }
