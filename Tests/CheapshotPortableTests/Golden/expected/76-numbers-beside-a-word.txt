@@ -1,0 +1,21 @@
+SSN [SSN]
+SSN [SSN]
+SSN [SSN]
+order 123 45 6789 shipped
+ref 123456789
+phone [PHONE] now
+phone_number: [PHONE]
+user_ssn: [SSN]
+call 4155552671 now
+Call ID: 2938475610
+id 4155552671
+call 1700000000 now
+card [CARD] 12/27
+card [CARD] 123
+ref 12 [CARD]
+card [CARD]
+card [CARD]
+version 4111.1111.1111.1112
+2019 2020 2021 2022 2023 2024
+2026-12-22 [CARD] $54.00
+Order 5521 [CARD]

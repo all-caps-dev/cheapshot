@@ -139,6 +139,13 @@ final class RTFSkippedGroupJoinTests: XCTestCase {
 
     /// Seeded fuzz: whatever piece main's reading hides, the result hides too. The guard in
     /// `redactRTF` keeps main's output whenever the new reading would show a word main's hid.
+    ///
+    /// Two results are checked, each against its own main reading. A file where a late
+    /// reading (``AddedReadings``) hit is read twice: with the late readings, and as before
+    /// they existed. The reading with them is checked against main's reading with them; the
+    /// final result, which is one of the two, is checked against main's reading without them,
+    /// since that is the reading it falls back to (seed 556 does: its late hit changes which
+    /// view prints).
     func testNeverShowsAPieceMainHid() {
         let parts = [
             "{\\footer ", "{\\header page 1}", "{\\footnote see below. }", "}", "{", "{\\*\\bkmkstart a}",
@@ -160,8 +167,15 @@ final class RTFSkippedGroupJoinTests: XCTestCase {
             for _ in 0..<(4 + next(16)) { src += parts[next(parts.count)] }
             src += "\\par}"
             let main = Self.mainReading(src)
-            let out = Redactor().redactMarkup(src, format: .rtf).text
+            var withLate = Redactor()
+            withLate.ledger = Redactor.PlaceholderLedger(input: src, format: .rtf)
+            let late = withLate.redactMarkup(src, format: .rtf).text
             for p in watched where !main.contains(p) {
+                XCTAssertFalse(late.contains(p), "#\(n) shows \(p) that main hid: \(src.debugDescription) -> \(late.debugDescription)")
+            }
+            let mainBefore = AddedReadings.$off.withValue(true) { Self.mainReading(src) }
+            let out = Redactor().redactMarkup(src, format: .rtf).text
+            for p in watched where !mainBefore.contains(p) {
                 XCTAssertFalse(out.contains(p), "#\(n) shows \(p) that main hid: \(src.debugDescription) -> \(out.debugDescription)")
             }
         }
