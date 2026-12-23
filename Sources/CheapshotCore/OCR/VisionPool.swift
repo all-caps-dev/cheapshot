@@ -72,7 +72,8 @@ public final class VisionPool: @unchecked Sendable {
     /// For each `read`, a helper first reads the whole image. Its lines must be the ones this process read (`whole`),
     /// text and place, or it is not used: a process whose Vision is not ready can drop lines without an error. That
     /// reading is an answer too, the second whole-image request a redacted read makes anyway. A helper still at it
-    /// `grace` seconds after this process ran out of work is stopped, so a slow one cannot hold up the read.
+    /// `grace` seconds after this process ran out of work is stopped. One past it, on a request the read needs,
+    /// is waited for, up to `patience`.
     /// `answer` is called with each result, from any lane. A failed job gets no call.
     func run(_ jobs: [ReadAhead.Job], of image: CGImage, read: UUID, whole: (job: ReadAhead.Job, lines: [OCRLine]),
              budget: ReadBudget, own: @escaping (ReadAhead.Job) throws -> [OCRLine],
@@ -103,9 +104,12 @@ public final class VisionPool: @unchecked Sendable {
                     if !late { proving.append(h) }
                     state.unlock()
                     let lines = late ? nil : ask(whole.job)
-                    state.lock(); proving.removeAll { $0 === h }; state.unlock()
+                    state.lock()
+                    let killed = stopped                    // maybe just after it answered: the answer stands, the helper is gone
+                    proving.removeAll { $0 === h }
+                    state.unlock()
                     if let lines, Self.same(lines, whole.lines) {
-                        h.proven = read; answer(whole.job, lines); answers += 1
+                        h.proven = read; answer(whole.job, lines); answers += 1; ok = !killed
                     } else { ok = false }
                 }
                 while ok, let job = pull() {
