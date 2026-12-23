@@ -2901,7 +2901,7 @@ cat > "$ROOT/cold-bin/cheapshot" <<EOF
 if [ "\${1:-}" = warm ]; then
   echo warm >> "\$FAKE_LOG"; sleep "\$WARM_S"; : > "\$TMPDIR/compiled"; exit 0
 fi
-[ -f "\$TMPDIR/compiled" ] || sleep 60
+[ -f "\$TMPDIR/compiled" ] && [ "\${READ_HANGS:-0}" = 0 ] || sleep 60
 exec "$fake/cheapshot" "\$@"
 EOF
 chmod +x "$ROOT/cold-bin/cheapshot"
@@ -2924,6 +2924,30 @@ first_hook 30 3
 denied "first read: setup still running"
 case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*"NOT sent"*) pass "first read: says it is getting ready (${el}s)";; *) fail "first read: message: $o";; esac
 [ "$el" -le 17 ] && pass "first read: ends inside its limit (${el}s)" || fail "first read: took ${el}s"
+# Strict mode says the same.
+fresh
+export CHEAPSHOT_STRICT=1; first_hook 30 3; unset CHEAPSHOT_STRICT
+denied "first read, strict: setup still running"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*"NOT sent"*) pass "first read, strict: says it is getting ready";; *) fail "first read, strict: message: $o";; esac
+# The setup has finished and the read itself is slow: the ordinary timeout message.
+fresh
+export READ_HANGS=1; first_hook 1 3; unset READ_HANGS
+denied "first read: slow read after the setup"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: a slow read is called setup";; *"cheapshot allow"*) pass "first read: a slow read gets the ordinary message";; *) fail "first read: slow read message: $o";; esac
+# A FIFO at warm.stamp blocks the warm-up launcher. The hook must not hang on it: past Claude
+# Code's hook timeout an older version sends the file raw.
+fresh
+mkdir -p -m 700 "$TMPDIR/cheapshot-$(id -u)"; mkfifo "$TMPDIR/cheapshot-$(id -u)/warm.stamp"
+: > "$TMPDIR/compiled"
+input /tmp/shot.png | PATH="$ROOT/cold-bin:$PATH" WARM_S=1 CHEAPSHOT_NO_WARM=0 ${HOOK_SH:-sh} "$hook" >"$TMPDIR/bg.out" 2>/dev/null & bg=$!
+i=0; while kill -0 "$bg" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
+if kill -0 "$bg" 2>/dev/null; then
+  fail "first read: a FIFO at warm.stamp held the hook"; sh -c ': 1<>"$1"' _ "$TMPDIR/cheapshot-$(id -u)/warm.stamp"
+  # The launcher blocks again when it opens the FIFO to write, so end it before the hook.
+  sleep 1; pkill -P "$bg"; kill "$bg" 2>/dev/null
+else pass "first read: a FIFO at warm.stamp does not hold the hook (${i}s)"; fi
+wait "$bg" 2>/dev/null
+o=$(cat "$TMPDIR/bg.out"); read_done "first read: FIFO at warm.stamp"
 # At full size the longest first read has to end before Claude Code's own hook timeout.
 b=$(sed -n 's/^budget=//p' "$hook"); lim=$(jq '.hooks.PreToolUse[0].hooks[0].timeout' "$here/../hooks/hooks.json")
 [ $((b * 3 + 5)) -lt $((lim - 10)) ] && pass "first read: $((b * 3 + 5)) s at most, under the $lim s hook timeout" || fail "first read: $((b * 3 + 5)) s against a $lim s hook timeout"

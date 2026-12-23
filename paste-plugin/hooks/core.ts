@@ -1142,6 +1142,8 @@ export const WARM_UP_TIMEOUT_MS = 70_000
  * `cheapshot warm` has 60 s and reads only its built-in image. Every other paste keeps CUTOFF_MS.
  */
 export const FIRST_WAIT_MS = 75_000
+/** A warm-up that exits 3 sooner than this is tried once more (`retry_under` in cheapshot-warm.sh). */
+const WARM_RETRY_UNDER_MS = 20_000
 
 /** The status line and toast during that wait. */
 export const GETTING_READY = 'cheapshot: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...'
@@ -1321,17 +1323,23 @@ export function createHandler(deps: Deps) {
    * The first paste after an install or a macOS update (FIRST_WAIT_MS): run
    * `cheapshot warm` under the lock, wait for it, and say so. A warm-up already running holds the
    * lock, so this waits for it too. Past the wait it throws Pending, like a cut-off read, and the
-   * warm-up goes on in the background. One that fails is not marked, and the read goes ahead on
-   * its usual limits.
+   * warm-up goes on in the background. A quick exit 3 (a cold start often fails once, then passes)
+   * is tried once more inside the same wait, as the cheapshot plugin's warm-up does. One that
+   * fails is not marked, and the read goes ahead on its usual limits.
    */
   async function getReady(bin: string, dir: string, n: number): Promise<void> {
     const ready = await readyPath(bin, dir)
     if (await isReady(ready)) return
     status(GETTING_READY)
     toast(GETTING_READY)
-    const ran = await deps
-      .run(detachedArgv(dir, lockPath(dir), [bin, 'warm'], FIRST_WAIT_MS), { timeoutMs: FIRST_WAIT_MS + 10_000 })
+    const now = deps.now ?? Date.now
+    const t0 = now()
+    const warm = (waitMs: number) => deps
+      .run(detachedArgv(dir, lockPath(dir), [bin, 'warm'], waitMs), { timeoutMs: waitMs + 10_000 })
       .catch(() => undefined)
+    let ran = await warm(FIRST_WAIT_MS)
+    const took = now() - t0
+    if (ran?.exitCode === 3 && took >= 0 && took < WARM_RETRY_UNDER_MS) ran = await warm(FIRST_WAIT_MS - took)
     if (ran?.exitCode === PENDING_EXIT && ran.stderr.includes(PENDING_MARK)) {
       throw new Pending('cheapshot is still getting ready')
     }

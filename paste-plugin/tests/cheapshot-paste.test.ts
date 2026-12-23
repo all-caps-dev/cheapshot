@@ -1098,6 +1098,14 @@ describe('cutoff', () => {
     expect(h.runs.filter(a => a[0] === BIN && a[1] === 'warm')).toHaveLength(1)
   })
 
+  test('first paste: a warm-up that fails at once (exit 3) is tried once more, then the read runs', async () => {
+    let warms = 0
+    const h = harness(argv => (argv[1] === 'warm' ? { ...ok(), exitCode: ++warms === 1 ? 3 : 0 } : ok(cheapshotJson(filesOf(argv)))), { text: 'ok' }, { setup: { ready: false } })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.filter(a => a[0] === BIN).map(a => a[1])).toEqual(['warm', 'warm', '--json'])
+  })
+
   test('first paste, setup outlasts the wait: not sent, no pixels, the model is told the user resends', async () => {
     const h = harness(() => STILL_RUNNING, { text: 'ok' }, { setup: { ready: false } })
     const b = bottom()

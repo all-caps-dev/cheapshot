@@ -761,6 +761,11 @@ format_name() {
 # timeout_hint picks failed()'s timeout message (CHE-147). Only out_of_time sets it; a value left
 # in the environment must not change which message a non-timeout failure gets.
 timeout_hint=0
+deny_setting_up() {
+  deny "cheapshot is still getting ready on this Mac, so $path was not read yet. Tell the user to ask again in a minute; do not retry another way." \
+       "cheapshot: still getting ready on this Mac. macOS loads its text reader once after an install or a macOS update, usually in about 30 seconds. $path was NOT sent. Ask again in a minute."
+  exit 0
+}
 out_of_time() {
   if [ -z "$pdf_name" ] && [ "$strict" != 1 ]; then
     # CHE-147: a Vision timeout is not a broken install, so failed() gives it a timeout remedy
@@ -788,6 +793,7 @@ out_of_time() {
   run="cheapshot $qpath"
   { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && run="$run (for a big PDF, a page range at a time: cheapshot --pages 1-5 $qpath)"
   if [ "$strict" = 1 ]; then
+    setting_up && deny_setting_up
     deny "cheapshot could not read $path in time, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "$why Strict mode denied the Read. For the redacted text, run cheapshot directly in a terminal: $run"
   else
@@ -993,11 +999,7 @@ failed() {
     # CHE-201: the read budget is 25 s, so a cold Vision start can run out of it; a retry then
     # finds Vision warm, and a smaller crop reads faster.
     qpath=$(qp)
-    if [ "$first_read" = 1 ]; then
-      deny "cheapshot is still getting ready on this Mac, so $path was not read yet. Tell the user to ask again in a minute; do not retry another way." \
-           "cheapshot: still getting ready on this Mac. macOS loads its text reader once after an install or a macOS update, usually in about 30 seconds. $path was NOT sent. Ask again in a minute."
-      exit 0
-    fi
+    setting_up && deny_setting_up
     deny "cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
          "cheapshot: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: cheapshot allow $qpath"
   elif [ -z "$pdf_name" ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
@@ -1762,6 +1764,8 @@ ready_name() {
   [ "$#" -ge 6 ] && printf 'ready.%s-%s-%s' "$1" "$6" "$(sw_vers -buildVersion 2>/dev/null)"
 }
 vision_ready() { [ -f "$warm_dir/$ready" ]; }
+# True when a first read ran out of time because the one-time setup is still going.
+setting_up() { [ "$first_read" = 1 ] && [ -z "$pdf_name" ] && [ -z "$tgt_pdf" ] && ! vision_ready; }
 # CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
 # -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
 # failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and
@@ -1796,7 +1800,9 @@ fi
 ready=$(ready_name)
 if [ -n "$ready" ] && [ "${CHEAPSHOT_NO_WARM:-0}" != 1 ] && ! vision_ready; then
   warm_until=$((start + first_wait))
-  warm_running || "$(dirname "$0")/cheapshot-warm.sh" first </dev/null >/dev/null 2>&1
+  # The launcher only forks, so it gets 5 s. Unbounded, a FIFO put at warm.stamp would hold it past
+  # the 120 s hook timeout, which sends the file raw. The cut deadline lives only in the subshell.
+  warm_running || (deadline=$(($(date +%s) + 5)); bounded "$(dirname "$0")/cheapshot-warm.sh" first) >/dev/null 2>&1
   # The warm-up writes warm.pid a moment after it starts.
   i=0
   while [ "$i" -lt 4 ] && ! warm_running && ! vision_ready; do
