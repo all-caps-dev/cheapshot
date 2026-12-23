@@ -312,6 +312,16 @@ final class MaskDifferentialTests: XCTestCase {
         /// own healthy read does not, as on seed 152's fenced page).
         var firstRerunPhantom = 0, firstRerunPhantomRedactedLossHealthy = 0, firstRerunPhantomRedactedLossBlanked = 0
         var firstRerunPhantomRedactedOffenders = 0
+        /// Swift: every count above, for `Sharded.sum`.
+        static let fields: [WritableKeyPath<Counts, Int>] = [
+            \.pages, \.redacting, \.level1Mismatch, \.losses, \.plain, \.plainEqual, \.phantom, \.phantomEqual,
+            \.phantomPaintsMore, \.phantomUnconfirmed, \.phantomOther, \.phantomFloorRead, \.plainFloorRead, \.empty,
+            \.emptyEqual, \.emptyPaintsMore, \.emptyUnconfirmed, \.emptyBothThrow, \.emptyReturnsWhereMainThrew,
+            \.emptyOther, \.emptyPhantom, \.allBlank, \.allBlankReturned, \.allBlankMainReturned,
+            \.firstRerunAsUnblanked, \.firstRerunLessThanBlankedMain, \.firstRerunReturnsAsHealthyMain,
+            \.firstRerunPhantom, \.firstRerunPhantomRedactedLossHealthy, \.firstRerunPhantomRedactedLossBlanked,
+            \.firstRerunPhantomRedactedOffenders,
+        ]
         var description: String {
             "\(pages) pages, \(redacting) redact; level 1 mismatches \(level1Mismatch); losses \(losses); "
                 + "no-phantom pages \(plain), equal to main \(plainEqual), floor reads on them \(plainFloorRead); "
@@ -330,12 +340,19 @@ final class MaskDifferentialTests: XCTestCase {
         }
     }
 
+    /// Every page once, shared out over several cores (Sharded.swift): the same seed and pages as a serial run.
     private func differential(seed: UInt64, pages: Int) throws -> Counts {
+        let c = Sharded.sum(try Sharded.run { try differential(seed: seed, pages: pages, shard: $0, of: $1) }, into: Counts(), Counts.fields)
+        print("mask differential: seed \(seed): \(c)")
+        return c
+    }
+
+    private func differential(seed: UInt64, pages: Int, shard: Int, of: Int) throws -> Counts {
         var g = LCG(s: seed)
         // The CHE-64 arm's own generator, so `g`'s stream stays what it was.
         var eg = LCG(s: seed ^ 0x6_4)
         var c = Counts()
-        for _ in 0..<pages {
+        for p in 0..<pages {
             let lines = page(&g)
             // Half the pages: builtins only. The rest: one or two custom rules plus the builtins.
             let r: Redactor
@@ -356,6 +373,9 @@ final class MaskDifferentialTests: XCTestCase {
                                          confidence: 0.1, cellWidth: 9, cellVariation: 0.5)
                 script.phantomHome = home
             }
+            let blankPattern = eg.below(6)
+            // Both generators have drawn all this page needs: another shard's page ends here.
+            guard p % of == shard else { continue }
             c.pages += 1
             let shown = Layout.render(lines.filter { $0.confidence >= Self.floor })
             let text = Layout.text(shown)
@@ -406,7 +426,7 @@ final class MaskDifferentialTests: XCTestCase {
             // CHE-64 arm, every page: blank the first read's passes, one re-read, two, every
             // re-read, or every set from the first read on.
             let calls = Calls()
-            switch eg.below(6) {
+            switch blankPattern {
             case 0: calls.blank = [0]
             case 1: calls.blank = [1]
             case 2: calls.blank = [2]
@@ -505,7 +525,6 @@ final class MaskDifferentialTests: XCTestCase {
                 }
             }
         }
-        print("mask differential: seed \(seed): \(c)")
         return c
     }
 
@@ -699,6 +718,13 @@ final class MaskDifferentialTests: XCTestCase {
         var legacyOrderDependent = 0, legacyUnexplained = 0, legacyThrewOrderDependent = 0
         var legacyVerdicts: [String: Int] = [:]
         var roundsMain: [Int: Int] = [:], roundsBranch: [Int: Int] = [:]
+        /// Swift: every count above, for `Sharded.sum`.
+        static let fields: [WritableKeyPath<BandedCounts, Int>] = [
+            \.pages, \.losses, \.unbanded, \.unbandedEqual, \.banded, \.bandedEqual, \.bandedPaintsMore,
+            \.bandedRoundsDiffer, \.bandedUnconfirmed, \.mainThrewBranchReturned, \.other, \.smallLines,
+            \.alternatePages, \.alternatePaintedOnlyByBranch, \.legacyLosses, \.legacyThrewBranchReturned,
+            \.legacyOrderDependent, \.legacyUnexplained, \.legacyThrewOrderDependent,
+        ]
         var description: String {
             "\(pages) pages, losses \(losses); unbanded pages \(unbanded), equal to main \(unbandedEqual); "
                 + "banded pages \(banded): equal \(bandedEqual), branch paints more \(bandedPaintsMore), "
@@ -1136,7 +1162,20 @@ final class MaskDifferentialTests: XCTestCase {
             .filter { !isPainted(last[0].image, $0.rect) }
     }
 
+    /// Every page once, as `differential` shares them out.
     private func bandedDifferential(seed: UInt64, pages: Int) throws -> BandedCounts {
+        let shards = try Sharded.run { try bandedDifferential(seed: seed, pages: pages, shard: $0, of: $1) }
+        var c = Sharded.sum(shards, into: BandedCounts(), BandedCounts.fields)
+        for s in shards {
+            c.legacyVerdicts.merge(s.legacyVerdicts, uniquingKeysWith: +)
+            c.roundsMain.merge(s.roundsMain, uniquingKeysWith: +)
+            c.roundsBranch.merge(s.roundsBranch, uniquingKeysWith: +)
+        }
+        print("mask differential, banded: seed \(seed): \(c)")
+        return c
+    }
+
+    private func bandedDifferential(seed: UInt64, pages: Int, shard: Int, of: Int) throws -> BandedCounts {
         var g = LCG(s: seed)
         var c = BandedCounts()
         for p in 0..<pages {
@@ -1152,14 +1191,15 @@ final class MaskDifferentialTests: XCTestCase {
             var script = BandedScript(lines: lines)
             // One line in three is one main's unbanded passes miss.
             for i in lines.indices where g.below(3) == 0 { script.small.insert(i) }
-            c.smallLines += script.small.count
             // One page in three: a set-aside reading of one line, sometimes secret-shaped.
             if g.below(3) == 0, !lines.isEmpty {
                 let home = lines[g.below(lines.count)].bbox
                 script.alternates = [OCRLine(text: g.pick([Self.password, Self.mail, "alpha", "zz123456", "bravo head"]),
                                              bbox: home, confidence: 0.9, cellWidth: 7, cellVariation: 0.2)]
             }
+            guard p % of == shard else { continue }
             c.pages += 1
+            c.smallLines += script.small.count
             let image = Self.canvas(for: lines)
             let ocr = script.ocr
             let live = Self.run { try Masker.mask(image, redactor: r, minConfidence: Self.floor, ocr: ocr) }
@@ -1229,7 +1269,6 @@ final class MaskDifferentialTests: XCTestCase {
                 if c.other <= 3 { print("banded page, other difference: page \(lines.map(\.text)) main \(main) branch \(live)") }
             }
         }
-        print("mask differential, banded: seed \(seed): \(c)")
         return c
     }
 
@@ -1509,6 +1548,11 @@ final class MaskDifferentialTests: XCTestCase {
     struct ThinCounts: CustomStringConvertible {
         var pages = 0, thin = 0, newRefusals = 0, bothThrew = 0, notThin = 0, notThinDiffer = 0
         var mainThrewBranchReturned = 0, wrongThrow = 0, thinReturned = 0
+        /// Swift: every count above, for `Sharded.sum`.
+        static let fields: [WritableKeyPath<ThinCounts, Int>] = [
+            \.pages, \.thin, \.newRefusals, \.bothThrew, \.notThin, \.notThinDiffer, \.mainThrewBranchReturned,
+            \.wrongThrow, \.thinReturned,
+        ]
         var description: String {
             "\(pages) pages, \(thin) thin: new refusals \(newRefusals), both threw \(bothThrew); "
                 + "not thin \(notThin), different from main \(notThinDiffer); main threw and branch returned \(mainThrewBranchReturned), "
@@ -1520,14 +1564,21 @@ final class MaskDifferentialTests: XCTestCase {
     /// refusal is `.unconfirmed` on a page whose checked read is thin, and a page that is not thin
     /// comes out as main's.
     private func thinDifferential(seed: UInt64, pages: Int) throws -> ThinCounts {
+        let c = Sharded.sum(try Sharded.run { try thinDifferential(seed: seed, pages: pages, shard: $0, of: $1) }, into: ThinCounts(), ThinCounts.fields)
+        print("mask differential, thin: seed \(seed): \(c)")
+        return c
+    }
+
+    private func thinDifferential(seed: UInt64, pages: Int, shard: Int, of: Int) throws -> ThinCounts {
         var g = LCG(s: seed)
         var c = ThinCounts()
-        for _ in 0..<pages {
+        for p in 0..<pages {
             let lines = page(&g)
             var script = Script(lines: lines)
             script.thin = g.below(2) == 0
             // Some pages read nothing at all, so the blank refusal fires on main too.
             if g.below(10) == 0 { script.lines = [] }
+            guard p % of == shard else { continue }
             let image = Self.canvas(for: lines)
             let ocr = script.ocr
             let r = Redactor()
@@ -1547,7 +1598,6 @@ final class MaskDifferentialTests: XCTestCase {
                 if script.thin { c.thinReturned += 1 }
             }
         }
-        print("mask differential, thin: seed \(seed): \(c)")
         return c
     }
 

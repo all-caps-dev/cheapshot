@@ -148,24 +148,31 @@ final class RedactorCountInvarianceTests: XCTestCase {
     /// name (the markup split views read an empty report as nothing masked). The one raise is the
     /// CHE-860 floor (a count main took below zero), so a count is at most main's, floored at
     /// zero, plus the `[NAME]`s the text shows.
-    func testCorrectionChangesOnlyCounts() {
+    func testCorrectionChangesOnlyCounts() throws {
         for (i, mode) in Mode.allCases.enumerated() {
-            var lowered = 0
-            for c in Self.cases(mode, n: Self.perMode, seed: 0x623 + UInt64(i)) {
-                let on = Self.run(c, mode, corrects: true), off = Self.run(c, mode, corrects: false)
-                XCTAssertEqual(on.text, off.text, "\(mode) text: \(c.debugDescription)")
-                XCTAssertEqual(on.placed, off.placed, "\(mode) ledger: \(c.debugDescription)")
-                // Walk the names without the correction too, so a name it took off is checked.
-                XCTAssertEqual(on.counts.isEmpty, off.counts.isEmpty, "\(mode) empty: \(c.debugDescription)")
-                XCTAssertTrue(Set(on.counts.keys).isSubset(of: off.counts.keys), "\(mode) names: \(c.debugDescription)")
-                for (name, k0) in off.counts {
-                    guard let k = on.counts[name] else { continue }
-                    XCTAssertGreaterThan(k, 0, "\(mode) \(name): \(c.debugDescription)")
-                    XCTAssertLessThanOrEqual(k, max(k0, 0) + Self.placeholders(on.text)[name, default: 0],
-                                             "\(mode) \(name): \(c.debugDescription)")
+            let cases = Self.cases(mode, n: Self.perMode, seed: 0x623 + UInt64(i))
+            let lowered = try Sharded.run { shard, of in
+                var lowered = 0
+                for k in stride(from: shard, to: cases.count, by: of) {
+                    let c = cases[k]
+                    let on = Self.run(c, mode, corrects: true), off = Self.run(c, mode, corrects: false)
+                    Sharded.report {
+                        XCTAssertEqual(on.text, off.text, "\(mode) text: \(c.debugDescription)")
+                        XCTAssertEqual(on.placed, off.placed, "\(mode) ledger: \(c.debugDescription)")
+                        // Walk the names without the correction too, so a name it took off is checked.
+                        XCTAssertEqual(on.counts.isEmpty, off.counts.isEmpty, "\(mode) empty: \(c.debugDescription)")
+                        XCTAssertTrue(Set(on.counts.keys).isSubset(of: off.counts.keys), "\(mode) names: \(c.debugDescription)")
+                        for (name, k0) in off.counts {
+                            guard let k = on.counts[name] else { continue }
+                            XCTAssertGreaterThan(k, 0, "\(mode) \(name): \(c.debugDescription)")
+                            XCTAssertLessThanOrEqual(k, max(k0, 0) + Self.placeholders(on.text)[name, default: 0],
+                                                     "\(mode) \(name): \(c.debugDescription)")
+                        }
+                    }
+                    if on.counts != off.counts { lowered += 1 }
                 }
-                if on.counts != off.counts { lowered += 1 }
-            }
+                return lowered
+            }.reduce(0, +)
             // The cases must reach the correction, or the properties above prove nothing.
             XCTAssertGreaterThan(lowered, 0, "\(mode): no case changed a count")
         }
@@ -247,14 +254,19 @@ final class RedactorCountInvarianceTests: XCTestCase {
     /// of `[NAME]`s the output shows beyond the ones the input already had. This holds for tokens
     /// printed on one line: a token printed over several lines counts once, so a fence line in the
     /// pool would need a token-aware check here.
-    func testPlainCountsNeverUnder() {
+    func testPlainCountsNeverUnder() throws {
         for (i, mode) in [Mode.plain, .custom, .post].enumerated() {
-            for c in Self.cases(mode, n: Self.perMode, seed: 0x6230 + UInt64(i)) {
-                let on = Self.run(c, mode, corrects: true)
-                let typed = Self.placeholders(c)
-                for (name, k) in Self.placeholders(on.text) where k > typed[name, default: 0] {
-                    XCTAssertGreaterThanOrEqual(on.counts[name, default: 0], k - typed[name, default: 0],
-                                                "\(mode) \(name): \(c.debugDescription) -> \(on.text.debugDescription)")
+            let cases = Self.cases(mode, n: Self.perMode, seed: 0x6230 + UInt64(i))
+            _ = try Sharded.run { shard, of in
+                for j in stride(from: shard, to: cases.count, by: of) {
+                    let c = cases[j], on = Self.run(c, mode, corrects: true)
+                    let typed = Self.placeholders(c)
+                    for (name, k) in Self.placeholders(on.text) where k > typed[name, default: 0] {
+                        Sharded.report {
+                            XCTAssertGreaterThanOrEqual(on.counts[name, default: 0], k - typed[name, default: 0],
+                                                        "\(mode) \(name): \(c.debugDescription) -> \(on.text.debugDescription)")
+                        }
+                    }
                 }
             }
         }
