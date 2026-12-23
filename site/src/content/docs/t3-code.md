@@ -12,7 +12,7 @@ T3 Code's Claude threads too.
 ## Set up
 
 1. Install Claude Code, cheapshot, and both plugins. Follow the **Terminal** tab
-   on the [install page](/cheapshot/install/). Already have them in Terminal or
+   on the [install page](/install/). Already have them in Terminal or
    the desktop app? Skip to step 2, because T3 Code shares the same install.
 2. Check your Claude provider. In T3 Code, open **Settings → Providers** and
    make sure Claude Code is set up and signed in.
@@ -44,7 +44,7 @@ the rest, such as `#pixels to show the agent shot.png, a.png +2`.
 
 ## Attached images
 
-The setup above installs [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images)
+The setup above installs [`cheapshot-paste`](/claude-code/#pasted-images)
 at user scope alongside `cheapshot`, so you can paste, drag or attach a
 screenshot in a new Claude thread. By default Claude gets redacted
 text and layout hints. T3 Code shows the result in a `Prompt dropped by a
@@ -68,7 +68,7 @@ For a masked copy that shows layout or colour, start with a
 
 Claude gets a copy with secrets covered. You can also name a specific file,
 such as `#pixels /Users/you/Desktop/shot.png`. See [Masked
-images](/cheapshot/claude-code/#masked-images) for the rest, including what a
+images](/claude-code/#masked-images) for the rest, including what a
 masked copy can miss.
 
 Without `cheapshot-paste`, typing `#pixels` in the same message as an attached
@@ -82,7 +82,7 @@ copy there sent the original image.
 To send the unredacted image once, type `#originals` (press **Escape** if the
 pull request list opens), read the list of what would go out, then type
 `#originals` and the code it shows, such as `#originals 4827`. Any other message
-cancels. See [Originals](/cheapshot/claude-code/#originals) for the limits.
+cancels. See [Originals](/claude-code/#originals) for the limits.
 
 ## A second Claude account
 
@@ -111,14 +111,14 @@ the others.
   [agy-proxy launcher](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md)
   and set it as the **Binary path** in **Settings → Providers → Antigravity**.
   Pasted and dragged images then arrive as redacted text.
-- **Codex:** install the [Codex image guard](/cheapshot/codex-image-guard/). Pasted
+- **Codex:** install the [Codex image guard](/codex-image-guard/). Pasted
   and dragged images are blocked; the model sees only the file names.
-- **Any other provider:** add the [MCP server](/cheapshot/mcp/) and give the agent
+- **Any other provider:** add the [MCP server](/mcp/) and give the agent
   a file path instead of attaching the image.
 
 **In Antigravity and Codex threads, send text first.** T3 can send the first
 message's attachments to the model that writes the thread title, and cheapshot
-can't stop that. [Supported apps](/cheapshot/install/#supported-apps) has the test
+can't stop that. [Supported apps](/install/#supported-apps) has the test
 results.
 
 ## Sources

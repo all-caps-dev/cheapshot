@@ -30,14 +30,14 @@ page's image plus its extracted text, both counted in `image_tokens`), not a
 measured saving, and mixing the two would quietly inflate the total.
 
 `redactions` is the number of hits for the run, across every rule. A new
-built-in rule (see [Redaction](/cheapshot/redaction/)) can raise it for the
+built-in rule (see [Redaction](/redaction/)) can raise it for the
 same screenshot.
 
 A line from a run with redaction off (`--raw` or `cheapshot redaction off`) has `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
 A run with any built-in rule switched off by the
-[rules file or `--preset`](/cheapshot/redaction/#rules-file-version-2) adds
+[rules file or `--preset`](/redaction/#rules-file-version-2) adds
 `rules_off`, the number of built-in rules that were off. A run with every
 built-in rule on has no `rules_off` key.
 
@@ -117,7 +117,7 @@ pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
 
 - **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
   costs to send: its image, at most 1,568 tokens on every model, plus the text in the PDF's own
-  text layer (see [Output](/cheapshot/use/#output)). `--pages N|N-M` prices only those pages. No
+  text layer (see [Output](/use/#output)). `--pages N|N-M` prices only those pages. No
   page is rendered or OCR'd, so a 15-page paper is priced in under half a second.
 - **Image** (`mode` `image`, `inputs` 1): `image_tokens` is what the image costs at its upright
   pixel size, read from the file's metadata.
@@ -157,7 +157,7 @@ cheapshot --no-ledger shot.png   # read this one without recording it
 ```
 
 `cheapshot --ledger --json --days 7` limits the totals to the last seven days and adds
-`"window_days": 7` to the JSON. The Claude Code [status line segment](/cheapshot/claude-code/#status-line)
+`"window_days": 7` to the JSON. The Claude Code [status line segment](/claude-code/#status-line)
 uses exactly that call.
 
 ## Splitting the total by mode
@@ -258,7 +258,7 @@ cheapshot --via cli shot.png
 | `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
 | `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
 | `cli` | a person, or a script that wants its runs told apart |
-| `auto_ocr` | a hook that reads a file named by path or replaces a pasted image with text, as [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images) does |
+| `auto_ocr` | a hook that reads a file named by path or replaces a pasted image with text, as [`cheapshot-paste`](/claude-code/#pasted-images) does |
 
 Any other value, or none after the flag, is a usage error (exit 2). `--via` is refused with
 `--ledger` and `--list-rules`, which write no line. A run without it writes no `via` key, so
@@ -304,13 +304,13 @@ TSV lines that do not parse are skipped and counted in the output.
 - **Every image is priced for Claude**, even when Codex or Antigravity read it.
   The ledger keeps token counts, not image sizes, so past totals can't be
   converted to Gemini or OpenAI prices. See
-  [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
+  [savings by vendor](/introduction/#savings-by-vendor).
 - **Large images before 2026-12-08 are undercounted.** Until then cheapshot used
   an older rule, pixels divided by 750, after shrinking the image to 1,568 px.
   Old lines stay as they were recorded.
 - **PDF savings are estimates.** For a PDF, the ledger counts what an agent would
   have paid to be sent the pages: each page's image, from its size, plus its
-  extracted text ([how it is counted](/cheapshot/use/#output)). cheapshot 0.7.2 and
+  extracted text ([how it is counted](/use/#output)). cheapshot 0.7.2 and
   earlier priced a page as an image alone, and those lines stay as they were
   recorded. Nobody actually sent those pages, so treat the PDF total as an
   estimate of avoided cost rather than a measurement of tokens saved. Image and

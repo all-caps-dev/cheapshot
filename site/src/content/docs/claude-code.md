@@ -6,8 +6,8 @@ description: How the plugin reads screenshots for you, how to show Claude a pict
 With the cheapshot plugin, Claude Code reads the words in a screenshot or PDF
 instead of the pixels, with secrets covered first. It works the same in the
 Claude desktop app's **Code** tab, in the terminal, in VS Code, in
-[T3 Code](/cheapshot/t3-code/), and in Orca and Herdr. See
-[supported apps](/cheapshot/install/#supported-apps) for what was tested.
+[T3 Code](/t3-code/), and in Orca and Herdr. See
+[supported apps](/install/#supported-apps) for what was tested.
 
 :::note
 In the desktop app, cheapshot works only in the **Code** tab. "In the Claude
@@ -18,7 +18,7 @@ a Claude Code plugin. Use the **Code** tab, not Chat or Cowork.
 
 ## Install
 
-Follow the [install page](/cheapshot/install/) for step-by-step setup in the
+Follow the [install page](/install/) for step-by-step setup in the
 desktop app or the terminal.
 
 Already have Homebrew and the `claude` command? Run these three commands in
@@ -117,7 +117,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
+See [redaction limits](/redaction/#masked-images), including what a shell outside a sandbox can still do.
 
 ## Originals
 
@@ -145,7 +145,7 @@ Any other message cancels the list; `#pixels` does not. A wrong code cancels it
 too, so type `#originals` for a new one. An image cheapshot could not finish
 reading is listed as `[UNCHECKED]` and never offered; an image that changed
 since Claude read it is not offered. Each view writes one `originals` line to
-the [ledger](/cheapshot/ledger/).
+the [ledger](/ledger/).
 
 The code is there because a hook cannot tell a prompt you typed from one Claude
 scheduled or another session sent. Claude does not see the code until you type it,
@@ -171,7 +171,7 @@ Orca or Herdr go through `cheapshot-paste`, the second plugin the
 included.
 
 Start a new session. In the desktop app, quit with **Command-Q** and reopen
-first. You can also [install both plugins in the app](/cheapshot/install/).
+first. You can also [install both plugins in the app](/install/).
 Desktop **Chat**, claude.ai and mobile don't run local hooks. A screenshot
 you paste there goes to Claude as it is.
 
@@ -182,7 +182,7 @@ If an image in the paste wasn't sent (still warming up, or no text found), the l
 
 Press **Ctrl+O** in the terminal to see exactly what Claude got. The desktop
 **Code** tab can't expand the message. Both keep the full text in local
-session history. [T3 Code](/cheapshot/t3-code/#attached-images) shows its own
+session history. [T3 Code](/t3-code/#attached-images) shows its own
 notice.
 
 :::note
@@ -191,7 +191,7 @@ Typing `#pixels` in the prompt with the screenshot sends a
 and Claude opens the copy with Read once, within five minutes. If masking
 fails, Claude gets the text as usual. Needs cheapshot-paste 0.1.3 or later;
 older versions sent the original unmasked. [Update the
-plugins](/cheapshot/install/#update) to get it.
+plugins](/install/#update) to get it.
 :::
 
 ### Layout hints and when to use `#pixels`
@@ -211,7 +211,7 @@ matters, add `#pixels` to the prompt with the paste.
 
 Only `cheapshot-paste` adds this block. A Read by path, the MCP tools, and the
 Codex and Antigravity proxies don't. `cheapshot --json` and `cheapshot_ocr` give
-each line's box as raw numbers instead ([JSON output](/cheapshot/use/#json-output)).
+each line's box as raw numbers instead ([JSON output](/use/#json-output)).
 
 ## The escape hatch
 
@@ -277,7 +277,7 @@ Then in `~/.claude/settings.json`:
 ```
 
 It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. The number is
-[`saved_real`](/cheapshot/ledger/#how-the-run-was-asked-for---via), which leaves out text added
+[`saved_real`](/ledger/#how-the-run-was-asked-for---via), which leaves out text added
 beside a pasted image; an older binary without it gives `saved`. If you
 already have a status line command, append the segment to it:
 `your-script | tr -d '\n'; printf '  '; ~/.claude/cheapshot-statusline.sh`.
@@ -297,7 +297,7 @@ cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the
 You see the estimate on stderr and in the hook's `systemMessage`. When the
 keyword is unavailable, your message has the shell-quoted terminal command that
 approves the image instead. Each run also adds a line to the
-[ledger](/cheapshot/ledger/). Some apps fold the `systemMessage` into a
+[ledger](/ledger/). Some apps fold the `systemMessage` into a
 collapsed row (the Claude desktop app's Code tab), so when a `#pixels` hint
 applies, the deny reason also asks Claude to put the savings line, word for
 word, near the end of its reply, above any closing line your own rules require.
@@ -673,7 +673,7 @@ blank screenshot is denied in both modes, and so is a blank image under a newer
 name (above).
 
 The plugin's MCP tools refuse `raw: true` unless `CHEAPSHOT_ALLOW_RAW=1` is set
-in the environment that starts Claude Code; see the [MCP page](/cheapshot/mcp/#environment).
+in the environment that starts Claude Code; see the [MCP page](/mcp/#environment).
 
 ## Custom rules
 
@@ -686,7 +686,7 @@ pixels would skip the built-in redaction too. A broken default `rules.json` is
 skipped with a warning and the built-in rules still run.
 
 The Read hook passes `--all-rules` on every read, so a
-preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2)
+preset or switch in a [version 2 rules file](/redaction/#rules-file-version-2)
 never thins out what the agent gets through Read; custom rules still apply. The
 plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) pass it too. A binary older
 than 0.6.5 rejects the flag, and the hook runs the read once more without it;

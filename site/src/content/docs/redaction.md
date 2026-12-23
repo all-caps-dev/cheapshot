@@ -228,7 +228,7 @@ read lists a CRLF page's lines one by one, as for any page.
 
 The Claude Code hook and the MCP server never pass `--rules`, so the binary
 reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
-[Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
+[Custom rules in Claude Code](/claude-code/#custom-rules).
 
 ## Rules file version 2
 
@@ -258,7 +258,7 @@ The old array reads exactly as before, and with no file every built-in rule
 runs. `cheapshot --list-rules` shows each built-in rule's group and whether it
 is on under the current file; `--preset <name>` overrides the file's preset
 for one run, and `--all-rules` ignores every preset and switch. See
-[Use](/cheapshot/use/#redaction).
+[Use](/use/#redaction).
 
 A run with any built-in rule off says so three ways: one stderr line
 (`cheapshot: 9 built-in rules are off (preset secrets-only)`), a `rules` key in
@@ -390,10 +390,10 @@ are the ones with account numbers on them.
 
 In Claude Code, type `#pixels` after Claude reads an image by path. Claude gets masked
 copies of up to four images it just read, newest first. Add a file path to choose
-a certain image. [Masked images](/cheapshot/claude-code/#masked-images) on the
+a certain image. [Masked images](/claude-code/#masked-images) on the
 Claude Code page has the steps.
 
-The separate [`cheapshot-paste` plugin](/cheapshot/claude-code/#pasted-images)
+The separate [`cheapshot-paste` plugin](/claude-code/#pasted-images)
 sends redacted text by default. Typing `#pixels` in the same prompt as a
 pasted image sends a masked copy of it (cheapshot-paste 0.1.3 or later; older
 versions sent the original unmasked). The guarantees below apply only to the
@@ -415,7 +415,7 @@ versions sent the original unmasked). The guarantees below apply only to the
 
 The ticket binds both paths and hashes for five minutes. A prompt event
 can come from a peer or schedule. A ticket counts only with the seal cheapshot
-puts on it ([the seal](/cheapshot/claude-code/#the-seal)). A shell running as
+puts on it ([the seal](/claude-code/#the-seal)). A shell running as
 you outside a sandbox is not stopped by tickets. Keep the tickets folder outside the sandbox's
 writable paths. A redemption still records a `masked` ledger entry.
 These limits apply to the keyword. Ordinary photo and PDF handling is separate.
