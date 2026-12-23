@@ -33,6 +33,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
   - The Read hook now refuses a PDF too, in every mode, also when `jq` is missing with it. The message gives the install command, how to turn the plugin off, and `CHEAPSHOT_PASSTHROUGH=1`. Other files are read as usual.
   - cheapshot-paste already held a pasted image back in that case; its message now gives the install command and how to turn the plugin off.
   - The program is unchanged. Update both plugins and start a new session.
+- When the one-time setup after an install or a macOS update has failed, the image Read that waited for it gets the ordinary refusal. It said cheapshot was still getting ready and to ask again in a minute, which would not have helped.
 - The first image after an install or a macOS update gets read (Claude Code plugin 0.3.5, cheapshot-paste 0.1.5; the binary is unchanged). macOS prepares its text reader once for each new program, about 30 s, longer than the 25 s a read gets, so the first image was refused.
   - The Read hook now runs `cheapshot warm` first when it has not finished for this binary and macOS build, waits up to 65 s for it, then reads the image. If that warm-up fails, later reads do not wait for it again. PDFs keep their usual limits. The spinner says the first image can take about 30 seconds.
   - A first paste waits for `cheapshot warm` too, up to 75 s, and says it is getting ready. Before, it stopped after 5 s and asked for the image again.

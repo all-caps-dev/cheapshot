@@ -1787,8 +1787,9 @@ ready_name() {
   [ "$#" -ge 6 ] && printf 'ready.%s-%s-%s' "$1" "$6" "$(sw_vers -buildVersion 2>/dev/null)"
 }
 vision_ready() { [ -f "$warm_dir/$ready" ]; }
-# True when a first read ran out of time because the one-time setup is still going.
-setting_up() { [ "$first_read" = 1 ] && ! vision_ready; }
+# True when a first read ran out of time because the one-time setup is still going. Not when that
+# setup has failed (the "tried." file): asking again would not help, so the ordinary refusal applies.
+setting_up() { [ "$first_read" = 1 ] && ! vision_ready && [ ! -f "$warm_dir/tried.${ready#ready.}" ]; }
 # CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
 # -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
 # failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and

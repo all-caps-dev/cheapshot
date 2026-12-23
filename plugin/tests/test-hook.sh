@@ -2965,6 +2965,7 @@ case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fa
 fresh
 export WARM_RC=3; first_hook 1 3
 denied "first read: the setup failed"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: the Read that waited for a failed setup says to ask again: $o";; *"cheapshot allow"*) pass "first read: the Read that waited for a failed setup gets the ordinary message";; *) fail "first read: failed setup, waiting Read: $o";; esac
 n=$(grep -cx warm "$FAKE_LOG"); first_hook 1 3; unset WARM_RC
 denied "first read: after a failed setup"
 [ "$(grep -cx warm "$FAKE_LOG")" = "$n" ] && pass "first read: a failed setup is not run again (${el}s)" || fail "first read: a failed setup ran again"
