@@ -165,7 +165,7 @@ block. The model cannot change them mid-session.
 | Variable | Effect |
 |---|---|
 | `CHEAPSHOT_ALLOW_RAW=1` | Lets `raw: true` through on `cheapshot_ocr` and `cheapshot_video`. Without it, `raw` is refused before the binary runs. Only the exact value `1` counts. The server enforces it, so it works with any binary. |
-| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call; a broken default file is skipped with a warning. The server passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/redaction/#rules-file-version-2) never thins out what the agent sees. |
+| `CHEAPSHOT_RULES=/abs/rules.json` | Extra redaction rules for every call. Without it, `rules.json` next to the ledger is used if present. A named file that is missing or broken fails the call, and so does a default file that cannot be read or parsed (the error names the file and the reason); an unknown preset, rule name or key in the default file is only a warning. The server passes `--all-rules` on every read, so a preset or switch in a [version 2 rules file](/redaction/#rules-file-version-2) never thins out what the agent sees. |
 | `CHEAPSHOT_BIN` | Path to the binary, if it is not on `PATH`. |
 
 `CHEAPSHOT_STRICT` belongs to the [Claude Code hook](/claude-code/#strict-mode).

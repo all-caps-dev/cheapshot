@@ -245,7 +245,10 @@ hit too.
 ```
 
 Custom rules run before the built-in rules, so a pattern of yours wins over a
-looser built-in that would otherwise swallow the same text.
+looser built-in that would otherwise swallow the same text. A custom rule that
+matches only part of a secret can leave the rest of it visible, because the
+built-in rule no longer sees the whole secret, so write the pattern to match the
+whole thing.
 
 A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
 so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
@@ -328,18 +331,32 @@ account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
 
 A file you name (`--rules` or `$CHEAPSHOT_RULES`) is strict: an unknown preset,
 an unknown rule name, an unknown top-level key, a version other than 2, or a
-malformed object exits 2. The default `rules.json` prints a stderr warning
-instead and keeps going. An unknown preset there means `everything` and an
-unknown rule name is ignored, so those mistakes redact more. A preset under
-`presets` with a built-in preset's name is ignored, and a `preset` or
-`--preset` that names it means `everything` too, never the built-in one, which
-may keep fewer rules on than yours. Two do not: an
-unknown top-level key is ignored, so a misspelt `rules` drops every custom rule,
-and a default file that cannot be read or parsed, or that has one invalid custom
-rule (a bad regex, a duplicate or badly formed name) or an unsupported version,
-runs the built-in rules only, without any of your custom rules. Through the hook or the MCP server that warning is easy to
-miss. If your custom rules matter, name the file with `$CHEAPSHOT_RULES` so a
-mistake stops the run. An unknown `--preset` exits 2 either way. Rule names match in plain ASCII only, so a
+malformed object exits 2.
+
+The default `rules.json` is strict about the file as a whole and lenient about
+names. One that cannot be read or parsed, or that has one invalid custom rule (a
+bad regex, a duplicate or badly formed name) or an unsupported version, exits 2
+as well, and the error names the file and the reason, for example
+`cheapshot: rules file /Users/me/Library/Application Support/cheapshot/rules.json: rule MY_TOKEN: invalid pattern sk-(`.
+The hooks deny the read on that error and the MCP server fails the call, so
+nothing is read without your custom rules: fix the file, or move it away to run
+the built-in rules alone. Earlier versions skipped such a file with a stderr
+warning and ran the built-in rules alone, which dropped every custom rule where
+an agent never saw the warning. A read with redaction off (`--raw`) loads no
+rules file, so a broken one does not stop it. The default file is optional, so
+one that cheapshot does not find is not an error. Name the file with
+`$CHEAPSHOT_RULES` when its absence should stop the run.
+
+For a wrong name the default file prints a stderr warning and keeps going. An
+unknown preset there means `everything` and an unknown rule name is ignored, so
+those mistakes redact more. A preset under `presets` with a built-in preset's
+name is ignored, and a `preset` or `--preset` that names it means `everything`
+too, never the built-in one, which may keep fewer rules on than yours. One
+mistake redacts less: an unknown top-level key is ignored, so a misspelt `rules`
+drops every custom rule. The run is marked, but through the hook or the MCP
+server that is easy to miss. If your custom rules matter, name the file with
+`$CHEAPSHOT_RULES`, where an unknown key stops the run too. An unknown
+`--preset` exits 2 either way. Rule names match in plain ASCII only, so a
 lookalike such as `ſecret` names nothing.
 
 A preset's name is shown as one line of plain ASCII in the weakened-run notice,
