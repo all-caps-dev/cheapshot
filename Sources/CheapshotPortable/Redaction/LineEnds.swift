@@ -42,7 +42,7 @@ extension LineEnds {
     /// ``lf(_:)`` for RTF source (CHE-843): every line end becomes LF as in ``lf(_:)``, and each
     /// `\binN` control word whose N bytes of binary data held a CR gets its N rewritten to the
     /// data's length after that, so an RTF reader skips exactly the data and not the text or `}`
-    /// after it. ``MarkupDecode/rtfView(_:separated:breakMark:groupMark:variants:foldLineEnds:)`` skips `\binN`
+    /// after it. ``MarkupDecode/rtfView(_:separated:breakMark:groupMark:variants:foldLineEnds:fallbacks:base:)`` skips `\binN`
     /// data by counting N scalars; with a CRLF in the data folded to one LF, it would read one
     /// scalar past the data for each one, and its views would lose what follows (an escaped key
     /// right after a picture's data, say).

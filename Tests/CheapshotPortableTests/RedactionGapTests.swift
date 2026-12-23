@@ -323,12 +323,14 @@ final class RedactionGapTests: XCTestCase {
     // opener (`{\\footerr`) as the value, so the old reading always masks something, its
     // output stands (gap 7's rule), and the new reading that joins the value is never reached.
     // The bare `\\footer` and empty variant groups are masked (RTFSkippedGroupJoinTests).
+    // The key here is `api_key`: after a password key the old reading's text (`page 1<value>`)
+    // is a value with spaces, which SECRET now takes whole, so that key no longer shows the gap.
     func testRTFValueAfterAVariantGroupWithText() {
         let value = Self.assemble("hunt" + Self.m + "er22zq")
         // Control: the bare word with the same text is masked.
-        let bare = Redactor().redactMarkup("{\\rtf1 password:{\\footer page 1}\(value)\\par}", format: .rtf).text
+        let bare = Redactor().redactMarkup("{\\rtf1 api_key:{\\footer page 1}\(value)\\par}", format: .rtf).text
         XCTAssertFalse(bare.contains(value), bare)
-        let variant = Redactor().redactMarkup("{\\rtf1 password:{\\footerr page 1}\(value)\\par}", format: .rtf).text
+        let variant = Redactor().redactMarkup("{\\rtf1 api_key:{\\footerr page 1}\(value)\\par}", format: .rtf).text
         XCTExpectFailure("CHE-838 gap: variant group with text, needs the CHE-498 redesign", strict: true) {
             XCTAssertFalse(variant.contains(value), variant)
         }

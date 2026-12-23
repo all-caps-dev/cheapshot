@@ -1,6 +1,7 @@
 #!/bin/sh
 # End-to-end check for `cheapshot mask` (NOV-95), POSIX sh. Renders a fake settings page with a
-# fake token and phone number in headless Chrome at 2x, masks the screenshot with the binary given,
+# fake token and phone number in headless Chrome at 2x (scripts/render-mask-page.sh), or takes that
+# page's image as a second argument (CI renders it on Linux), masks it with the binary given,
 # checks by pixel sampling (never by looking) that the secret lines are fully black and normal
 # lines are untouched, then runs the plugin's Read hook against the real binary: the original is
 # denied with a pointer to #pixels, the masked copy is allowed once through a fresh checked copy
@@ -12,16 +13,17 @@
 # CHE-363: a read this script makes that times out retries once after a fresh warm-up
 # (vision_read below).
 #
-# Usage: scripts/check-mask.sh <path to a cheapshot binary>   (default ./cheapshot)
+# Usage: scripts/check-mask.sh [path to a cheapshot binary] [page.png]   (default ./cheapshot, fresh render)
 # On a Mac that runs other Vision tests, take the Vision lock (scripts/vision-lock.sh) first:
 #   CHEAPSHOT_VISION_LOCK=/Users/Shared/cheapshot-vision.lock scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot
-# Needs: Google Chrome, jq, swift, exiftool. Writes only to a temp dir it removes on exit.
+# Needs: jq, swift, exiftool, and Google Chrome when no page.png is given.
+# Writes only to a temp dir it removes on exit.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(cd "$(dirname "${1:-./cheapshot}")" && pwd)/$(basename "${1:-./cheapshot}")
-chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+page="${2:-}"
 [ -x "$bin" ] || { echo "no binary at $bin"; exit 2; }
-[ -x "$chrome" ] || { echo "Google Chrome not found"; exit 2; }
+[ $# -lt 2 ] || [ -s "$page" ] || { echo "no page image at $page"; exit 2; }
 command -v exiftool >/dev/null 2>&1 || { echo "exiftool not found (brew install exiftool)"; exit 2; }
 W=$(mktemp -d)
 trap 'rm -rf "${W:?}"' EXIT
@@ -29,26 +31,12 @@ fails=0
 pass() { echo "ok  $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-# The fake token is assembled in the page's script so no whole token sits in this file. It is not
-# a real credential. Large monospace text, like a terminal or a settings pane.
-cat > "$W/page.html" <<'HTML'
-<!doctype html><meta charset="utf-8">
-<style>body{font:28px Menlo,monospace;margin:40px;background:#fff;color:#222} p{margin:0 0 28px}</style>
-<p>Account settings</p>
-<p>Display name: Demo User</p>
-<p id="t"></p>
-<p>Phone: (212) 555-0147</p>
-<p>Theme: Dark</p>
-<script>document.getElementById('t').textContent = 'API token: ' + 'ghp_' + 'Fake1234Test5678' + 'Demo9012Abcd';</script>
-HTML
-
-# Burst run, no server: a throwaway profile, one screenshot, exit. The mock keychain and no
-# background networking or component updates keep Chrome from leaving state in the login
-# keychain or ~/Library, which persists on a self-hosted runner.
-"$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir="$W/profile" \
-  --use-mock-keychain --disable-background-networking --disable-component-update \
-  --force-device-scale-factor=2 --window-size=1000,520 --screenshot="$W/page.png" "file://$W/page.html" >/dev/null 2>&1
-[ -s "$W/page.png" ] || { echo "Chrome wrote no screenshot"; exit 1; }
+# The page: the image given, or a fresh render.
+if [ -n "$page" ]; then
+  cp "$page" "$W/page.png" || exit 1
+else
+  sh "$here/render-mask-page.sh" "$W/page.png" || exit 1
+fi
 
 # Two folders: the Read hook refuses a cheapshot home inside $TMPDIR (CHE-920), as for real.
 export TMPDIR="$W/tmp"   # the agent temp dir; the default mask folder is under CHEAPSHOT_HOME (CHE-916)
@@ -227,5 +215,5 @@ echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all 
 PIXELS_RETRIES="$W/retries" PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
 
 echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
-echo "rerun: sh scripts/check-mask.sh $bin"
+echo "rerun: sh scripts/check-mask.sh $bin${page:+ $page}"
 [ "$fails" = 0 ]

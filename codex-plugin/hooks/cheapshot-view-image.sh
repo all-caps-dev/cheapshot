@@ -91,9 +91,13 @@ fi
 
 # A deny: $1 is what the model sees, $2 what the user sees (systemMessage and stderr). Built in a
 # buffer, so a jq that fails part way prints nothing of it, and a fixed deny goes out instead.
+# What the finished read said about redaction (redaction_word, below); empty until then, so a value
+# left in the environment counts for nothing.
+rw=
 deny() {
   dm=$2
   [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
+  [ "$rw" = off ] && dm="$dm Redaction is OFF."
   echo "$dm" >&2
   if dr=$(jq -n --arg r "$1" --arg m "$dm" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}, systemMessage: $m}') \
@@ -333,6 +337,19 @@ band_limit_line() {
   return 0
 }
 
+# One word for what $1, the JSON of a read, says about redaction:
+#   on    redacted: true, or no such field (an older binary)
+#   off   redacted: false with redaction_switch "off": a person ran `cheapshot redaction off`
+#   bad   anything else, or jq failed. Unredacted text with no such record never reaches the model.
+redaction_word() {
+  rw_w=$(printf '%s' "$1" | jq -r '
+    if type != "object" then "bad"
+    elif has("redaction_switch") then (if .redaction_switch == "off" and .redacted == false then "off" else "bad" end)
+    elif has("redacted") and .redacted != true then "bad"
+    else "on" end' 2>/dev/null)
+  case "$rw_w" in on|off) printf '%s' "$rw_w" ;; *) printf bad ;; esac
+}
+
 # Record a use of an allow entry in the ledger. Best effort, bounded like every binary run.
 note() {
   [ -n "$review_only" ] && return 0
@@ -344,12 +361,12 @@ note() {
 # " Its error: <line>." for the user message of a failed read (CHE-240): the first line of the
 # binary's stderr that is not a warning or the stats line, shown only after the binary's own
 # --text redaction with every built-in rule. A line over 4096 characters is withheld, and a line
-# whose redaction run fails is withheld: an unredacted line is never shown. The model is never
-# told any of it.
+# whose redaction run fails is withheld. With redaction switched off, the user sees the line as it
+# is. The model is never told any of it.
 err_detail() {
   [ "${ed_none:-0}" = 1 ] && return 0
   [ "$errf" = /dev/null ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: redaction is OFF ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
   [ -n "$ed_l" ] || return 0
   if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
     printf ' Its error line is too long to redact here, so it is not shown.'
@@ -385,7 +402,7 @@ failed() {
   mdeny="cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot on any image in a terminal to see it, then fix the file or unset CHEAPSHOT_RULES."
+         "cheapshot: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ ! -e "$rpath" ] && [ ! -L "$rpath" ] && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # Nothing to keep out, but view_image must not run on a name the hook did not read: if a file
     # appeared there before the tool ran, it would go to the model unread.
@@ -891,6 +908,11 @@ elif [ "$sc" != 0 ]; then
        "cheapshot: jq failed while checking the read of $path, so view_image was denied."
 fi
 
+# Checked before any text is taken out of the result, so this deny can hold none of it.
+rw=$(redaction_word "$out")
+[ "$rw" != bad ] || deny "cheapshot read $path but did not confirm the text was redacted, so view_image was denied. Tell the user; do not retry another way." \
+  "cheapshot: the read of $path did not say it was redacted, and did not say you turned redaction off, so view_image was denied. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot)."
+
 # Whether this binary's `cheapshot mask` is safe to name: a plain X.Y.Z of at least 0.6.1 in the
 # "version" field of the run above. Anything else counts as old.
 mask_ok=$(printf '%s' "$out" | jq -r "$mask_ok_jq" 2>/dev/null)
@@ -991,6 +1013,11 @@ fi
 if [ -n "$flag" ]; then
   model_line="cheapshot: $flag ${model_line#cheapshot: }"
   user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
+fi
+# A person ran `cheapshot redaction off`: the text is as read, and both lines say so.
+if [ "$rw" = off ]; then
+  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
+  user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
 fi
 echo "$user_line" >&2
 # The text goes to jq on stdin (-R -s reads it as one raw string), never as an argument, so a big

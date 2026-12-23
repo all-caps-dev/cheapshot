@@ -5,7 +5,7 @@ description: The cheapshot command in the terminal, its options, and the exit co
 
 This page is for the `cheapshot` command in a terminal. If you use the plugin in
 the Claude desktop app, you do not need it: give Claude the path of a screenshot,
-as on the [install page](/cheapshot/install/#try-it).
+as on the [install page](/install/#try-it).
 
 Most runs are one command and a file:
 
@@ -16,7 +16,8 @@ cheapshot --pages 3-5 report.pdf   # a page range
 cheapshot --cleanshot              # newest CleanShot capture (falls back to ~/Desktop)
 cheapshot --cleanshot 3            # newest three
 cheapshot --newest ~/Desktop 2     # newest two in any folder
-cheapshot --raw shot.png           # skip redaction
+cheapshot --raw shot.png           # skip redaction for this run
+cheapshot redaction off            # skip it for every run, until: cheapshot redaction on
 cheapshot --json shot.png          # structured output: text, lines with boxes, redaction counts
 cheapshot --stats shot.png         # token savings to stderr
 cheapshot --rules my-rules.json shot.png   # extra redaction rules
@@ -34,7 +35,7 @@ cheapshot --ledger --days 7        # savings for the last week
 ```
 
 `cheapshot allow <path>` lets the next Read of that image or PDF through the
-[Claude Code](/cheapshot/claude-code/) plugin's hook for five minutes.
+[Claude Code](/claude-code/) plugin's hook for five minutes.
 
 Two forms are plumbing for the plugin's `#pixels` hooks, not for typing:
 `cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
@@ -56,7 +57,7 @@ language correction off so hashes and tokens are not "corrected" into words.
 
 Custom rules are a JSON array: `[{"name": "TICKET", "pattern": "\\bINT-\\d{6}\\b", "caseInsensitive": true}]`.
 They run before the built-in rules. The file can also be a version 2
-object that switches built-in rules off; see [Redaction](/cheapshot/redaction/#rules-file-version-2).
+object that switches built-in rules off; see [Redaction](/redaction/#rules-file-version-2).
 
 ## Input modes
 
@@ -69,7 +70,7 @@ skip image OCR entirely: `cheapshot --video <file.mp4>` walks a screen
 recording, and `cheapshot --text <file|->` redacts text that is already text
 (`-` reads stdin); `--cost-of <file>` with it names the image or PDF the text came
 from and writes one ledger line pricing that file from its sizes alone (see
-[Ledger](/cheapshot/ledger/#text-with-a-known-source---cost-of)). A text file named like any other input (`cheapshot notes.txt`,
+[Ledger](/ledger/#text-with-a-known-source---cost-of)). A text file named like any other input (`cheapshot notes.txt`,
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
@@ -107,7 +108,8 @@ or `"file_url"`; a copied PDF puts its hash and page count under `"document"`,
 never its path. macOS only.
 
 Clipboard text is never read: use `pbpaste | cheapshot --text -` for that.
-Redaction is always on, so `--raw` is a usage error with it, and so are files,
+`--raw` is a usage error with it (only
+[`cheapshot redaction off`](/redaction/#turn-redaction-off) turns its redaction off), and so are files,
 `--pages` and the other input modes. Blank text is a failure, stricter than a
 file read: exit 1, or exit 3 when a screenshot-like image is still blank after
 the retry (likely a cold start, so try again).
@@ -147,8 +149,8 @@ as JSON `[{name, pattern, caseInsensitive}]`.
 
 A run with any built-in rule off says so: one stderr line, a `rules` key in
 `--json`, and `rules_off` on the
-[ledger](/cheapshot/ledger/) line. See
-[Rules file version 2](/cheapshot/redaction/#rules-file-version-2).
+[ledger](/ledger/) line. See
+[Rules file version 2](/redaction/#rules-file-version-2).
 
 ## Output
 
@@ -169,7 +171,7 @@ counts at the older tier instead, up to 1,568 tokens on Claude 4.6 and earlier.
 The accepted values are `high` (the default) and `standard`, in any case; unset
 or empty counts at high. Any other value prints one warning line on stderr and
 falls back to counting images and video at high. Gemini and OpenAI count images
-differently: see [savings by vendor](/cheapshot/introduction/#savings-by-vendor).
+differently: see [savings by vendor](/introduction/#savings-by-vendor).
 
 A PDF page counts by Anthropic's rule for PDFs
 ([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs), pages read 2026-12-21):
@@ -188,7 +190,10 @@ cheapshot 0.7.3 (#398); 0.7.2 and earlier count a page as an image alone.
 The payload is one object: `version`, `results[]`, the run totals
 `image_tokens` and `text_tokens`, each the sum over `results[]`, and
 `redacted`: `true` when redaction ran, `false` for a `--raw` run, whose `text`
-is the OCR text as recognized. `redacted` is on every payload, so treat a
+is the OCR text as recognized. While
+[`cheapshot redaction off`](/redaction/#turn-redaction-off) is in
+effect, `redacted` is `false` and `redaction_switch` is `"off"`; the key is
+absent otherwise. `redacted` is on every payload, so treat a
 payload without it (a binary older than 0.7.1) as unknown, not as redacted.
 `true` says redaction ran, not that every rule did: see the `rules` key below.
 Each `results[]` entry is one input:
@@ -263,14 +268,14 @@ document's page count). Each `pages[]` entry has `n`, `lane` (`text` or
 `scan`), `width` and `height` (the page rendered at 2x, in pixels) and its own
 `lines[]`. On a text lane page, `bbox` is in PDF points and `confidence` is
 always `1`. On a scan lane page, `bbox` is in pixels of the 2x render. See
-[PDF](/cheapshot/pdf/).
+[PDF](/pdf/).
 
 :::tip
 Layout question, no pixels? Compare `lines[].bbox`: find the line you care
 about, then the lines whose boxes sit next to it or under it. Arrows and shapes
 are not text, so this is inference from word positions, not sight. Say so when
 you answer. [What line boxes can and can't
-show](/cheapshot/claude-code/#layout-hints-and-when-to-use-pixels) has the list.
+show](/claude-code/#layout-hints-and-when-to-use-pixels) has the list.
 :::
 
 A run with any built-in rule switched off adds a top-level
@@ -296,9 +301,9 @@ nothing. Have a person look at the masked copy before it is shared.
 
 In Claude Code, type `#pixels` after Claude reads an image, or `#pixels shot.png`
 to pick one. Claude gets a masked copy, once, within five minutes. The steps are
-on the [Claude Code page](/cheapshot/claude-code/#masked-images).
+on the [Claude Code page](/claude-code/#masked-images).
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -312,7 +317,7 @@ on the [Claude Code page](/cheapshot/claude-code/#masked-images).
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
+See [redaction limits](/redaction/#masked-images), including what a shell outside a sandbox can still do.
 
 ## Masked copy
 
@@ -367,7 +372,7 @@ between two panes can merge them into one column), so mask also reads each
 pass sorted without its faint lines, and the text output's own lines. A key
 and its value that OCR read as two boxes on one row are both painted, read
 with the same keyed rules as the text output (see
-[Redaction](/cheapshot/redaction/#no-rule-spans-a-line)), and a reading a
+[Redaction](/redaction/#no-rule-spans-a-line)), and a reading a
 banded read set aside is read with the boxes beside it on its row. Mask also
 paints the whole box of every line the text output's own redaction changed, so
 a line the text output hides is painted however its hit was joined. Mask
@@ -438,6 +443,35 @@ line (a box with no width or no height), it prints once: the repeat is dropped
 when a reading that stays has the same text, covers its box and is at least as
 confident. A copy shifted by a pixel or two stays, and redaction covers both.
 
+### Speed and memory
+
+On an image taller than 512 px, cheapshot starts a helper copy of itself, and
+the two read the bands side by side. A helper takes 105 to 310 MB while the read
+runs, more on a larger image. The setting has three values, and none of them
+changes the text or what is redacted:
+
+| Value | Helpers |
+|---|---|
+| `automatic` (default) | One. None on a Mac with under 8 GB of memory or three cores, or while macOS reports critical memory pressure. |
+| `low-memory` | None. |
+| `fastest` | One for every three bands, up to one per three cores, whatever the memory. Faster than `automatic` only on a very tall image. |
+
+Set it for one run:
+
+```bash
+CHEAPSHOT_SPEED=low-memory cheapshot shot.png
+```
+
+To set it for every run, the plugins' included, put this in
+`~/Library/Application Support/cheapshot/settings.json` (or in `$CHEAPSHOT_HOME`).
+The variable wins over the file:
+
+```json
+{"speed": "low-memory"}
+```
+
+Any other value prints one warning line on stderr and counts as `automatic`.
+
 ## PDF
 
 `--pages <N|N-M>` limits a PDF to one page or a range. The default is all
@@ -445,7 +479,7 @@ pages.
 
 `--force-ocr` OCRs every PDF page and ignores its text layer. Without it, a
 page keeps its text layer only when the layer agrees with an OCR of the page.
-See [PDF](/cheapshot/pdf/).
+See [PDF](/pdf/).
 
 ## Video
 
@@ -454,10 +488,10 @@ worth reading, default `0.25`. `--max-frames <n>` caps how many frames a
 recording contributes, default `200`. `--dedupe <f>` drops a screen that is at
 least this similar to the one before it, default `0.90`. `--frames-at` and
 `--chapters` read the times you choose; see
-[Video](/cheapshot/video/#cut-free-screens).
+[Video](/video/#cut-free-screens).
 
 ## Ledger
 
 `--ledger` prints the cumulative savings across every run. `--no-ledger` runs
-without recording this one. The [Ledger page](/cheapshot/ledger/) has the rest of
+without recording this one. The [Ledger page](/ledger/) has the rest of
 its options. `--version` prints the version and exits.

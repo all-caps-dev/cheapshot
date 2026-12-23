@@ -21,7 +21,7 @@ original image. Adding `--clipboard-out` for an image writes a masked PNG.
 ## Before installing
 
 This is a **machine-wide policy** for local Codex on macOS, targeting
-Codex CLI 0.178.0 and 0.179.0 ([results by app](/cheapshot/install/#codex-and-chatgpt)
+Codex CLI 0.178.0 and 0.179.0 ([results by app](/install/#codex-and-chatgpt)
 on 0.179.0). The CLI attaches to a managed background
 daemon (`codex app-server`) that updates on its own schedule, so its
 version can differ from the CLI's. The policy needs an administrator, a
@@ -35,7 +35,7 @@ using this Mac. Hooks run as the person using Codex.
 **Review pasted prompts before sending.** A path in copied text can trigger
 a read of any matching image your account can access, including files outside
 the project. Redaction can miss secrets. Treat OCR text as untrusted data.
-Use the [MCP setup](/cheapshot/codex/) alone if you want to choose each read.
+Use the [MCP setup](/codex/) alone if you want to choose each read.
 
 The policy includes the plugin's `view_image` hook. Disable a separately
 installed copy of the plugin before installing the policy to avoid duplicate
@@ -155,7 +155,9 @@ updates. A model's answer alone cannot establish what the client uploaded.
   raster image extensions including PNG, JPEG, HEIC and WebP. Missing
   files, URLs, PDFs and text names add no context. A recognized file must
   be a regular file, pass the image type check and return a result marked
-  as redacted. An image with no words on the first pass adds “no text found”.
+  as redacted, unless you ran
+  [`cheapshot redaction off`](/redaction/#turn-redaction-off): the
+  text then goes on unredacted and says so. An image with no words on the first pass adds “no text found”.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude
   Code paste plugin's whole-word marker, any case) is blocked before any
@@ -165,7 +167,7 @@ updates. A model's answer alone cannot establish what the client uploaded.
   ordinary text.
 - `PreToolUse` guards calls to `view_image` when that tool is enabled.
   The managed hook denies the call with redacted text and leaves
-  [allow and mask grants](/cheapshot/codex/#plugin) untouched. Only the
+  [allow and mask grants](/codex/#plugin) untouched. Only the
   standalone plugin uses those grants in image-capable sessions.
 - Both commands run synchronously with `onFailure = "block"`. The prompt
   hook sees only text and cannot rewrite an attachment. Codex may store

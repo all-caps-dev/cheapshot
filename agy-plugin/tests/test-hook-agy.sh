@@ -108,6 +108,29 @@ fresh; png "$T/shot.png"
 run "$(read_in "$T/shot.png")"
 want_deny "png via read_file returns the text" "hello world"
 want_deny "png reply has the savings line" "cheapshot: 1018 image tokens -> 37 text tokens"
+# `cheapshot redaction off`: the text is as read, so the reply must not call it redacted.
+fresh; png "$T/shot.png"
+run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"s","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"lines":[]}],"image_tokens":1018,"text_tokens":9}'
+want_deny "redaction off: the text goes on" "key plain-value"
+want_deny "redaction off: the model is told" "Redaction is OFF (cheapshot redaction off), so this text is not redacted"
+case "$(reason)" in *"its redacted text"*) fail "redaction off: the text is called redacted" ;; *) pass "redaction off: the text is not called redacted" ;; esac
+# The reply must say redacted: true, or name the switch. Not redacted without it, or the two
+# contradicting each other, is denied with none of the text.
+for raw in '{"version":"0.7.4","redacted":false,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}' '{"version":"0.7.4","redacted":true,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}'; do
+  fresh; png "$T/shot.png"
+  run "$(read_in "$T/shot.png")" FAKE_RAW="$raw"
+  want_deny "redaction not confirmed: denied" "did not confirm the text was redacted"
+  case "$(reason)" in *plain-value*) fail "redaction not confirmed: the text got through" ;; *) pass "redaction not confirmed: no text in the reply" ;; esac
+done
+fresh; png "$T/shot.png"
+run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":true,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}'
+want_deny "redaction on: the text goes on as redacted" "its redacted text"
+# An empty read is denied as before, and the reply still says redaction is off.
+fresh; png "$T/shot.png"
+run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"ocr_status":"empty","retried":true,"lines":[]}],"image_tokens":1018,"text_tokens":0}'
+want_deny "redaction off, empty read: says so" "Redaction is OFF."
+fresh; png "$T/shot.png"
+run "$(read_in "$T/shot.png")"
 want_deny "png reply has the read_file marker" "[cheapshot agy hook, tool: read_file]"
 log_has "--via read_hook --all-rules --no-text-files --session 0b6f3c1e-fixture-conversation --json --stats $T/shot.png" &&
   pass "binary gets the full flag set and the path after --" || fail "binary argv: $(cat "$FAKE_LOG")"

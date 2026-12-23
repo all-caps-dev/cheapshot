@@ -1,0 +1,12 @@
+https://disc⟦⟧ord.com/api/v10/webhooks/1234567890123456789/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWx
+{"webhook":"https:\/\/hooks.sl⟦⟧ack.com\/services\/T024BE7LD\/B01HQ3KJ5ML\/x3QwErTyUiOpAsDfGhJkLzXc"}
+{"dsn":"postgres:\/\/app:s3cr3t-⟦⟧Pa55@db.internal:5432\/app"}
+{"url":"https:\/\/example.com\/a\/b"}
+DATABASE_URL=postgres://admin:hunter⟦⟧2pass@${DB_HOST}/db
+postgres://admin:hunter⟦⟧2pass@/db
+https://unpkg.com/react@18/umd/react.js
+Authorization: AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261222/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6⟦⟧789a8edb4c82c400e06b5924a6f2b5d7
+curl -H 'Authorization: Digest username="alice", nonce="abc123", response="f1d2d3e4f5a6b7c8⟦⟧d9e0f1a2b3c4d5e6"' https://example.com/x
+Authorization: required for all endpoints
+postgresql://{user}:{password}@{host}:{port}/{db}
+postgres://${DB_USER}:${DB_PASS}@${DB_HOST}/app

@@ -6,8 +6,8 @@ description: How the plugin reads screenshots for you, how to show Claude a pict
 With the cheapshot plugin, Claude Code reads the words in a screenshot or PDF
 instead of the pixels, with secrets covered first. It works the same in the
 Claude desktop app's **Code** tab, in the terminal, in VS Code, in
-[T3 Code](/cheapshot/t3-code/), and in Orca and Herdr. See
-[supported apps](/cheapshot/install/#supported-apps) for what was tested.
+[T3 Code](/t3-code/), and in Orca and Herdr. See
+[supported apps](/install/#supported-apps) for what was tested.
 
 :::note
 In the desktop app, cheapshot works only in the **Code** tab. "In the Claude
@@ -18,7 +18,7 @@ a Claude Code plugin. Use the **Code** tab, not Chat or Cowork.
 
 ## Install
 
-Follow the [install page](/cheapshot/install/) for step-by-step setup in the
+Follow the [install page](/install/) for step-by-step setup in the
 desktop app or the terminal.
 
 Already have Homebrew and the `claude` command? Run these three commands in
@@ -103,7 +103,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 - **The original.** `#pixels raw` uses only the newest image. It makes a masked
   copy and shows you how to approve the original in a terminal.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -117,7 +117,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-See [redaction limits](/cheapshot/redaction/#masked-images), including what a shell outside a sandbox can still do.
+See [redaction limits](/redaction/#masked-images), including what a shell outside a sandbox can still do.
 
 ## Originals
 
@@ -145,7 +145,7 @@ Any other message cancels the list; `#pixels` does not. A wrong code cancels it
 too, so type `#originals` for a new one. An image cheapshot could not finish
 reading is listed as `[UNCHECKED]` and never offered; an image that changed
 since Claude read it is not offered. Each view writes one `originals` line to
-the [ledger](/cheapshot/ledger/).
+the [ledger](/ledger/).
 
 The code is there because a hook cannot tell a prompt you typed from one Claude
 scheduled or another session sent. Claude does not see the code until you type it,
@@ -171,7 +171,7 @@ Orca or Herdr go through `cheapshot-paste`, the second plugin the
 included.
 
 Start a new session. In the desktop app, quit with **Command-Q** and reopen
-first. You can also [install both plugins in the app](/cheapshot/install/).
+first. You can also [install both plugins in the app](/install/).
 Desktop **Chat**, claude.ai and mobile don't run local hooks. A screenshot
 you paste there goes to Claude as it is.
 
@@ -182,7 +182,7 @@ If an image in the paste wasn't sent (still warming up, or no text found), the l
 
 Press **Ctrl+O** in the terminal to see exactly what Claude got. The desktop
 **Code** tab can't expand the message. Both keep the full text in local
-session history. [T3 Code](/cheapshot/t3-code/#attached-images) shows its own
+session history. [T3 Code](/t3-code/#attached-images) shows its own
 notice.
 
 :::note
@@ -191,7 +191,7 @@ Typing `#pixels` in the prompt with the screenshot sends a
 and Claude opens the copy with Read once, within five minutes. If masking
 fails, Claude gets the text as usual. Needs cheapshot-paste 0.1.3 or later;
 older versions sent the original unmasked. [Update the
-plugins](/cheapshot/install/#update) to get it.
+plugins](/install/#update) to get it.
 :::
 
 ### Layout hints and when to use `#pixels`
@@ -211,7 +211,7 @@ matters, add `#pixels` to the prompt with the paste.
 
 Only `cheapshot-paste` adds this block. A Read by path, the MCP tools, and the
 Codex and Antigravity proxies don't. `cheapshot --json` and `cheapshot_ocr` give
-each line's box as raw numbers instead ([JSON output](/cheapshot/use/#json-output)).
+each line's box as raw numbers instead ([JSON output](/use/#json-output)).
 
 ## The escape hatch
 
@@ -277,7 +277,7 @@ Then in `~/.claude/settings.json`:
 ```
 
 It prints `cheapshot: 41.2k saved`, the last seven days from the ledger. The number is
-[`saved_real`](/cheapshot/ledger/#how-the-run-was-asked-for---via), which leaves out text added
+[`saved_real`](/ledger/#how-the-run-was-asked-for---via), which leaves out text added
 beside a pasted image; an older binary without it gives `saved`. If you
 already have a status line command, append the segment to it:
 `your-script | tr -d '\n'; printf '  '; ~/.claude/cheapshot-statusline.sh`.
@@ -297,7 +297,7 @@ cheapshot: 2349 image tokens -> 142 text tokens. If you need the layout, ask the
 You see the estimate on stderr and in the hook's `systemMessage`. When the
 keyword is unavailable, your message has the shell-quoted terminal command that
 approves the image instead. Each run also adds a line to the
-[ledger](/cheapshot/ledger/). Some apps fold the `systemMessage` into a
+[ledger](/ledger/). Some apps fold the `systemMessage` into a
 collapsed row (the Claude desktop app's Code tab), so when a `#pixels` hint
 applies, the deny reason also asks Claude to put the savings line, word for
 word, near the end of its reply, above any closing line your own rules require.
@@ -314,6 +314,40 @@ the file starts with image magic bytes (PNG, JPEG, GIF, WebP, TIFF or
 HEIC/HEIF), which Claude Code would otherwise send as pixels. SVG is left out
 on purpose: Read shows it as XML text.
 
+macOS puts a narrow no-break space before AM or PM in a screenshot's name. A
+name typed with a plain space there still finds the screenshot: the hook reads
+the file under the name macOS gave it. If that screenshot has no text in it,
+the Read is denied and the message gives the file's exact name to ask for.
+
+It also checks Jupyter notebooks (`.ipynb`), since Read shows the image
+outputs saved in a notebook as pixels. A notebook with no image in it is read
+as usual. One that has any is denied, in every mode. The hook counts every
+image entry, in saved outputs and in images pasted into cells, which is more
+than Read shows today. The system message says how many it found and how to
+let the agent read the notebook: clear the outputs
+(`jupyter nbconvert --clear-output --inplace <notebook>`, or the editor's
+"Clear All Outputs") and take out any pasted image, or set
+`CHEAPSHOT_PASSTHROUGH=1` for the session. Clearing deletes the saved outputs
+from the file, so work on a copy to keep them. The agent is told neither. A
+notebook the hook cannot read as one JSON document is denied too. The check uses `jq`, not the binary, and without `jq` a notebook is
+denied like an image. The notebook is checked and then read in place, so one
+that changes between the check and the Read, such as an editor's autosave, is
+not checked again.
+
+### Files named with `@`
+
+Claude Code puts a file you name with `@`, such as `@shot.png`, into your
+message itself, without a Read, so the Read hook does not see it. The plugin
+keeps an image, a PDF or a notebook named that way out of the message and tells
+Claude to open it with Read. The Read hook then does what it does for a plain
+path, with the same switches. Other files are added as before, and a folder adds
+only its list of names.
+
+This needs Claude Code 2.1.290 or later and hooks modules turned on. Without
+them an image named with `@` goes to Claude as it is, so give its path without
+the `@`. From Claude Code 2.1.299, `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your
+shell or user settings also stops it: Claude Code then adds no `@` file itself.
+
 ### When the `#pixels` hint shows
 
 The keyword hint requires a valid session marker, enabled masking and a
@@ -323,16 +357,26 @@ include the path with `#pixels`. PDFs, links to PDFs, other formats, paths
 containing `/../` or `://`, and sessions without keyword support keep the
 ordinary approval hint.
 
+### When the cheapshot program is missing
+
+The plugin needs the `cheapshot` program. When it is not on `PATH`, because it
+was never installed or because Homebrew is upgrading it at that moment, every
+image and PDF Read is denied, in every mode, unless `CHEAPSHOT_PASSTHROUGH=1`
+is set.
+The system message gives the install command, `brew install
+all-caps-dev/tap/cheapshot`. Other files are read as usual. If you removed the
+program on purpose, turn the plugin off with
+`claude plugin disable cheapshot@all-caps-dev` and start a new session.
+
 ### When the pixels go through
 
-The Read goes ahead with the pixels when any of these hold. Each one except a
-missing binary or `jq` adds a zero-token `passthrough` line with its reason to
-the ledger, and `cheapshot --ledger` counts them:
+The Read goes ahead with the pixels when any of these hold. Each one adds
+a zero-token `passthrough` line with its reason to the ledger, and
+`cheapshot --ledger` counts them, except when `jq` or the `cheapshot` program is
+missing:
 
 - `CHEAPSHOT_PASSTHROUGH=1` is set in the environment.
-- `cheapshot` is not on `PATH` and the file is a PDF. The hook prints the brew
-  command once per session, to stderr and as a system message, and steps aside.
-- `jq` is not on `PATH` and the file is a PDF. The hook steps aside with no
+- `jq` is not on `PATH`, `cheapshot` is, and the file is a PDF. The hook steps aside with no
   message, so install it with `brew install jq`. Without `jq` the hook types the
   file from the raw request: by extension, by magic bytes when the name has no
   extension, and a `.pdf` name that links to an image counts as an image. An
@@ -360,6 +404,18 @@ the image yourself, then run `cheapshot allow <path>` in a terminal, or
 `cheapshot mask <path>` for a copy with any text it finds blacked out. When text
 was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
+
+A file with more than one frame (an animated GIF, a multi-page TIFF) of 16
+frames or fewer is blank only when every frame reads blank. When the first
+frame is blank the binary reads the later ones, up to 16 in all, and returns
+the text of the first frame that has any, so the model gets that text and no
+pixels. The text does not say which frame it came from, and frames after it
+are not read. A file with more frames than that after a blank first one (a
+long animation that starts on an empty frame), or with a frame that cannot be
+decoded, is an error, which the hook denies like any failed image read. This
+needs a binary later than 0.7.3: an older one reads only the first frame.
+A read from the clipboard still reads the first frame only, the one it would
+mask.
 
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
@@ -412,11 +468,17 @@ binary or no `jq`, `cheapshot allow` cannot help, so the message offers
 `brew install jq` or the binary's install, and `CHEAPSHOT_PASSTHROUGH=1` for the
 session. The agent is told none of these.
 
+An image Read whose file is not there is denied too, in every mode, and the
+message says only that the file does not exist.
+
 ### Slow reads
 
 A read that does not finish in time is never passed as pixels. Claude Code stops
-a hook after the 120 s timeout in `hooks.json` and then lets the Read go ahead as
-if the hook had said nothing, so the hook keeps its own budget for every
+a hook after the 120 s timeout in `hooks.json`. From plugin 0.3.2 the hook sets
+`"onFailure": "block"`, so on Claude Code 2.1.295 or later a hook that times
+out, crashes or cannot start blocks the Read. An older Claude Code lets the
+Read go ahead as if the hook had said nothing, so update it. The hook also
+keeps its own budget for every
 run of the binary it makes (30 s for an image, 100 s for a PDF, whose pages are
 each read in turn), and stops the binary when that is spent. Then a `.pdf` name
 that is not a link to an image, including when the binary itself reports that
@@ -625,6 +687,26 @@ limit (see [Slow reads](#slow-reads)). The wait never lets pixels through. A `wa
 90 s old, names a process that has ended, or sits in a folder that is a link or
 not yours is ignored.
 
+### The first read after an install
+
+After an install or a macOS update, macOS prepares its text reader for
+cheapshot once. That takes about 30 s, and a read stops at 25 s. So a warm-up that ends well leaves an empty
+`ready.<id>` file beside the stamp, named after this binary and this macOS
+build. When it is missing, the Read hook starts the warm-up itself if none is
+running, waits up to 65 s for it, and then gives an image its usual 30 s. That is
+95 s at most, inside the 120 s hook timeout. While it waits, Claude Code shows
+`cheapshot: checking the file (the first image after an install can take about
+30 seconds)`. If the setup needs longer still, the Read is denied and the
+message says to ask again in a minute.
+
+If the warm-up the hook started fails, the hook leaves `tried.<id>` and later Reads
+do not wait for it again, until a later warm-up ends well. A PDF never waits this
+way: its first read keeps the usual limits.
+
+A pasted image waits the same way (cheapshot-paste 0.1.5 or later), with
+`cheapshot: getting ready on this Mac, about 30 seconds` under the prompt in the
+terminal. The desktop app and T3 Code show nothing until the text is ready.
+
 A read can still start while Vision is cold, such as the first prompt with an
 image after a long pause. The time limit is the backstop for those.
 `CHEAPSHOT_NO_WARM=1` turns the warm-up off, and `CHEAPSHOT_PASSTHROUGH=1` turns
@@ -634,8 +716,8 @@ under both.
 ## Strict mode
 
 Set `CHEAPSHOT_STRICT=1` and every failure above on a PDF (missing `jq`, a PDF
-over 20 pages with no range, a missing binary, a binary error or unreadable
-output) denies the Read. On an image every
+over 20 pages with no range, a binary error or unreadable output) denies the
+Read. A missing binary denies a PDF in both modes. On an image every
 failure is denied in both modes (above). A read that runs out of time is denied
 too, in place of the question, and the system message says to run cheapshot
 directly.
@@ -647,7 +729,7 @@ blank screenshot is denied in both modes, and so is a blank image under a newer
 name (above).
 
 The plugin's MCP tools refuse `raw: true` unless `CHEAPSHOT_ALLOW_RAW=1` is set
-in the environment that starts Claude Code; see the [MCP page](/cheapshot/mcp/#environment).
+in the environment that starts Claude Code; see the [MCP page](/mcp/#environment).
 
 ## Custom rules
 
@@ -656,11 +738,20 @@ itself: `$CHEAPSHOT_RULES` if set, else `rules.json` next to the ledger
 (`~/Library/Application Support/cheapshot/rules.json`, or `$CHEAPSHOT_HOME`).
 A file you name with `--rules` or `$CHEAPSHOT_RULES` that is missing or broken
 stops the run, and the hook denies the Read in every mode, since passing the
-pixels would skip the built-in redaction too. A broken default `rules.json` is
-skipped with a warning and the built-in rules still run.
+pixels would skip the built-in redaction too. A default `rules.json` that cannot
+be read or parsed stops the run the same way, with an error that names the file
+and the reason, so a file that does not load never drops your custom rules
+unseen. A wrong preset or rule name in it is only a warning, and so is an
+unknown key: a misspelt `rules` key still drops the rules under it, with a
+notice
+([what the default file allows](/redaction/#rules-file-version-2)).
+The hook's message quotes that error, and `cheapshot --list-rules` in a
+terminal prints it too. Use plugin 0.3.6 or later with a binary that does this:
+an older hook, when it cannot keep the binary's error, asks about sending a PDF
+as-is where this one denies.
 
 The Read hook passes `--all-rules` on every read, so a
-preset or switch in a [version 2 rules file](/cheapshot/redaction/#rules-file-version-2)
+preset or switch in a [version 2 rules file](/redaction/#rules-file-version-2)
 never thins out what the agent gets through Read; custom rules still apply. The
 plugin's bundled MCP tools (`cheapshot_ocr`, `cheapshot_video`) pass it too. A binary older
 than 0.6.5 rejects the flag, and the hook runs the read once more without it;

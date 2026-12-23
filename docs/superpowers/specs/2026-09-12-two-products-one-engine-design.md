@@ -1,6 +1,6 @@
 # Cheapshot design: two products, one engine
 
-Written 2026-09-12 from docs/product-brief.md plus four decisions Ryan made in the brainstorm the same day. The brief holds the market research, the pricing, and the audit. This doc holds the architecture and the revised build order. When the two disagree, this doc wins.
+Written 2026-09-12 from the product brief (`docs/product-brief.md`, since removed; it is in git history) plus four decisions Ryan made in the brainstorm the same day. The brief holds the market research, the pricing, and the audit. This doc holds the architecture and the revised build order. When the two disagree, this doc wins.
 
 ## Decisions made in the brainstorm (2026-09-12)
 
@@ -165,7 +165,7 @@ The existing OCR-text similarity dedupe at 0.90 stays as the final gate for both
 
 ## Structured output
 
-Research pass on 2026-09-12 covered Docling, Marker, MinerU, olmOCR, Chandra, PyMuPDF4LLM, Unstructured, LlamaParse, Reducto, Chunkr, Nougat, Mistral OCR, DeepSeek-OCR, and Apple's Vision document APIs. Full report with 26 sources is in `docs/research/2026-09-12-structured-output.md`.
+Research pass on 2026-09-12 covered Docling, Marker, MinerU, olmOCR, Chandra, PyMuPDF4LLM, Unstructured, LlamaParse, Reducto, Chunkr, Nougat, Mistral OCR, DeepSeek-OCR, and Apple's Vision document APIs. Full report with 26 sources is in `site/src/content/docs/research/structured-output.md`.
 
 ### What the field converged on
 
@@ -189,7 +189,7 @@ Reading-order and multi-column solvers, formula recognition, header and footer c
 
 ## PDF input
 
-Added 2026-09-12 after Ryan pasted a Docling-based knowledge-base architecture (saved as `docs/research/2026-09-12-pdf-pipeline-notes.md`). That architecture is a Python pipeline with a parser, chunker, embeddings, vector and keyword search, object storage, and an orchestrator. None of it fits inside a sandboxed Swift engine, and the earlier research already ruled out VLM parsers for the same reason. So the split is: **cheapshot is the on-Mac lane that turns a PDF into redacted, page-addressed text; the knowledge base is a separate project that consumes that output.** Docling stays the right choice for that project on the Proxmox side.
+Added 2026-09-12 after Ryan pasted a Docling-based knowledge-base architecture (saved as `site/src/content/docs/research/pdf-pipeline.md`). That architecture is a Python pipeline with a parser, chunker, embeddings, vector and keyword search, object storage, and an orchestrator. None of it fits inside a sandboxed Swift engine, and the earlier research already ruled out VLM parsers for the same reason. So the split is: **cheapshot is the on-Mac lane that turns a PDF into redacted, page-addressed text; the knowledge base is a separate project that consumes that output.** Docling stays the right choice for that project on the Proxmox side.
 
 ### What cheapshot does with a PDF
 

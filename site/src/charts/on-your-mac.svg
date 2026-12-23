@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="chart" viewBox="0 0 1600 900" role="img" aria-label="Image, then Vision OCR, then redaction (on by default), then text: these four steps run on your Mac. The text then goes to the agent.">
+  <style>
+    /* Colours come from --chart-* properties on any parent. The second value is the light default. */
+    .chart text { font-family: var(--chart-font, "Helvetica Neue", Arial, sans-serif); font-weight: 600; font-size: 34px; letter-spacing: -0.7px; }
+    .chart .end { text-anchor: end; }
+    .chart .mid { text-anchor: middle; }
+    .chart .num { font-size: 59px; font-weight: 700; letter-spacing: -2px; }
+    .chart .h1 { font-size: 82px; font-weight: 700; letter-spacing: -2.8px; }
+    .chart .name { font-size: 42px; font-weight: 700; letter-spacing: -1.9px; }
+    .chart .note { font-size: 38px; letter-spacing: -1px; }
+    .chart .step { font-size: 39px; letter-spacing: -1px; }
+    .chart .axis { font-size: 30px; font-weight: 500; letter-spacing: -0.4px; }
+    .chart .paper { fill: var(--chart-paper, #faf9f3); }
+    .chart .tint { fill: var(--chart-tint, #e3ebff); }
+    .chart .ink { fill: var(--chart-ink, #131f30); }
+    .chart .muted { fill: var(--chart-muted, #425269); }
+    .chart .grid { fill: var(--chart-grid, #c1c8d1); }
+    .chart .blue { fill: var(--chart-blue, #1646bd); }
+    .chart .rust { fill: var(--chart-rust, #ac3617); }
+    .chart .line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .s-paper { stroke: var(--chart-paper, #faf9f3); }
+    .chart .s-ink { stroke: var(--chart-ink, #131f30); }
+    .chart .s-blue { stroke: var(--chart-blue, #1646bd); }
+    .chart .s-rust { stroke: var(--chart-rust, #ac3617); }
+  </style>
+  <!-- frame: only in the README images; the docs page has its own heading and caption -->
+  <g>
+    <rect class="paper" width="1600" height="900"/>
+    <g transform="translate(82 40)">
+      <path class="line s-blue" stroke-width="5" d="M0 12V0H12 M30 0H42V12 M0 30V42H12 M42 30V42H30"/>
+      <rect class="blue" x="10" y="14" width="22" height="5"/>
+      <rect class="blue" x="10" y="24" width="14" height="5"/>
+    </g>
+    <rect class="grid" x="80" y="110" width="1440" height="2"/>
+    <text class="ink h1" x="78" y="205">Cheapshot reads the image</text>
+    <text class="blue h1" x="78" y="291">on your Mac.</text>
+    <rect class="tint" y="770" width="1600" height="130"/>
+    <path class="line s-blue" stroke-width="5" transform="translate(80 808)" d="M27 2L49 10V26Q49 42 27 53Q5 42 5 26V10Z M16 26L24 34L38 18"/>
+    <text class="ink note" x="166" y="849">Apple’s Vision framework. No network, no cloud OCR, no extra API calls.</text>
+  </g>
+  <!-- /frame -->
+  <rect class="tint s-blue" x="82" y="369" width="1118" height="340" rx="25" stroke-width="4" stroke-dasharray="13 11"/>
+  <rect class="blue" x="116" y="344" width="219" height="54" rx="9"/>
+  <text class="paper mid" style="letter-spacing:0" x="225" y="383">Your Mac</text>
+  <g transform="translate(165 457)">
+    <path class="paper s-ink" stroke-width="6" stroke-linejoin="round" d="M8 18H104V94H8Z"/>
+    <circle class="ink" cx="34" cy="42" r="9"/>
+    <path class="ink s-ink" stroke-width="4" stroke-linejoin="round" d="M9 80L36 59L54 74L78 45L103 70V93H9Z"/>
+  </g>
+  <g transform="translate(444 457)">
+    <path class="line s-blue" stroke-width="6" d="M5 31V7H29 M83 7H107V31 M5 81V105H29 M83 105H107V81"/>
+    <path class="line s-blue" stroke-width="7" d="M32 32H80M56 32V80M44 80H68"/>
+    <path class="line s-rust" stroke-width="4" d="M0 56H112"/>
+  </g>
+  <g transform="translate(723 457)">
+    <rect class="blue" x="8" y="12" width="96" height="11" rx="3"/>
+    <rect class="blue" x="8" y="37" width="96" height="37" rx="4"/>
+    <rect class="blue" x="8" y="88" width="66" height="11" rx="3"/>
+    <path class="line s-paper" stroke-width="4" d="M37 46H29V65H37M75 46H83V65H75"/>
+  </g>
+  <g transform="translate(1002 457)">
+    <path class="paper s-blue" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" d="M19 6H72L95 29V106H19Z M72 7V30H94 M35 47H77M35 64H77M35 81H60"/>
+  </g>
+  <g transform="translate(1361 457)">
+    <path class="line s-ink" stroke-width="6" d="M56 28V11M4 57V72M108 57V72"/>
+    <circle class="ink" cx="56" cy="10" r="8"/>
+    <rect class="ink" x="12" y="26" width="88" height="73" rx="19"/>
+    <rect class="paper" x="24" y="39" width="64" height="37" rx="10"/>
+    <circle class="ink" cx="43" cy="57" r="6"/>
+    <circle class="ink" cx="69" cy="57" r="6"/>
+    <rect class="paper" x="43" y="84" width="26" height="5" rx="2"/>
+  </g>
+  <path class="line s-blue" stroke-width="5" d="M321 514h79m-14 -14 14 14 -14 14 M600 514h79m-14 -14 14 14 -14 14 M879 514h79m-14 -14 14 14 -14 14"/>
+  <path class="line s-ink" stroke-width="5" d="M1140 514h174m-14 -14 14 14 -14 14"/>
+  <text class="ink step mid" x="221" y="636">Image</text>
+  <text class="ink step mid" x="500" y="636">Vision OCR</text>
+  <text class="ink step mid" x="779" y="636">Redaction</text>
+  <text class="ink step mid" x="1058" y="636">Text</text>
+  <text class="ink step mid" x="1417" y="636">Agent</text>
+</svg>

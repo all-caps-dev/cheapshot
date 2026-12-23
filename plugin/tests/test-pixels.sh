@@ -260,6 +260,9 @@ test "$(cat "$TMPDIR/prompt")" = "#pixels raw
 hinted "$shot"
 submit '#pixels shot.png' >/dev/null
 test "$(cat "$TMPDIR/prompt")" = '#pixels shot.png'
+# A picture named with @ is the same file as its plain path; an email address is left alone.
+submit '@shot.png #pixels @"my shot.png" a@b.co' >/dev/null
+test "$(cat "$TMPDIR/prompt")" = 'shot.png #pixels "my shot.png" a@b.co'
 no_binding
 hinted "$shot"
 submit '#pixels [Image #1]' >/dev/null

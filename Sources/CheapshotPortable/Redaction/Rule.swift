@@ -109,7 +109,7 @@ public struct Rule: Sendable {
     /// Sources: OWASP Logging Cheat Sheet "Data to exclude", gitleaks generic-api-key keywords,
     /// detect-secrets KeywordDetector denylist (URLs in the redaction research report).
     private static let secretKeywords =
-        #"(?:pass(?:word|wd|phrase)?|pwd|secrets?|tokens?|credentials?|"#
+        #"(?:pass(?:word|wd|phrase|code)?|pwd|secrets?|tokens?|credentials?|"#
         + #"(?:api|access|secret|private|account|client|master|signing|encryption|auth|app)[_\-.]?key|apikey|"#
         + #"(?:auth(?:orization)?|oauth)[_\-.]?code|"#
         + #"session[_\-]?(?:id|token|key)|sessionid)"#
@@ -141,12 +141,14 @@ public struct Rule: Sendable {
     private static let excludedTokenCounter =
         #"(?<!(?:max|min|input|output|cache|total|prompt|completion|reasoning|context|num)[_\-]tokens)"#
     /// ...or a count or kind suffix after it (`token_count`, `token_type`, `pass_rate`).
-    private static let excludedKeySuffix =
+    static let excludedKeySuffix =
         #"(?<![_\-.](?:count|counts|type|types|rate|rates|limit|limits|usage|budget|total|totals|len|length|size|ratio|pct|percent|used|remaining))"#
 
     /// Password keys. A numeric value is a secret only after one of these (a PIN); after any
-    /// other keyword a number is a count or a setting (`token_limit: 100000`).
-    private static let passwordKeys = #"(?:pass(?:word|wd|phrase)?|pwd)"#
+    /// other keyword a number is a count or a setting (`token_limit: 100000`). `passcode` is one
+    /// too, here and in ``secretKeywords``: `passcode: 482913` used to stay, while the prose form
+    /// (`the passcode is ...`) was already read.
+    static let passwordKeys = #"(?:pass(?:word|wd|phrase|code)?|pwd)"#
 
     /// A flag's value: quoted (the quotes stay) or a bare word. Every branch is a capture group.
     private static let flagValue = #"(?:"([^"\r\n]{1,256})"|'([^'\r\n]{1,256})'|([^\s"'`]{1,256}))"#
@@ -390,6 +392,11 @@ public struct Rule: Sendable {
         return out
     }
 
+    /// Discord webhook URLs, with or without an API version in the path
+    /// (`/api/webhooks/...`, `/api/v10/webhooks/...`). The versioned form is the one Discord's
+    /// own docs and clients write, and it used to stay whole.
+    static let discordWebhook = #"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/\d{17,20}/[A-Za-z0-9_\-]{30,}"#
+
     /// Ordered most specific first, so a key is not eaten by a looser rule. The validators are
     /// passed as non-capturing closures: an unapplied reference to a static method is not a
     /// `@Sendable` function value, even when the method is pure.
@@ -431,8 +438,12 @@ public struct Rule: Sendable {
         Rule(name: "STRIPE_KEY",  pattern: #"\bwhsec_[A-Za-z0-9+/=]{24,}"#, options: []),
         // Webhook URLs carry their secret in the path. TOKEN skips anything with "://", so
         // without these rules the whole URL reached the model.
-        Rule(name: "SLACK_WEBHOOK", pattern: #"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9_\-/]{20,}"#),
-        Rule(name: "DISCORD_WEBHOOK", pattern: #"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_\-]{30,}"#),
+        // Both also read a URL written with JSON-escaped slashes (`https:\/\/hooks...`), as late
+        // hits (EscapedSlash.swift): with no `://` in it, neither pattern saw the URL.
+        Rule(name: "SLACK_WEBHOOK", pattern: #"https?://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9_\-/]{20,}"#,
+             lateMatcher: { text in AddedReadings.ranges { EscapedSlash.slackWebhookRanges(in: text) } }),
+        Rule(name: "DISCORD_WEBHOOK", pattern: discordWebhook,
+             lateMatcher: { text in AddedReadings.ranges { EscapedSlash.discordWebhookRanges(in: text) } }),
         Rule(name: "SLACK_TOKEN", pattern: #"\b(?:xox[abposre]|xapp)-[A-Za-z0-9\-]{10,}\b"#, options: []),
         Rule(name: "NPM_TOKEN",   pattern: #"\bnpm_[A-Za-z0-9]{36}\b"#, options: []),
         Rule(name: "PYPI_TOKEN",  pattern: #"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{30,}"#, options: []),
@@ -463,13 +474,20 @@ public struct Rule: Sendable {
         // (16 s on 100,000 characters of "eyJaaaaaaaa-"). Now only the first eyJ of a run starts.
         Rule(name: "JWT",         pattern: #"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"#, options: []),
         // PEM headers, plus the PGP armor header ("-----BEGIN PGP PRIVATE KEY BLOCK-----").
-        Rule(name: "PRIVATE_KEY", pattern: #"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"#, options: []),
+        // The body lines below a header are late hits (KeyBlock.swift), one token a line: TOKEN
+        // takes most of them, but not a line that opens with `/`, which it reads as a path.
+        Rule(name: "PRIVATE_KEY", pattern: #"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"#, options: [],
+             lateMatcher: { text in AddedReadings.ranges { KeyBlock.bodyRanges(in: text) } }),
 
         // --- Credentials identified by their position, not their shape. ---
         // user:password inside a URL. A linear scanner with no password length cap (RDS IAM
         // tokens run to ~700 characters); its rules are in URLCreds.swift. Runs before EMAIL,
         // which would otherwise read "pass@host.com" as an address.
-        Rule(name: "URL_CREDS", pattern: URLCreds.referencePattern, matcher: { URLCreds.ranges(in: $0) }),
+        // Late hits: the same scan with a host that is not written out after the `@`
+        // (`@${DB_HOST}`, `@%2Fvar%2Frun`, `@/db`; URLCreds.wideHostRanges), and both scans over
+        // a URL written with JSON-escaped slashes (EscapedSlash.swift).
+        Rule(name: "URL_CREDS", pattern: URLCreds.referencePattern, matcher: { URLCreds.ranges(in: $0) },
+             lateMatcher: { text in AddedReadings.ranges { URLCreds.wideHostRanges(in: text) + EscapedSlash.urlCredsRanges(in: text) } }),
         // CHE-475: a Bearer token part of which an earlier rule already replaced
         // (`[GITHUB_PAT]-tail`, `xy-[GITHUB_PAT]-tail`). Runs before the plain BEARER rule
         // below, which stops at the `[` and left the rest in the clear. A linear scanner, as a
@@ -518,9 +536,12 @@ public struct Rule: Sendable {
         // CHE-626 item 1: BANK_ACCT reads the text before these values go, as it does for the
         // session keys below (CHE-607): a value can hold an account cue (`token=acct:x <number>`).
         // The same cue read is on the `--flag`, Authorization and Set-Cookie rules.
+        // Late hits (PassPhrase.swift): after a password key, an unquoted value with spaces, a
+        // quoted value of plain words, and a quoted value with an escaped quote in it. This
+        // pass reads one word, keeps plain words as prose, and stops at the first quote.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#),
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true,
-             cueRules: ["BANK_ACCT"]),
+             lateMatcher: { text in AddedReadings.ranges { PassPhrase.ranges(in: text) } }, cueRules: ["BANK_ACCT"]),
         // Long command-line flags with a space instead of "=": `--password X`, `--token X`,
         // `--api-key X`, `--http-password X`. A value that starts with "-" is the next flag.
         Rule(name: "SECRET",
@@ -548,7 +569,8 @@ public struct Rule: Sendable {
         // Bearer and Basic, which have their own rules above (`token <hex>` is GitHub's form).
         Rule(name: "SECRET",
              pattern: #"\bAuthorization["']?[ \t]*[:=][ \t]*["']?(?:(?!(?:Bearer|Basic)\b)[A-Za-z][\w\-]{0,20}[ \t]+)?([^\s"'`,;]{1,1024})"#,
-             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, cueRules: ["BANK_ACCT"]),
+             validator: { Validators.secretValue($0) }, replacesCaptureGroup: true,
+             lateMatcher: { text in AddedReadings.ranges { AuthHeader.ranges(in: text) } }, cueRules: ["BANK_ACCT"]),
         // Cookie header: every name=value pair on the line whose value secretValue accepts, so
         // short plain values such as `theme=dark` stay. The rule's own pass is the chained regex
         // it always was (each later pair chained with \G and a ";"), so every rule after it reads
@@ -641,7 +663,10 @@ public struct Rule: Sendable {
         // from every word boundary (quadratic on "a.a.a..."). A leading-dot local part
         // (".foo@x.com", invalid under RFC 5322) is no longer matched.
         Rule(name: "EMAIL",       pattern: #"(?<![A-Za-z0-9._%+\-])\b[A-Za-z0-9._%+\-]{1,64}@(?!\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|webp|heic|tiff?)\b)[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,63}\b"#),
-        Rule(name: "SSN",         pattern: #"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"#, options: []),
+        // Late hits (NumberCues.swift): the same number with spaces or dots between its groups,
+        // and a bare nine digits after `SSN` or `social security`.
+        Rule(name: "SSN",         pattern: #"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"#, options: [],
+             lateMatcher: { text in AddedReadings.ranges { NumberCues.ssnRanges(in: text) } }),
         // Windows and Office product keys: five groups of five from the product-key alphabet
         // (no vowels, no 0, 1 or 5; N is allowed since Windows 8), which keeps UUID fragments
         // and words out.
@@ -655,15 +680,20 @@ public struct Rule: Sendable {
         Rule(name: "ROUTING",     pattern: #"\b\d{4}[ \-]?\d{4}[ \-]?\d\b"#, options: [], validator: { Validators.aba($0) }),
         // Payment card numbers: Luhn checksum, valid network IIN/length (Validators.paymentCard),
         // and URL-path resource ID exclusion (PaymentCard.swift, CHE-809).
+        // Late hits (PaymentCard.lateRanges): a grouped card with a short number beside it (an
+        // expiry, a security code), one with dots or wide gaps between its groups, and one with
+        // wide gaps and its expiry date right after it.
         Rule(name: "CARD",        pattern: PaymentCard.referencePattern, options: [],
-             matcher: { PaymentCard.ranges(in: $0) }),
+             matcher: { PaymentCard.ranges(in: $0) }, lateMatcher: { text in AddedReadings.ranges { PaymentCard.lateRanges(in: text) } }),
         // Bare digit runs are build numbers, epochs, and elapsed nanoseconds far more often than
         // account numbers. Require a context cue within 20 characters: an "acct"/"account"/"a/c"/
         // "micr" word, or a ROUTING hit already redacted on the same line (MICR strip).
         // ICU allows lookbehind with a bounded maximum length, which {0,20} is.
         // The cheap digit checks run first, so the cue lookbehind only runs where a digit run starts.
         Rule(name: "BANK_ACCT",   pattern: #"(?<!\d)(?=\d{8})(?<=(?:\b(?:acct|account|a/c|micr)\b|\[ROUTING\])[^\n\d]{0,20})\d{8,17}(?![\w\-/])"#),
-        Rule(name: "PHONE",       pattern: #"(?<!\d)(?:\+?1[ \-.])?\(?\d{3}\)?[ \-.]\d{3}[ \-.]\d{4}(?!\d)"#, options: []),
+        // Late hits (NumberCues.swift): a bare ten digits after a phone word (`phone 4155552671`).
+        Rule(name: "PHONE",       pattern: #"(?<!\d)(?:\+?1[ \-.])?\(?\d{3}\)?[ \-.]\d{3}[ \-.]\d{4}(?!\d)"#, options: [],
+             lateMatcher: { text in AddedReadings.ranges { NumberCues.phoneRanges(in: text) } }),
         // International numbers in E.164 style ("+44 7911 123456", "+33 1 42 68 53 00"). The
         // leading + is required; the validator wants 8 to 15 digits (the E.164 maximum), at least
         // one separator, and no date or thousands shape. retryShorter drops a trailing number

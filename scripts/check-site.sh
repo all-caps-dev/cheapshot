@@ -3,11 +3,15 @@ set -e
 cd "$(dirname "$0")/.."
 test -f site/package.json || { echo "site/package.json missing"; exit 1; }
 cd site
-grep -q "base: '/cheapshot/'" astro.config.mjs || { echo "astro base must be /cheapshot/"; exit 1; }
-grep -q "site: 'https://all-caps-dev.github.io'" astro.config.mjs || { echo "astro site origin wrong"; exit 1; }
+grep -q "base: '/'" astro.config.mjs || { echo "astro base must be /"; exit 1; }
+grep -q "site: 'https://docs.cheapturn.app'" astro.config.mjs || { echo "astro site origin wrong"; exit 1; }
 if [ -n "$CI" ] || [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm run build
 test -f dist/index.html || { echo "no dist/index.html"; exit 1; }
+# The site is served from the root, so a link that still starts with /cheapshot/ would return 404.
+if grep -rnE '\]\(/cheapshot/|link: /cheapshot/|(href|src)="/cheapshot/' src/content/docs dist; then
+  echo "a link still starts with /cheapshot/"; exit 1
+fi
 test -f dist/.nojekyll || { echo "no dist/.nojekyll"; exit 1; }
 grep -q 'href="#_top"' dist/use/index.html || grep -qi 'skip to content' dist/use/index.html || { echo "no skip link in built HTML"; exit 1; }
 for p in $(cd src/content/docs && find . -name '*.md' -o -name '*.mdx' | sed 's|^\./||; s|\.mdx*$||; s|/index$||'); do
@@ -17,16 +21,6 @@ done
 # every image in every page has alt text
 if grep -rn '!\[[[:space:]]*\]' src/content/docs; then echo "image without alt text"; exit 1; fi
 if grep -rn '<img' src/content/docs | grep -v 'alt="[^"]\+"'; then echo "img tag without alt"; exit 1; fi
-# the research pages are verbatim copies of the notes in docs/research, so they cannot drift:
-# skip the 4-line frontmatter, the blank line, the "kept as written" line and its blank line on
-# the page side, and the note's own h1 and its blank line on the source side.
-for n in video-frames structured-output pdf-pipeline; do
-  case "$n" in pdf-pipeline) src=../docs/research/2026-09-12-pdf-pipeline-notes.md;; *) src=../docs/research/2026-09-12-$n.md;; esac
-  a=$(mktemp); b=$(mktemp)
-  tail -n +8 "src/content/docs/research/$n.md" > "$a"; tail -n +3 "$src" > "$b"
-  diff "$a" "$b" > /dev/null || { rm -f "$a" "$b"; echo "research page drifted: $n"; exit 1; }
-  rm -f "$a" "$b"
-done
 # the two facts rescued from the README live on the site now; keep them there
 grep -q '1,018' src/content/docs/index.mdx && grep -q '1,018' src/content/docs/introduction.mdx || { echo "site index lost the 1,018-run ledger figure"; exit 1; }
 test -f src/content/docs/research/no-llm.md || { echo "site lost research/no-llm.md"; exit 1; }

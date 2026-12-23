@@ -13,6 +13,9 @@ public enum Output {
         cheapshot \(cheapshotVersion) - on-device screenshot OCR for AI agents
 
         USAGE
+          cheapshot setup [--yes]          connect cheapshot to Claude Code and the desktop app's Code
+                                           tab: adds the marketplace and both plugins, then checks.
+                                           Shows what it will run and asks first (--yes does not ask)
           cheapshot <file.png|file.pdf> [more ...]
           cheapshot [options] -- <file> ...  everything after -- is a file, even one starting with -
           cheapshot --newest [dir] [n]     a bare number is a count, not a dir (the MCP tool needs an absolute dir)
@@ -22,11 +25,13 @@ public enum Output {
           cheapshot --text <file|-> --cost-of <image|pdf>  and write one ledger line pricing the
                                            file the text came from
           cheapshot --clipboard            read the one file copied in Finder, else the image on the clipboard,
-                                           always redacted. Never reads clipboard text: use
+                                           redacted (--raw is refused; see cheapshot redaction
+                                           off). Never reads clipboard text: use
                                            pbpaste | cheapshot --text - for that. macOS only
           cheapshot --clipboard --clipboard-out  then put the result back as the clipboard's only
                                            item: a masked PNG for an image, redacted text for a
-                                           copied PDF. Untouched on any failure or if the clipboard
+                                           copied PDF (nothing is hidden while redaction is off).
+                                           Untouched on any failure or if the clipboard
                                            changed during the read
           cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]
           cheapshot --list-rules [--json] [--rules <file>] [--preset <name>]
@@ -45,6 +50,14 @@ public enum Output {
                                            the confidence floor, a rule across the ``` lines the text
                                            output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
+          cheapshot redaction [on|off]     off turns redaction off for every read (command line, plugins,
+                                           MCP server, clipboard, paste, #pixels) until on, whatever the
+                                           rules file, --preset or --all-rules says; mask and redact
+                                           still hide. off needs a foreground terminal and a typed
+                                           confirmation: a speed bump, not a sandbox, since an agent
+                                           running as you can get around it. Alone, it shows the state.
+                                           While off, reads say so on stderr, in --json ("redacted":
+                                           false, "redaction_switch": "off") and in the ledger
           cheapshot warm                   load Vision's models by reading a built-in image, for the
                                            Claude Code plugin's warm-up hook. Takes no arguments,
                                            prints nothing, writes no ledger line; exit 3 if it fails
@@ -52,7 +65,8 @@ public enum Output {
                                            plugin's #pixels prompt hook: reads the prompt on stdin,
                                            masks each image it names after #pixels (at most 4, 40
                                            seconds in all) and prints one JSON line. Each masked copy
-                                           gets a one-time ticket; nothing is allowed raw.
+                                           gets a one-time ticket. With redaction on, nothing is
+                                           allowed raw; with it off, the copies hide nothing.
                                            CHEAPSHOT_NO_PIXELS=1 turns #pixels off
           cheapshot prompt-originals --list | --copy <path> --sha256 <hex> --out <file>  plumbing
                                            for the plugin's #originals hooks: --list reads
@@ -70,7 +84,8 @@ public enum Output {
                                            a ticket too
 
         OPTIONS
-          --raw             do not redact (redaction is ON by default)
+          --raw             do not redact this run (redaction is ON by default). To turn it off for
+                            every run, see cheapshot redaction off
           --json            emit JSON
           --stats           print token savings to stderr. Image tokens count at Claude 4.7+ limits;
                             $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier.
@@ -81,7 +96,7 @@ public enum Output {
                             or (0.6.5 and later) a version 2 object that can also switch built-in
                             rules off: {version, preset, disabled, presets, rules}. Without it:
                             $CHEAPSHOT_RULES, else rules.json next to the ledger if present
-                            (a broken default file is skipped with a warning, all rules on)
+                            (a default file that cannot be read or parsed is an error too)
           --preset <name>   use this preset instead of the file's: everything (default),
                             secrets-only (keys, tokens and passwords only), or one the file defines.
                             Not with --raw, which runs no rule
@@ -95,6 +110,11 @@ public enum Output {
                             image by its pixel size, a PDF by its page sizes and own text;
                             text tokens are the 4-chars-per-token estimate. If the file cannot be
                             priced, the text still prints, stderr warns, no line, exit 3
+          $CHEAPSHOT_SPEED  automatic (default), low-memory or fastest: how many helper processes
+                            read an image taller than 512 px side by side, at 105 to 310 MB each.
+                            low-memory uses none, automatic one, fastest more on a very tall
+                            image. Without it: "speed" in settings.json next to the ledger. It
+                            never changes the text or what is redacted
           --force-ocr       OCR every PDF page, even one whose text layer checks out
           --scene <f>       video scene-change threshold, default 0.25
           --frames-at <list>  with --video: read these times instead of scene detection

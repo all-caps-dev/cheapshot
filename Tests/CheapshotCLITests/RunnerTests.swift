@@ -350,7 +350,11 @@ final class RunnerTests: XCTestCase {
     func testJSONPayloadSaysWhetherItWasRedacted() async throws {
         func payload(_ args: [String]) async throws -> [String: Any] {
             let r = await run(args, stdin: "ryan@example.com")
-            return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], "\(args): \(r.out) \(r.err)")
+            let p = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], "\(args): \(r.out) \(r.err)")
+            // `as? Bool` also accepts 0 and 1; only a CFBoolean is a JSON true or false (CHE-879).
+            let flag = try XCTUnwrap(p["redacted"], "no redacted flag for \(args)")
+            XCTAssertEqual(CFGetTypeID(flag as CFTypeRef), CFBooleanGetTypeID(), "redacted is not a Boolean for \(args): \(flag)")
+            return p
         }
         func text(_ p: [String: Any]) -> String? { (p["results"] as? [[String: Any]])?.first?["text"] as? String }
 
@@ -1212,19 +1216,72 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(r2.out, "[OTHER]-123456\n")
     }
 
-    /// A broken default rules.json warns and keeps the built-in rules; it never fails the run.
-    func testBrokenDefaultRulesFileFallsBackToBuiltIns() async throws {
+    /// A broken default rules.json stops the run: exit 2, nothing printed, and one stderr line
+    /// that names the file and the reason. It used to warn and read with the built-in rules
+    /// alone, so one typo dropped every custom rule, and the warning went to stderr, which the
+    /// Read hook and the MCP server do not show. The line opens the way both hooks look for
+    /// (RuleFileErrorTextTests), so they deny with it.
+    func testBrokenDefaultRulesFileIsAnErrorThatNamesTheFile() async throws {
         let home = tmp.appendingPathComponent("home-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try "not json".write(to: home.appendingPathComponent("rules.json"), atomically: true, encoding: .utf8)
         let r = await run(["--text", "-"], stdin: "mail me at a@b.co", env: ["CHEAPSHOT_HOME": home.path])
-        XCTAssertEqual(r.code, 0)
-        XCTAssertEqual(r.out, "mail me at [EMAIL]\n")
-        XCTAssertTrue(r.err.contains("warning: ignoring"), r.err)
-        // A file named on purpose stays fatal.
+        XCTAssertEqual(r.code, 2)
+        XCTAssertEqual(r.out, "", "nothing is printed, redacted or not")
+        XCTAssertTrue(r.err.hasPrefix("cheapshot: rules file /"), r.err)
+        XCTAssertTrue(r.err.contains("/rules.json must be a JSON array of "), r.err)
+        XCTAssertFalse(r.err.contains("warning"), r.err)
+        XCTAssertEqual(r.err.split(separator: "\n").count, 1, r.err)
+        // --list-rules loads the same file, so it says the same.
+        let list = await run(["--list-rules"], env: ["CHEAPSHOT_HOME": home.path])
+        XCTAssertEqual(list.code, 2)
+        XCTAssertTrue(list.err.contains("/rules.json must be a JSON array of "), list.err)
+        // A file named on purpose stays fatal, with the text it always had (the caller typed the path).
         let named = await run(["--text", "-"], stdin: "x", env: ["CHEAPSHOT_HOME": home.path,
                                                                  "CHEAPSHOT_RULES": home.appendingPathComponent("rules.json").path])
         XCTAssertEqual(named.code, 2)
+        XCTAssertTrue(named.err.hasPrefix("cheapshot: rules file must be a JSON array of "), named.err)
+    }
+
+    /// Redaction off runs no rule and loads no rules file (`makeRedactor`), so a broken default
+    /// file does not stop a --raw read. Help and version do not load it either.
+    func testBrokenDefaultRulesFileDoesNotStopARawRead() async throws {
+        let home = tmp.appendingPathComponent("home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try "not json".write(to: home.appendingPathComponent("rules.json"), atomically: true, encoding: .utf8)
+        let raw = await run(["--raw", "--text", "-"], stdin: "mail me at a@b.co", env: ["CHEAPSHOT_HOME": home.path])
+        XCTAssertEqual(raw.code, 0, raw.err)
+        XCTAssertEqual(raw.out, "mail me at a@b.co\n")
+        XCTAssertFalse(raw.err.contains("rules file"), raw.err)
+        for args in [["--help"], ["--version"]] {
+            let r = await run(args, env: ["CHEAPSHOT_HOME": home.path])
+            XCTAssertEqual(r.code, 0, "\(args): \(r.err)")
+            XCTAssertFalse(r.err.contains("rules file"), "\(args): \(r.err)")
+        }
+    }
+
+    /// `cheapshot redaction off` (RedactionSwitch) beats the rules file: a read then loads no rules
+    /// file, as with --raw, so a broken default file does not stop it. `mask` does not follow the
+    /// switch, so it still loads the file and stops on it: it hides or it fails. --list-rules
+    /// still prints the file's error.
+    func testBrokenDefaultRulesFileDoesNotStopAReadWithRedactionSwitchedOff() async throws {
+        let home = tmp.appendingPathComponent("home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try "not json".write(to: home.appendingPathComponent("rules.json"), atomically: true, encoding: .utf8)
+        let env = ["CHEAPSHOT_HOME": home.path]
+        _ = try RedactionSwitch.turnOff(environment: env, home: tmp.path)
+        let read = await run(["--text", "-"], stdin: "mail me at a@b.co", env: env)
+        XCTAssertEqual(read.code, 0, read.err)
+        XCTAssertEqual(read.out, "mail me at a@b.co\n")
+        XCTAssertFalse(read.err.contains("rules file"), read.err)
+        XCTAssertTrue(read.err.contains("redaction is OFF"), read.err)
+        let mask = await run(["mask", home.appendingPathComponent("none.png").path], env: env)
+        XCTAssertEqual(mask.code, 2, mask.err)
+        XCTAssertTrue(mask.err.hasPrefix("cheapshot: rules file /"), mask.err)
+        XCTAssertFalse(mask.err.contains("redaction is OFF"), mask.err)
+        let list = await run(["--list-rules"], env: env)
+        XCTAssertEqual(list.code, 2)
+        XCTAssertTrue(list.err.hasPrefix("cheapshot: rules file /"), list.err)
     }
 
     func testNamedRulesFileThatIsMissingIsAUsageError() async {

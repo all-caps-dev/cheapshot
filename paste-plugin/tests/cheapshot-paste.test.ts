@@ -14,15 +14,15 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On, PromptSubmitInput, PromptSubmitResult, ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 import {
-  ASK_FIRST_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
+  ASK_FIRST_NOTE, ASK_FIRST_OFF_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
   PHOTO_MIN_SIDE, LOCK_NAME, LOCK_WAIT_S, LOCKF, CAPTURED_START, CAPTURED_END, stripCapturedWindow, heldWords, attachmentShapedCount,
   notSentNotice, notSentText, stripAttachmentPaths, PENDING_EXIT, PENDING_MARK, pendingNotice, PERL, readingStatus, RUN_CAP_S,
   SETSID_EXEC, WRAPPER_TIMEOUT_MS, KEEP_SCRIPT, keepArgv, maskedText, maskingStatus,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
-  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, OFF_FIRST_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
+  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_TIMEOUT_MS, FIRST_WAIT_MS, GETTING_READY, NOT_FOUND,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 import { register } from '../hooks/register'
@@ -103,8 +103,10 @@ type HostOpts = {
   unlock?: { at: string; stat?: string }
   /** realpath answers that differ from the path itself (a symlinked folder on the way). */
   realpath?: Record<string, string>
-  /** `cheapshot prompt-pixels`: 'fail' exits 1; absent, every image named on stdin is masked. */
-  pixels?: 'fail'
+  /** The one-time setup: absent, the fake host cannot tell, so a paste skips the check. */
+  setup?: { ready: boolean }
+  /** `cheapshot prompt-pixels`: 'fail' exits 1, 'off' is redaction switched off; absent, every image named on stdin is masked. */
+  pixels?: 'fail' | 'off'
 }
 
 /** Where a fake `cheapshot mask` would write. Nothing should run it: level 01 makes no masked copy. */
@@ -145,9 +147,18 @@ function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {})
     if (cmd === BIN && argv[1] === 'prompt-pixels') {
       if (host.pixels === 'fail') return ok('', 1)
       const paths = [...(init?.stdin ?? '').matchAll(/is saved at: ([^\]]*)\]/g)].map(m => m[1]!)
-      return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '' }))
+      return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '', ...(host.pixels === 'off' ? { redaction_switch: 'off' } : {}) }))
     }
     const last = String(argv.at(-1))
+    if (host.setup) {
+      if (cmd === '/usr/bin/stat' && last === BIN) return ok('123-456\n')
+      if (cmd === '/usr/bin/sw_vers') return ok('27D50\n')
+      if (last.endsWith('/cheapshot-paste-ready.123-456-27D50')) {
+        if (cmd === '/bin/test') return ok('', host.setup.ready ? 0 : 1)
+        host.setup.ready = true
+        return ok()
+      }
+    }
     if (cmd === BIN && argv[1] === 'mask') {
       return ok(`masked: ${maskedOf(last)}\nboxes: 1 (1 redacted, 0 low-confidence)\ncheapshot: allowed the masked copy for 5 minutes; Read the path above.\n`)
     }
@@ -233,7 +244,7 @@ describe('engine', () => {
     expect(r.text).toBe('why does this fail?')
     expect(seen.entered).toHaveLength(1)
     // The only process runs are the prompt-time warm-up's: the prompt itself is never read.
-    expect(seen.runs.filter(a => a.includes('--json') && !String(a.at(-1)).endsWith('/warm-up.png'))).toHaveLength(0)
+    expect(seen.runs.filter(a => a.includes('--json'))).toHaveLength(0)
   })
 
   test('a slash command with no attachment passes unchanged', async ($, on) => {
@@ -242,7 +253,7 @@ describe('engine', () => {
     expect(seen.entered).toHaveLength(1)
     expect(seen.entered[0]?.text).toBe('/review the diff')
     // Only the prompt-time warm-up may run: the prompt itself is never read.
-    expect(seen.runs.filter(a => a.includes('--json') && !String(a.at(-1)).endsWith('/warm-up.png'))).toHaveLength(0)
+    expect(seen.runs.filter(a => a.includes('--json'))).toHaveLength(0)
   })
 
   test('a slash command with a pasted image: held back, nothing enters, no resubmit', async ($, on) => {
@@ -553,7 +564,9 @@ describe('core', () => {
     }
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(r.drop).toContain('cheapshot not found')
+    expect(r.drop).toBe(heldBack(NOT_FOUND))
+    expect(r.drop).toContain('brew install all-caps-dev/tap/cheapshot')
+    expect(r.drop).toContain('claude plugin disable cheapshot-paste@all-caps-dev')
     expect(b.entered).toHaveLength(0)
     // The two Homebrew prefixes are tried (before `which`); nothing under $HOME.
     const tried = h.runs.filter(a => a[0] === '/bin/test' && a[1] === '-x').map(a => a[2])
@@ -943,24 +956,18 @@ describe('core', () => {
   })
 
 
-  test('warm-up: one cheapshot run on a blank 0600 temp image, kept out of the ledger, cleaned up', async () => {
+  test('warm-up: one `cheapshot warm`, cleaned up', async () => {
     const h = harness(() => ok('{"results":[{"text":""}]}'))
     let timeout: number | undefined
-    const stdins: (string | undefined)[] = []
     const run = h.deps.run
     h.deps.run = async (argv, init) => {
       if (argv[0] === LOCKF) timeout = init?.timeoutMs
-      if (argv[0] === '/usr/bin/base64') stdins.push(init?.stdin)
       return run(argv, init)
     }
     expect(await warmUp(h.deps)).toBe('warm')
-    expect(h.runs.find(a => a[0] === BIN)).toEqual([BIN, '--json', '--no-ledger', `${TMP}/warm-up.png`])
+    expect(h.runs.find(a => a[0] === BIN)).toEqual([BIN, 'warm'])
     // -t 0: the warm-up never queues behind another cheapshot run.
     expect(h.runs.find(a => a[0] === LOCKF)?.slice(0, 6)).toEqual([LOCKF, '-k', '-s', '-t', '0', LOCK])
-    expect(h.runs.find(a => a[0] === '/usr/bin/install')).toEqual([
-      '/usr/bin/install', '-m', '600', '/dev/null', `${TMP}/warm-up.png`,
-    ])
-    expect(stdins).toEqual([WARM_UP_PNG_B64])
     expect(timeout).toBe(WARM_UP_TIMEOUT_MS)
     expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
   })
@@ -971,7 +978,7 @@ describe('core', () => {
     expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
     const h2 = harness(() => ok())
     h2.deps.run = async () => ok('', 1)
-    expect(await warmUp(h2.deps)).toContain('cheapshot not found')
+    expect(await warmUp(h2.deps)).toContain(NOT_FOUND)
   })
 
   test('prompt-time warm-up: at most once per 5 min, never on a prompt with images', async () => {
@@ -1079,6 +1086,37 @@ describe('cutoff', () => {
     // No local save directory: only the working folder, which the background run removes.
     expect(h.runs.filter(a => a[0] === '/usr/bin/mktemp')).toEqual([['/usr/bin/mktemp', '-d', '-t', 'cheapshot-paste']])
     expect(r.drop).toContain('1 image still warming up (cold start), NOT sent; resend it in about 30 s')
+  })
+
+  test('first paste after an install: says so, runs `cheapshot warm` with the long wait, then sends the text; once', async () => {
+    const h = harness(argv => (argv[1] === 'warm' ? ok() : ok(cheapshotJson(filesOf(argv)))), { text: 'ok' }, { setup: { ready: false } })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.filter(a => a[0] === BIN).map(a => a[1])).toEqual(['warm', '--json'])
+    expect(h.runs.filter(a => a[0] === PERL).map(a => a[8])).toEqual([String(FIRST_WAIT_MS), String(CUTOFF_MS)])
+    expect(h.status).toEqual([readingStatus(1), GETTING_READY, readingStatus(1), undefined])
+    expect(h.toasts[0]).toBe(GETTING_READY)
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.runs.filter(a => a[0] === BIN && a[1] === 'warm')).toHaveLength(1)
+  })
+
+  test('first paste: a warm-up that fails at once (exit 3) is tried once more, then the read runs', async () => {
+    let warms = 0
+    const h = harness(argv => (argv[1] === 'warm' ? { ...ok(), exitCode: ++warms === 1 ? 3 : 0 } : ok(cheapshotJson(filesOf(argv)))), { text: 'ok' }, { setup: { ready: false } })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.filter(a => a[0] === BIN).map(a => a[1])).toEqual(['warm', 'warm', '--json'])
+  })
+
+  test('first paste, setup outlasts the wait: not sent, no pixels, the model is told the user resends', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { setup: { ready: false } })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'hm', attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toBe('hm\n\n' + pendingNotice('Image #1'))
+    expect(r.drop).toContain('NOT sent')
+    expect(h.runs.some(a => a[0] === '/bin/rm')).toBe(false) // the warm-up's background run owns the folder
   })
 
   test('sdk host (T3): two images but one attachment line: the counts differ, so held, nothing read', async () => {
@@ -2344,6 +2382,18 @@ describe('notice', () => {
     expect(second.drop!.length).toBeLessThanOrEqual(60)
   })
 
+  test('redaction switched off: the first-paste note does not promise redaction', async () => {
+    const h = at(undefined)
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      const ran = await run(argv, init)
+      if (!ran.stdout.includes('"redacted"')) return ran
+      return { ...ran, stdout: JSON.stringify({ ...JSON.parse(ran.stdout), redacted: false, redaction_switch: 'off' }) }
+    }
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe(`${shortLine(1, 12, 1365, 'off')}. ${OFF_FIRST_NOTE} (level 00)`)
+  })
+
   test('a new session shows the note again', async () => {
     const seen = new Set([`/Users/test/${NOTICE_SEEN_DIR}/sess-1`])
     const h = at('short', seen, 'sess-2')
@@ -2573,6 +2623,50 @@ describe('review fixes', () => {
     expect(r2.drop).toContain('cheapshot read 1 image as text')
   })
 
+  test('redaction switched off: the text goes on, and every line says nothing was redacted', async () => {
+    const json = (argv: readonly string[]) => JSON.stringify({ ...JSON.parse(cheapshotJson(filesOf(argv))), redacted: false, redaction_switch: 'off' })
+    const h = harness(argv => ok(json(argv)))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('redaction is OFF')
+    expect(r.drop).not.toContain('redacted')
+    const sent = h.submits[0]?.text ?? ''
+    expect(sent).toContain('OCR text, redaction is OFF]')
+    expect(visiblePaste(sent)).toContain('redaction is OFF')
+    // The closing note does not promise black boxes.
+    expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 9, redactions: 'off' }], 1)).toContain(ASK_FIRST_OFF_NOTE)
+    // Only the top-level pair counts: a result that carries the internal field is still redacted.
+    const p = harness(argv => {
+      const j = JSON.parse(cheapshotJson(filesOf(argv))) as { results: object[] }
+      return ok(JSON.stringify({ ...j, redacted: true, results: j.results.map(x => ({ ...x, unredacted: true })) }))
+    })
+    const r2 = await createHandler(p.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r2.drop).not.toContain('redaction is OFF')
+  })
+
+  test('redaction switched off: said with notices off, and on an empty read', async () => {
+    const off = (json: string, extra: object = {}) => {
+      const j = JSON.parse(json) as { results: object[] }
+      return ok(JSON.stringify({ ...j, redacted: false, redaction_switch: 'off', results: j.results.map(x => ({ ...x, ...extra })) }))
+    }
+    const quiet = harness(argv => off(cheapshotJson(filesOf(argv))))
+    quiet.deps.noticeEnv = async () => 'off'
+    const r = await createHandler(quiet.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe('cheapshot: redaction is OFF')
+    expect(visiblePaste(quiet.submits[0]?.text ?? '')).toContain('cheapshot: redaction is OFF')
+    const empty = harness(argv => off(cheapshotJson(filesOf(argv)), { text: '', ocr_status: 'empty', lines: [] }))
+    const r2 = await createHandler(empty.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r2.drop).toContain(`${noTextLine(1)}, redaction is OFF`)
+  })
+
+  test('#pixels with redaction switched off: the copy is not called masked', async () => {
+    const h = harness(() => ok(), { text: 'ok' }, { mode: 'none', pixels: 'off' })
+    const r = await createHandler(h.deps)(submitted({ text: 'look #pixels', attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('redaction is OFF, nothing hidden')
+    expect(r.drop).not.toContain('masked')
+    expect(h.submits[0]?.text).toContain('nothing in it is hidden')
+    expect(h.submits[0]?.text).not.toContain('masked copy of')
+  })
+
   test('cheapshot output with no redacted key (a binary older than 0.7.1): held back, never sent', async () => {
     const strip = (json: string) => {
       const { redacted: _, ...rest } = JSON.parse(json) as Record<string, unknown>
@@ -2614,17 +2708,6 @@ describe('review fixes', () => {
     }
   })
 
-  test('the warm-up PNG carries only IHDR, IDAT and IEND', () => {
-    const bytes = Uint8Array.from(atob(WARM_UP_PNG_B64), c => c.charCodeAt(0))
-    const types: string[] = []
-    for (let p = 8; p < bytes.length;) {
-      const len = (bytes[p]! << 24) | (bytes[p + 1]! << 16) | (bytes[p + 2]! << 8) | bytes[p + 3]!
-      types.push(String.fromCharCode(...bytes.slice(p + 4, p + 8)))
-      p += 12 + len
-    }
-    expect(types).toEqual(['IHDR', 'IDAT', 'IEND'])
-    expect(imageSize(decodeHead(WARM_UP_PNG_B64))).toEqual({ width: 64, height: 32 })
-  })
 })
 
 // ---------- Second review round: one test per item ----------

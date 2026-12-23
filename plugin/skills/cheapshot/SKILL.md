@@ -50,8 +50,8 @@ cheapshot allow /abs/path/shot.png  # the user, in a terminal: let the next Read
 clipboard, and prints the redacted text with the same counts, JSON and ledger line as a file
 read; clipboard text is never read (use `pbpaste | cheapshot --text -`). Add `--clipboard-out` to
 put the result back as the clipboard's only item: a masked PNG for an image, or the redacted
-text for a PDF. Without `--clipboard-out` the clipboard is never written. Redaction is always on
-with `--clipboard`, so `--raw` is a usage error. A blank read exits 1, or 3 when a screenshot-like
+text for a PDF. Without `--clipboard-out` the clipboard is never written. `--raw` is a usage
+error with `--clipboard`. A blank read exits 1, or 3 when a screenshot-like
 image is still blank after the retry (likely a cold start; try again); `--clipboard-out` leaves
 the clipboard untouched when the read fails or is blank, or when the clipboard changed during
 the read (exit 1), and exits 3 when OCR cannot prove the masked copy.
@@ -79,11 +79,11 @@ Settings the user controls (never set or unset them yourself):
 | Variable | Effect |
 |---|---|
 | `CHEAPSHOT_PASSTHROUGH=1` | The Read hook steps aside for the session. |
-| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing binary or `jq`, a binary error, a PDF over 20 pages with no range). A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
+| `CHEAPSHOT_STRICT=1` | The Read hook denies the Read on any failure (missing `jq`, a binary error, a PDF over 20 pages with no range). A missing binary denies an image or a PDF with or without it. A read that runs out of time is denied in place of the yes/no question the user gets without it (on the hook's budget, 30 s for an image and 100 s for a PDF, or a PDF's own Vision timeout; an image's own Vision timeout is denied in both modes). On an image, a broken install or failed OCR run (missing binary or `jq`, a binary error, unreadable output) and a blank read that is not a plain photo under one of the ten older image names (a screenshot still blank after the retry, a no-text file under a newer name such as .avif or a camera raw, or a binary that does not report `ocr_status`) are denied with or without it. |
 | `CHEAPSHOT_NO_PIXELS=1` | Disable masked tickets and views. |
 | `CHEAPSHOT_NO_WARM=1` | The plugin stops reading its small warm-up image in the background at session start and on prompts. The first image read after a pause can then be slow, or refused as out of time. |
 | `CHEAPSHOT_ALLOW_RAW=1` | The MCP tools accept `raw: true` (cheapshot-mcp 0.1.3 or later). |
-| `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read; a broken default file is skipped with a warning. Needs cheapshot 0.6.0. |
+| `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read, and so does a default file that cannot be read or parsed (the error names the file); a wrong preset or rule name in the default file is only a warning. Needs cheapshot 0.6.0; a binary up to 0.7.3 skips a default file it cannot load. |
 
 ## Rules
 
@@ -123,7 +123,9 @@ Settings the user controls (never set or unset them yourself):
    Google, Azure, npm, PyPI, Hugging Face, Tailscale, 1Password, Vault), webhook URLs, the value
    after `password=` or `api_key:`, credentials in URLs, Basic and Bearer auth, JWTs, PEM
    headers, product keys, and opaque long tokens become `[LABEL]`. Use `--raw` only when the frame is known-safe and the literal
-   text matters.
+   text matters. If a reply says redaction is OFF (`cheapshot redaction off`), the text was not
+   redacted and may hold live secrets: do not repeat them, and tell the user redaction is off.
+   Turning it off or on is the user's choice, never yours.
 5. Quote the lines you rely on. OCR reads UI text cleanly but garbles stylised text and long
    random strings (`0` to `Ø`, `l` to `I`); check anything odd against the image, do not guess.
 6. For a folder of screenshots, run once with a glob and grep the output. Do not open them one

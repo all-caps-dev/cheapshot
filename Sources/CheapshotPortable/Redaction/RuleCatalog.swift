@@ -71,7 +71,7 @@ public enum RuleCatalog {
         e("AZURE_CLIENT_SECRET", .credentials, "Azure client secret", "Microsoft Entra (Azure AD) client secrets."),
         e("VAULT_TOKEN", .credentials, "Vault token", "HashiCorp Vault service, batch and recovery tokens (hvs., hvb., hvr.)."),
         e("JWT", .credentials, "JSON Web Token", "JSON Web Tokens (three base64url parts starting eyJ)."),
-        e("PRIVATE_KEY", .credentials, "Private key", "PEM and PGP private key headers."),
+        e("PRIVATE_KEY", .credentials, "Private key", "PEM and PGP private key headers, and the lines of key material below one."),
         e("URL_CREDS", .credentials, "Password in a URL", "The user:password part of a URL."),
         e("BEARER", .credentials, "Bearer token", "Bearer tokens after the word Bearer."),
         e("BASIC_AUTH", .credentials, "Basic auth", "HTTP Basic credentials (base64 of user:password)."),

@@ -100,8 +100,11 @@ public enum OCR {
     /// fails or times out fails the read: there is no partial page.
     /// `wholeRead`, when given, is told the whole-image request's line count and seconds on a
     /// banded read (R2-2: the request main made, which `checked`'s cold count trigger reads).
+    /// `frame` is where `image` sits in the image `budget.ahead` holds answers for; nil means it is
+    /// not part of that image, so every request runs.
     static func recognize(image: CGImage, minConfidence: Float, languageCorrection: Bool = true,
-                          banded: Bool, budget: ReadBudget, wholeRead: ((WholeRead) -> Void)? = nil) throws -> OCRResult {
+                          banded: Bool, budget: ReadBudget, wholeRead: ((WholeRead) -> Void)? = nil,
+                          at frame: CGRect? = nil) throws -> OCRResult {
         let tops = banded ? Bands.plan(height: image.height) : []
         // Checked before any request runs, so a refused image costs no Vision time.
         guard tops.count <= Bands.maxBands else {
@@ -109,12 +112,20 @@ public enum OCR {
                           + "(\(Bands.height + (Bands.maxBands - 1) * Bands.stride) px), so it was not read")
         }
         let t0 = Date().timeIntervalSinceReferenceDate
-        let whole = try accurate(image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
+        let whole = try accurate(image, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget, at: frame)
         guard !tops.isEmpty else { return OCRResult(lines: whole, width: image.width, height: image.height) }
         // Main's trigger counts read lines only: an unread box (CHE-71) is not a line main saw.
-        wholeRead?(WholeRead(count: readLines(whole).count, elapsed: Date().timeIntervalSinceReferenceDate - t0))
-        return try readBands(image, tops: tops, whole: whole, minConfidence: minConfidence) {
-            try accurate($0, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget)
+        let read = WholeRead(count: readLines(whole).count, elapsed: Date().timeIntervalSinceReferenceDate - t0)
+        wholeRead?(read)
+        // Only the read's own first request: a code re-read of the whole image, with correction off, comes here too.
+        if languageCorrection, let ahead = budget.ahead, let frame, frame == ahead.frame(of: image) {
+            readAhead(ahead, whole: whole, elapsed: read.elapsed, tops: tops, minConfidence: minConfidence, budget: budget)
+        }
+        var next = tops.makeIterator()       // `readBands` reads every band once, in this order
+        return try readBands(image, tops: tops, whole: whole, minConfidence: minConfidence) { band in
+            let top = next.next()!
+            return try accurate(band, minConfidence: minConfidence, languageCorrection: languageCorrection, budget: budget,
+                         at: frame.map { CGRect(x: $0.minX, y: $0.minY + CGFloat(top), width: $0.width, height: CGFloat(Bands.height)) })
         }
     }
 
@@ -150,12 +161,75 @@ public enum OCR {
     }
 
     /// One accurate whole-image request: the unbanded read.
-    static func accurate(_ image: CGImage, minConfidence: Float, languageCorrection: Bool, budget: ReadBudget) throws -> [OCRLine] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = languageCorrection
-        return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget)
+    static func accurate(_ image: CGImage, minConfidence: Float, languageCorrection: Bool, budget: ReadBudget,
+                         at frame: CGRect? = nil) throws -> [OCRLine] {
+        try perform(.init(frame ?? .zero, correction: languageCorrection, minConfidence: minConfidence), on: image,
+                    known: frame != nil, budget: budget)
     }
+
+    /// The Vision request a job describes.
+    static func request(_ job: ReadAhead.Job) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = job.fast ? .fast : .accurate
+        request.usesLanguageCorrection = job.correction
+        if let roi = job.roi { request.regionOfInterest = roi }
+        return request
+    }
+
+    /// One job on `image`, its part of the read image already cut out. When its place in that image
+    /// is `known`, what the read already has for it, an answer or this process's own failure, is
+    /// used instead of a new request. Not once the budget is spent: the request then says so.
+    static func perform(_ job: ReadAhead.Job, on image: CGImage, known: Bool, budget: ReadBudget) throws -> [OCRLine] {
+        if known, budget.remaining > 0, let ahead = budget.ahead {
+            if let failure = ahead.failure(job) { throw failure }
+            if let lines = ahead.lines(job) { return lines }
+        }
+        return try perform(request(job), on: image, minConfidence: job.minConfidence, roi: job.roi, budget: budget)
+    }
+
+    /// Runs what a banded read asks for after its whole-image request, side by side: the bands, the
+    /// fast probe, and the region requests the CHE-133 guard's unbanded page will make. That page's
+    /// own whole-image request is a second, separate one, as before: a helper's first (`VisionPool.run`).
+    /// Nothing is sent for the rest of the read after a cold whole-image request (`elapsed`), or one
+    /// that found no text: `checked` tells a blank image from a cold start by the seconds a pass took,
+    /// so that pass runs one request after another, as before. A pass with helpers is judged by its
+    /// seconds in one case, a Vision error (CHE-653): either way that ends in a retry or an error,
+    /// never in a blank page.
+    static func readAhead(_ ahead: ReadAhead, whole: [OCRLine], elapsed: Double, tops: [Int], minConfidence: Float,
+                          budget: ReadBudget) {
+        guard elapsed < coldSeconds, !readLines(whole).isEmpty else { ahead.close(); return }
+        let image = ahead.image, full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ahead.whole = (ReadAhead.Job(full, minConfidence: minConfidence), whole)
+        // The probe first: this process always takes the first job, so the check on what was read never
+        // rests on a helper.
+        var jobs = [ReadAhead.Job(full, fast: true, correction: false, minConfidence: minConfidence)]
+        jobs += tops.map { ReadAhead.Job(CGRect(x: 0, y: $0, width: image.width, height: Bands.height), minConfidence: minConfidence) }
+        if ahead.guarded {
+            let lines = Layout.sorted(readLines(whole))
+            jobs += Layout.monospaceRuns(lines).compactMap { runRegion(lines, $0, in: full) }.map {
+                .init(full, correction: false, minConfidence: minConfidence, roi: normalized($0, width: image.width, height: image.height))
+            }
+        }
+        fetch(jobs, ahead, budget: budget)
+    }
+
+    /// Runs `jobs` through `ahead`, this process's share in its own Vision.
+    static func fetch(_ jobs: [ReadAhead.Job], _ ahead: ReadAhead, budget: ReadBudget) {
+        ahead.fetch(jobs, budget: budget) { job in
+            guard let part = job.rect == ahead.frame(of: ahead.image) ? ahead.image : ahead.image.cropping(to: job.rect),
+                  part.width == job.width, part.height == job.height else { throw Failure(message: "vision: could not cut a part") }
+            return try perform(job, on: part, known: false, budget: budget)
+        }
+    }
+
+    /// The part of the image a monospace run is read again on: its lines' boxes and 4 px around them.
+    static func runRegion(_ lines: [OCRLine], _ run: Range<Int>, in full: CGRect) -> CGRect? {
+        let region = run.reduce(CGRect.null) { $0.union(lines[$1].bbox) }.insetBy(dx: -4, dy: -4).intersection(full)
+        return region.isEmpty ? nil : region
+    }
+
+    /// A run's region in whole pixels, the crop a banded read cuts.
+    static func cropRegion(_ region: CGRect, in full: CGRect) -> CGRect { region.integral.intersection(full) }
 
     /// Full screenshot pipeline: recognize with correction on, find monospace runs, recognize each
     /// run's region again with correction off (so hashes and tokens are not "corrected" into words),
@@ -168,8 +242,10 @@ public enum OCR {
     static func recognizeLayout(image: CGImage, minConfidence: Float, banded: Bool, budget: ReadBudget,
                                 wholeRead: ((WholeRead) -> Void)? = nil,
                                 alternates: (([OCRLine]) -> Void)? = nil) throws -> [RenderedLine] {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let ahead = budget.ahead?.image === image ? budget.ahead : nil
         let first = try recognize(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
-                                  wholeRead: wholeRead)
+                                  wholeRead: wholeRead, at: ahead.map { _ in full })
         // CHE-816: the readings the band merge set aside, for the text path's alternates pass.
         alternates?(first.alternates)
         // A banded image re-reads its runs on a crop through the banded reader; any other image
@@ -180,12 +256,21 @@ public enum OCR {
         // after the replacement would judge different strings: the uncorrected text has different
         // character counts, so a region that was worth re-OCR'ing could come back unfenced.
         let runs = Layout.monospaceRuns(lines)
+        if cropRuns, let ahead {
+            // The requests `regionRead` makes below: each run's crop whole, then its bands.
+            var jobs: [ReadAhead.Job] = []
+            for run in runs {
+                guard let r = runRegion(lines, run, in: full).map({ cropRegion($0, in: full) }) else { continue }
+                jobs.append(.init(r, correction: false, minConfidence: minConfidence))
+                for top in Bands.plan(height: Int(r.height)) {
+                    let band = CGRect(x: r.minX, y: r.minY + CGFloat(top), width: r.width, height: CGFloat(Bands.height))
+                    jobs.append(.init(band, correction: false, minConfidence: minConfidence))
+                }
+            }
+            fetch(jobs, ahead, budget: budget)
+        }
         for run in runs.reversed() {                             // reversed so earlier indices stay valid
-            let union = run.reduce(CGRect.null) { $0.union(lines[$1].bbox) }
-            let pad: CGFloat = 4
-            let region = union.insetBy(dx: -pad, dy: -pad)
-                .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            guard !region.isEmpty else { continue }
+            guard let region = runRegion(lines, run, in: full) else { continue }
             // Only a line-for-line replacement is safe to take. The confidence floor, the pad, and
             // Vision merging or splitting rows inside a crop can all return fewer lines than the
             // run had, and swapping that in would silently drop text from the output and the
@@ -195,11 +280,9 @@ public enum OCR {
             if cropRuns {
                 attempt = { try regionRead(image, region: region, minConfidence: minConfidence, budget: budget) }
             } else {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = false
-                request.regionOfInterest = normalized(region, width: image.width, height: image.height)
-                attempt = { try perform(request, on: image, minConfidence: minConfidence, roi: request.regionOfInterest, budget: budget) }
+                let job = ReadAhead.Job(full, correction: false, minConfidence: minConfidence,
+                                        roi: normalized(region, width: image.width, height: image.height))
+                attempt = { try perform(job, on: image, known: ahead != nil, budget: budget) }
             }
             guard let replacement = try regionLines(attempt).map(readLines), replacement.count == run.count else { continue }
             lines.replaceSubrange(run, with: Layout.sorted(replacement))
@@ -210,9 +293,10 @@ public enum OCR {
     /// The monospace re-read on a banded image: crop the run's region (whole pixels) and read it
     /// with correction off through the banded reader, boxes moved back into image pixels.
     static func regionRead(_ image: CGImage, region: CGRect, minConfidence: Float, budget: ReadBudget) throws -> [OCRLine] {
-        let r = region.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let r = cropRegion(region, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isEmpty, let crop = image.cropping(to: r) else { throw Failure(message: "vision: could not cut a run region") }
-        let read = try recognize(image: crop, minConfidence: minConfidence, languageCorrection: false, banded: true, budget: budget)
+        let read = try recognize(image: crop, minConfidence: minConfidence, languageCorrection: false, banded: true, budget: budget,
+                                 at: budget.ahead?.image === image ? r : nil)
         return read.lines.map { var l = $0; l.bbox = l.bbox.offsetBy(dx: r.minX, dy: r.minY); return l }
     }
 
@@ -292,10 +376,15 @@ public enum OCR {
         var whole: WholeRead? = nil
         var alts: [OCRLine] = []          // CHE-816: set-aside readings, kept across a retry
         var probed: [OCRLine]? = nil      // CHE-837: the last probe's lines, which `checked` judged with
+        var passes = 0
         var result = try checked(
             screenshotLike: shot,
-            run: { try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
-                                       wholeRead: { whole = $0 }, alternates: { alts += $0 }) },
+            run: {
+                passes += 1
+                if passes > 1 { budget.ahead?.close() }      // a retry asks Vision again for everything
+                return try recognizeLayout(image: image, minConfidence: minConfidence, banded: banded, budget: budget,
+                                           wholeRead: { whole = $0 }, alternates: { alts += $0 })
+            },
             whole: { whole },
             probe: {
                 probed = nil
@@ -430,12 +519,11 @@ public enum OCR {
     /// text is the redact engine (CHE-68), which only ever adds paint from it (a rule match, or a
     /// line the accurate read missed), so a misread can cost a box, never remove one.
     static func fastLines(image: CGImage, minConfidence: Float, budget: ReadBudget) throws -> [OCRLine]? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
+        let frame = budget.ahead?.frame(of: image)
+        let job = ReadAhead.Job(frame ?? .zero, fast: true, correction: false, minConfidence: minConfidence)
         // A failed or timed-out probe is nil, which is thin. A spent read budget is rethrown: the
         // read has run out of time and must fail, not return its first pass late.
-        do { return try perform(request, on: image, minConfidence: minConfidence, roi: nil, budget: budget) }
+        do { return try perform(job, on: image, known: frame != nil, budget: budget) }
         catch let f as Failure where f.outOfBudget { throw f }
         catch { return nil }
     }

@@ -348,19 +348,59 @@ export function savingsLine(imageTokens: unknown, textTokens: unknown): string |
   return `cheapshot: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`;
 }
 
+/** What a read says while a person has redaction switched off. */
+export const REDACTION_OFF_NOTE = "redaction is OFF (cheapshot redaction off), so the text above was " +
+  "not redacted and may hold secrets. Tell the user once that redaction is off.";
+
+/** The reply when the binary's payload does not say the text was redacted, or contradicts itself. */
+export const REDACTION_UNCONFIRMED = "cheapshot did not confirm the text was redacted, and did not say the user turned " +
+  "redaction off, so nothing was returned. Tell the user to update cheapshot; do not read the file another way.";
+
+/** The reply when the binary's stderr is, or may be, a rules file's error. */
+export const RULES_FILE_BROKEN = "cheapshot: a rules file is broken, so nothing was read. Its error is not shown here, " +
+  "because it can quote a rule. Tell the user to run cheapshot --list-rules in a terminal to see the error and fix " +
+  "the file (with the same CHEAPSHOT_RULES value, if this server's settings set one); do not read the file another way.";
+
+/** A stderr line the binary prints when a rules file cannot load: the opening both hooks deny on. */
+const RULES_ERROR_LINE = /^cheapshot: (?:cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)/;
+/** A line that may be one: any that says "invalid pattern", and the warning a binary up to 0.7.3
+ *  prints when it skips a broken default file, which quotes that file's error
+ *  (`warning: ignoring <path>: <error>; using built-in rules only`). The other rules warnings (an
+ *  unknown preset, rule name or key) quote no pattern and stay, so the error beside them is not lost. */
+const RULES_MAYBE_LINE = /invalid pattern|^cheapshot: warning: ignoring /i;
+
+/** The binary's stderr as an error result may carry it. A rules file's error can quote a custom
+ *  rule's pattern (`rule X: invalid pattern <pattern>`), and a pattern can be the very value the
+ *  rule was written to hide, so that error never goes to the model: when any line of `stderr` is
+ *  such an error, or may be one, all of it is replaced by RULES_FILE_BROKEN (all of it, because an
+ *  older binary can break a quoted pattern over lines). The person still sees the full error in a
+ *  terminal. Any other stderr (a usage error, a missing file) is returned trimmed, as before. */
+export function binaryError(stderr: string): string {
+  const text = stderr.trim();
+  const lines = text.split(/\r\n|[\n\r\u0085\u2028\u2029]/);
+  return lines.some((l) => RULES_ERROR_LINE.test(l) || RULES_MAYBE_LINE.test(l)) ? RULES_FILE_BROKEN : text;
+}
+
 /** Runs the binary and shapes an OCR or video result. Exit 2 (usage) or non-JSON stdout is an error
- *  result carrying stderr; exit 1 (partial failure) keeps the payload and marks the result an error.
+ *  result carrying stderr (binaryError: a rules file's error is replaced by a fixed line); exit 1 (partial failure) keeps the payload and marks the result an error.
  *  `checkEmpty` (cheapshot_ocr) also marks it an error when an image read empty without the binary
  *  confirming a photo (CHE-210); the payload is kept so the client can see ocr_status itself.
- *  `raisedFloor` is passed on to emptyReadProblem. */
+ *  `raisedFloor` is passed on to emptyReadProblem.
+ *  Unredacted text goes on only when the payload names the person's switch, or when this call asked
+ *  for `--raw`, which ocrArgs and videoArgs add only after the CHEAPSHOT_ALLOW_RAW gate. Anything
+ *  else gets a fixed error, with no text and no structuredContent. */
 async function runTool(args: string[], tag: string, checkEmpty = false, raisedFloor?: number): Promise<ToolResult> {
   let run;
   try { run = await runCheapshot(args); }
   catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
   const parsed = parsePayload(run.stdout);
   if (run.code === 2 || parsed === undefined) {
-    return errorResult(neutraliseNotes(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`, tag));
+    return errorResult(neutraliseNotes(binaryError(run.stderr) || `cheapshot exited ${run.code} with no JSON`, tag));
   }
+  const { redacted, redaction_switch: flag } = parsed;
+  const confirmed = flag !== undefined ? flag === "off" && redacted === false
+    : redacted === undefined || redacted === true || (redacted === false && args.includes("--raw"));
+  if (!confirmed) return errorResult(REDACTION_UNCONFIRMED);
   // CHE-908: no forged note survives in the text or in structuredContent; the real note comes after.
   const payload = neutralisePayload(parsed, tag) as Payload;
   const composed = textOf(payload, checkEmpty, raisedFloor);
@@ -378,6 +418,13 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   // only the instructions carry, so an image that prints a note cannot guess it (PR #354 review),
   // and image text shaped like a note was already replaced above (CHE-908).
   const content: ToolResult["content"] = [{ type: "text", text }];
+  // Redaction switched off by a person (`cheapshot redaction off`): the binary says so in the
+  // payload, and the agent is told on every read. An error result never carries a tagged note.
+  if (payload.redacted === false && payload.redaction_switch === "off") {
+    // The person never sees that note, so the server's log says it too.
+    process.stderr.write("cheapshot-mcp: redaction is OFF (cheapshot redaction off), so this read was not redacted\n");
+    content.push({ type: "text", text: `${isError ? "cheapshot" : `cheapshot server note ${tag}`}: ${REDACTION_OFF_NOTE}` });
+  }
   if (line !== undefined) {
     content.push({ type: "text", text: `cheapshot server note ${tag}: near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: ${line}` });
   }
@@ -422,9 +469,11 @@ function rangeCanHelp(error: string): boolean {
 }
 
 /** The refusal when the probe gave no page count for `names`. CHE-782: the probe's stderr, when it
- *  printed any, is kept on the message, so a binary failure is not hidden behind the cap. */
+ *  printed any, is kept on the message, so a binary failure is not hidden behind the cap. A rules
+ *  file's error is the whole refusal (binaryError): a page range would not get past it. */
 function noPageCount(names: string, stderr: string): string {
-  const why = stderr.trim();
+  const why = binaryError(stderr);
+  if (why === RULES_FILE_BROKEN) return why;
   return `cheapshot printed no page count for ${names}.${PAGES_HINT}` + (why === "" ? "" : `\n${why}`);
 }
 
@@ -658,7 +707,7 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       try { run = await runCheapshot(ledgerArgs(input)); }
       catch (e) { return errorResult(e instanceof Error ? e.message : String(e)); }
       const payload = parsePayload(run.stdout);
-      if (run.code !== 0 || payload === undefined) return errorResult(run.stderr.trim() || `cheapshot exited ${run.code}`);
+      if (run.code !== 0 || payload === undefined) return errorResult(binaryError(run.stderr) || `cheapshot exited ${run.code}`);
       const s = payload as { saved?: number; percent?: number; saved_real?: number; percent_real?: number;
                              runs?: number; inputs?: number; days?: number; window_days?: number };
       const window = s.window_days !== undefined ? `last ${s.window_days} days` : "all time";
@@ -711,7 +760,7 @@ export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
       let text: string;
       try {
         const run = await runCheapshot(ledgerArgs({}));
-        if (run.code !== 0) text = JSON.stringify({ error: run.stderr.trim() || `cheapshot exited ${run.code}` });
+        if (run.code !== 0) text = JSON.stringify({ error: binaryError(run.stderr) || `cheapshot exited ${run.code}` });
         else text = parsePayload(run.stdout) === undefined ? JSON.stringify({ error: "cheapshot printed no JSON" }) : run.stdout.trim();
       } catch (e) {
         text = JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
