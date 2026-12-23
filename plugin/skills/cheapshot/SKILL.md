@@ -123,9 +123,9 @@ Settings the user controls (never set or unset them yourself):
    Google, Azure, npm, PyPI, Hugging Face, Tailscale, 1Password, Vault), webhook URLs, the value
    after `password=` or `api_key:`, credentials in URLs, Basic and Bearer auth, JWTs, PEM
    headers, product keys, and opaque long tokens become `[LABEL]`. Use `--raw` only when the frame is known-safe and the literal
-   text matters. If a reply says redaction is OFF, the user turned it off for every read with
-   `cheapshot redaction off`: the text may hold live secrets, so do not repeat them. Turning it
-   off or on is the user's choice, never yours.
+   text matters. If a reply says redaction is OFF (`cheapshot redaction off`), the text was not
+   redacted and may hold live secrets: do not repeat them, and tell the user redaction is off.
+   Turning it off or on is the user's choice, never yours.
 5. Quote the lines you rely on. OCR reads UI text cleanly but garbles stylised text and long
    random strings (`0` to `Ø`, `l` to `I`); check anything odd against the image, do not guess.
 6. For a folder of screenshots, run once with a glob and grep the output. Do not open them one
