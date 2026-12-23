@@ -616,7 +616,7 @@ long=$(printf '%01500d' 0 | tr 0 a)
 { printf '%s\t%s\t%s\t%s\n' "$((now + 200))" /tmp/shot.png "$(sha "$TMPDIR/cheapshot-allowed/shot.png")" "$TMPDIR/cheapshot-allowed/shot.png"
   for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.png\tabc\n' "$((now + 200))" "$i"; done
   printf '%s\t/tmp/%s.png\tabc\n' "$((now + 200))" "$long"; } > "$G/allow"
-cp "$G/allow" "$T/allow.before"
+cp "$G/allow" "$T/allow.before"; seal "$G/allow"
 input /tmp/shot.png > "$TMPDIR/in"
 o=$( (trap '' XFSZ; ulimit -f 1; env PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>/dev/null) ); code=$?
 check_contract "short rewrite"; denied "short rewrite"
@@ -625,11 +625,8 @@ cmp -s "$G/allow" "$T/allow.before" && pass "short rewrite: the allow file is un
 [ ! -e "$G/allow.lock" ] && pass "short rewrite: lock released" || fail "short rewrite: lock left behind"
 [ -z "$(find "$G" -name 'allow.??????' -o -name 'view.*')" ] && pass "short rewrite: no temp file or copy left" || fail "short rewrite: left: $(ls "$G")"
 [ -f "$TMPDIR/cheapshot-allowed/shot.png" ] && pass "short rewrite: allow copy kept for a retry" || fail "short rewrite: allow copy deleted"
-# Control: the same file with no size limit is used, so the deny above is the failed write.
-before="$T/allow.before"; allowed_copy="$TMPDIR/cheapshot-allowed"
-fresh
-cp -R "$allowed_copy" "$TMPDIR/cheapshot-allowed"
-sed "s#$allowed_copy#$TMPDIR/cheapshot-allowed#" "$before" > "$G/allow"
+# Control: the same file with no size limit is used, so the deny above is the failed write, and that
+# run gave the entry back.
 input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "short rewrite control"
 [ "$(dec)" = allow ] && pass "short rewrite control: with no limit the entry is used" || fail "short rewrite control: $o"
@@ -700,6 +697,53 @@ lock_aged 240
 input "$TMPDIR/m.png" > "$TMPDIR/in"; run
 check_contract "4-minute lock"
 [ "$(dec)" = allow ] && pass "4-minute lock: cleared, entry used" || fail "4-minute lock: $o"
+
+# 15k3. One entry is answered once, whatever happens to the lock (the Read hook's 6d2). A hook is
+# held just before its mv while its lock is made to look 3 minutes old, so a second hook clears the
+# lock and reads the same entry.
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$(($(date +%s) + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"; seal "$G/allow"
+cp "$G/allow" "$T/again"
+mkdir "$T/slow"; printf '#!/bin/sh\nsleep 4\nexec "%s" "$@"\n' "$(command -v mv)" > "$T/slow/mv"; chmod +x "$T/slow/mv"
+input "$TMPDIR/m.png" > "$TMPDIR/in"
+( PATH="$T/slow:$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" > "$T/race1.out" 2>/dev/null ) &
+i=0; until [ -n "$(find "$G" -name 'used.*')" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+touch -t 202601010000 "$G/allow.lock/owner" "$G/allow.lock"
+PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" > "$T/race2.out" 2>/dev/null
+wait
+n=0; for r in "$T/race1.out" "$T/race2.out"; do [ "$(jq -r '.hookSpecificOutput.permissionDecision' < "$r")" = allow ] && n=$((n + 1)); done
+[ "$n" = 1 ] && pass "held hook loses its lock: the entry is still used once" || fail "held hook loses its lock: $n allows"
+cp "$T/again" "$G/allow"
+run; check_contract "entry put back"; denied "entry put back after use"
+# The expiry is read again after the claim, so a hook held past it does not use the entry. This date
+# is 20 s ahead from the claim until the lock is released, more than the entry has left and less
+# than the hook's time budget.
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$(($(date +%s) + 15))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"; seal "$G/allow"
+mkdir "$T/late"; printf '#!/bin/sh\nn=$("%s" "$@") || exit\n[ "$*" = +%%s ] && [ -d "%s/allow.lock" ] && [ -n "$(find "%s" -name "used.*")" ] && n=$((n + 20))\necho "$n"\n' "$(command -v date)" "$G" "$G" > "$T/late/date"; chmod +x "$T/late/date"
+input "$TMPDIR/m.png" > "$TMPDIR/in"
+o=$(PATH="$T/late:$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>/dev/null); denied "an entry that expired while the hook was held"
+# A hook that ends with the entry still in the file gives its claim back, so the next call can use the
+# entry: one stopped while it copies, and one whose copy and rewrite both fail.
+for c in stopped failed; do
+  fresh
+  printf 'masked pixels' > "$TMPDIR/m.png"
+  printf '%s\t%s\t%s\n' "$(($(date +%s) + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"; seal "$G/allow"
+  input "$TMPDIR/m.png" > "$TMPDIR/in"
+  if [ "$c" = stopped ]; then
+    mkdir "$T/heldcp"; printf '#!/bin/sh\nsleep 2\nexec "%s" "$@"\n' "$(command -v cp)" > "$T/heldcp/cp"; chmod +x "$T/heldcp/cp"
+    PATH="$T/heldcp:$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" >/dev/null 2>&1 & hp=$!
+    i=0; until [ -n "$(find "$G" -name 'used.*')" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    [ "$i" -lt 50 ] && pass "stopped hook: it had claimed the entry" || fail "stopped hook: no claim seen"
+    kill -TERM "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+  else
+    mkdir "$T/nocopy"; for b in cp mv; do printf '#!/bin/sh\nexit 1\n' > "$T/nocopy/$b"; chmod +x "$T/nocopy/$b"; done
+    o=$(PATH="$T/nocopy:$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>/dev/null); denied "copy and rewrite both fail"
+  fi
+  run; [ "$(dec)" = allow ] && pass "$c hook: the next call uses the entry" || fail "$c hook: next call: $o"
+done
 
 # 15l. A recorded review (review_only) spends no allow entry and writes no ledger line.
 fresh

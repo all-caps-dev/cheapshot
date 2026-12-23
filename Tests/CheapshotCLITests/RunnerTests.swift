@@ -2,6 +2,7 @@ import XCTest
 import ImageIO
 import CoreGraphics
 import CoreText
+import CryptoKit
 import PDFKit
 @testable import CheapshotCLI
 @testable import CheapshotCore
@@ -993,26 +994,60 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(negative.pct, 0)
     }
 
-    /// A PDF is allowed as the file itself: "<expiry>\t<path>". An image gets a stripped copy
-    /// instead (NOV-117, StripMetadataTests).
+    /// A PDF is allowed as an exact copy: "<expiry>\t<path>\t<sha256>\t<copy>". An image gets a
+    /// stripped copy instead (NOV-117, StripMetadataTests).
     func testAllowAppendsEntry() async throws {
-        let r = await run(["allow", "/tmp/report.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
-        XCTAssertEqual(r.code, 0)
-        XCTAssertEqual(r.out, "cheapshot: allowed /tmp/report.pdf for 5 minutes\n")
+        let doc = tmp.appendingPathComponent("report.pdf"), bytes = Data("%PDF-1.4\nbody\n".utf8)
+        try bytes.write(to: doc)
+        let r = await run(["allow", doc.path], env: ["TMPDIR": tmp.path], interactive: true)
+        XCTAssertEqual(r.code, 0, r.err)
         let body = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
         let parts = body.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init)
-        XCTAssertEqual(parts.count, 2)
-        XCTAssertEqual(parts[1], "/tmp/report.pdf")
+        XCTAssertEqual(parts.count, 4)
+        XCTAssertEqual(parts[1], doc.path)
+        XCTAssertEqual(parts[2], SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        XCTAssertTrue(parts[3].hasPrefix(tmp.appendingPathComponent("grants/allowed/report-allowed-").path) && parts[3].hasSuffix(".pdf"), parts[3])
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: parts[3])), bytes)
+        XCTAssertEqual(r.out, "cheapshot: allowed \(doc.path) for 5 minutes\ncheapshot: the agent sees a copy of the whole PDF as it is now, its metadata included: \(parts[3])\n")
         let expiry = try XCTUnwrap(Int(parts[0]))
         let now = Int(Date().timeIntervalSince1970)
         XCTAssert(expiry >= now + 295 && expiry <= now + 305, "expiry \(expiry) is not about 5 minutes from \(now)")
 
         // A second allow appends, never truncates, and a relative path is made absolute.
-        _ = await run(["allow", "rel.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
+        let up = String(repeating: "../", count: FileManager.default.currentDirectoryPath.split(separator: "/").count)
+        _ = await run(["allow", up + doc.path.dropFirst()], env: ["TMPDIR": tmp.path], interactive: true)
         let lines = try String(contentsOf: tmp.appendingPathComponent("grants/allow"), encoding: .utf8)
             .split(separator: "\n")
         XCTAssertEqual(lines.count, 2)
-        XCTAssertTrue(lines[1].hasSuffix("\t" + FileManager.default.currentDirectoryPath + "/rel.pdf"))
+        XCTAssertTrue(lines[1].contains("\t" + doc.path + "\t"), String(lines[1]))
+    }
+
+    /// Only a PDF is copied whole. Anything else under a name `allow` cannot strip is refused, an
+    /// image named .pdf above all, since a whole copy would keep its location and camera metadata.
+    func testAllowRefusesWhatIsNeitherAnImageNameNorAPDF() async throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let png = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        // The PDF mark after the image's own bytes does not make it a PDF.
+        for (name, data) in [("photo.pdf", png as Data), ("both.pdf", png as Data + Data("%PDF-1.4\n".utf8)),
+                             ("notes.txt", Data("hello\n".utf8)), ("empty.pdf", Data())] {
+            let url = tmp.appendingPathComponent(name)
+            try data.write(to: url)
+            let r = await run(["allow", url.path], env: ["TMPDIR": tmp.path], interactive: true)
+            XCTAssertEqual(r.code, 1, name)
+            XCTAssertTrue(r.err.contains("nothing was allowed. Give an image by a name that ends in its type"), r.err)
+        }
+        let missing = await run(["allow", tmp.path + "/none.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
+        XCTAssertEqual(missing.err, "cheapshot: allow: no such file; nothing was allowed\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path))
+        // A few bytes before the header are common, and such a file is still a PDF.
+        let late = tmp.appendingPathComponent("late.pdf")
+        try Data("\r\n\r\n%PDF-1.4\n".utf8).write(to: late)
+        let r = await run(["allow", late.path], env: ["TMPDIR": tmp.path], interactive: true)
+        XCTAssertEqual(r.code, 0, r.err)
     }
 
     /// The by-mode split must reconcile with the flat totals in the same payload, and must obey

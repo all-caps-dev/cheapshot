@@ -10,6 +10,8 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Changed
 
+- `cheapshot allow` of a PDF now covers the PDF as it was when you allowed it, as it already did for an image. `allow` keeps a private copy and its hash, and the Read gets a checked copy of that, whatever is at the path by then. `allow` refuses a file that is neither an image by its name nor a PDF. This needs both the next binary and plugin 0.3.9: with an older binary the plugin refuses a PDF approval, shows the redacted text and says to update.
+- Claude Code plugin 0.3.9 and Codex plugin 0.1.4: a hook claims an approval before it uses it, so one approval is used once even when the hook loses its lock.
 - Claude Code plugin 0.3.2: the Read hook fails closed in more cases. It is a hook change only: the 0.7.3 binary is unchanged, so update the plugin (`claude plugin update cheapshot@all-caps-dev`) and start a new session.
   - `hooks.json` sets `"onFailure": "block"` on the Read hook, so a hook that cannot start, crashes or runs past its timeout blocks the Read. This needs Claude Code 2.1.295 or later; update Claude Code if yours is older.
   - An image Read whose file is not there is denied, with a message that says so.

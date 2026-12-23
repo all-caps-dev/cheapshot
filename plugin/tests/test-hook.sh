@@ -69,6 +69,17 @@ fail_closed() {
   case "$r" in *"cheapshot allow"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*) fail "$1: model reason names a fix or bypass: $r";; *) pass "$1: model reason names no fix or bypass";; esac
   grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "$1: a deny is not a pass-through" || pass "$1: not recorded as a pass-through"
 }
+# grant <expiry> <path>: one allow entry for a PDF, as `cheapshot allow` writes it: the hash of a
+# private copy, and the copy. Each has its own copy, so no two entries are the same line.
+grant() {
+  g_copy=$(mktemp -d "$ROOT/grant.XXXXXX")/allowed.pdf; printf '%%PDF-approved' > "$g_copy"
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$(shasum -a 256 "$g_copy" | cut -d' ' -f1)" "$g_copy"
+}
+# granted "<reply>": the Read is allowed and pointed at the approved bytes.
+granted() {
+  [ "$(printf '%s' "$1" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = allow ] &&
+    [ "$(cat "$(printf '%s' "$1" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')" 2>/dev/null)" = '%PDF-approved' ]
+}
 # A PATH that has jq but no cheapshot, whatever the machine has installed.
 nobin=$(mktemp -d "$ROOT/nobin.XXXXXX"); ln -s "$(command -v jq)" "$nobin/jq"
 NOBIN_PATH="$nobin:/usr/bin:/bin"
@@ -242,19 +253,18 @@ done
 o=$(input /tmp/main.swift | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null)
 [ -z "$o" ] && pass "missing binary leaves a source file alone" || fail "missing binary, source file: $o"
 
-# 6. allowlist: a live entry is consumed once, an expired entry is ignored. A plain (hashless)
-# entry is honoured for a PDF only (PR #19 review), so the plain-entry cases use a PDF.
+# 6. allowlist: a live entry is consumed once, an expired entry is ignored.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$((now + 200))" > "$G/allow"
+{ grant "$((now + 200))" /tmp/shot.pdf; grant "$((now + 200))" /tmp/other.pdf; } > "$G/allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "allowed path passes through" || fail "allowed path passes through"
+granted "$out" && pass "allowed path passes through" || fail "allowed path passes through"
 grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "allow recorded in the ledger" || fail "allow recorded: $(cat "$FAKE_LOG")"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "entry consumed" || pass "entry consumed"
 grep -q '/tmp/other.pdf' "$G/allow" && pass "other entries kept" || fail "other entries kept"
 dec=$(input /tmp/shot.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "second Read is denied again" || fail "second Read is denied again"
-printf '%s\t/tmp/shot.pdf\n' "$((now - 10))" > "$G/allow"
+grant "$((now - 10))" /tmp/shot.pdf > "$G/allow"
 dec=$(input /tmp/shot.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "expired entry is ignored" || fail "expired entry is ignored"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "expired entry dropped from the file" || pass "expired entry dropped from the file"
@@ -278,7 +288,7 @@ now=$(date +%s)
 orig="$TMPDIR/IMG_0001.jpg"; printf 'original-with-gps-exif' > "$orig"
 [ -d "$G/allowed" ] || mkdir -m 700 "$G/allowed"; c="$G/allowed/IMG_0001-allowed.png"; printf 'stripped-pixels' > "$c"
 csum=$(shasum -a 256 "$c" | cut -d' ' -f1)
-printf '%s\t%s\t%s\t%s\n%s\t/tmp/other.png\n' "$((now + 200))" "$orig" "$csum" "$c" "$((now + 200))" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n%s\t/tmp/other.png\n' "$((now + 201))" "$orig" "$csum" "$c" "$((now + 200))" > "$G/allow"
 out=$(printf '{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"%s","offset":3,"limit":9}}' "$orig" | run_hook 2>/dev/null)
 dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')
 f=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
@@ -297,11 +307,11 @@ dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissi
 [ "$dec" = deny ] && pass "image allow: second Read is denied again" || fail "image allow: second Read ($dec)"
 # A Read naming the copy itself matches the same entry.
 printf 'stripped-pixels' > "$c"
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 202))" "$orig" "$csum" "$c" > "$G/allow"
 f=$(input "$c" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.file_path // empty')
 [ "$(cat "$f" 2>/dev/null)" = stripped-pixels ] && pass "image allow: a Read of the copy path also matches" || fail "image allow: copy path read ($f)"
 # A copy changed after allow is refused, the entry used up, and the Read denied as usual.
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 203))" "$orig" "$csum" "$c" > "$G/allow"
 printf 'tampered' > "$c"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "image allow: a changed copy is denied" || fail "image allow: changed copy ($dec)"
@@ -309,14 +319,14 @@ dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissi
 [ ! -e "$c" ] && pass "image allow: a tampered copy is deleted" || fail "image allow: tampered copy left on disk"
 ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* >/dev/null 2>&1 && [ "$(ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* | wc -l | tr -d ' ')" = 2 ] && pass "image allow: a refused copy leaves no fresh folder" || fail "image allow: fresh folders $(ls -d "$CHEAPSHOT_HOME"/read-copies/cheapshot-read.* 2>/dev/null)"
 # A missing copy is refused too, never a fall-back to the original.
-printf '%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$TMPDIR/nope.png" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n' "$((now + 204))" "$orig" "$csum" "$TMPDIR/nope.png" > "$G/allow"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "image allow: a missing copy is denied" || fail "image allow: missing copy ($dec)"
 # Two entries for one file, the first one's copy changed: both entries are used up and both
 # copies deleted, not only the honoured one's (CHE-799 re-land review).
 c1="$G/allowed/IMG_0001-allowed-1.png"; printf 'tampered' > "$c1"
 printf 'stripped-pixels' > "$c"
-printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now + 200))" "$orig" "$csum" "$c1" "$((now + 200))" "$orig" "$csum" "$c" > "$G/allow"
+printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$((now + 205))" "$orig" "$csum" "$c1" "$((now + 206))" "$orig" "$csum" "$c" > "$G/allow"
 dec=$(input "$orig" | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = allow ] && pass "image allow: the second entry is honoured after a changed first copy" || fail "image allow: two entries ($dec)"
 [ ! -e "$c1" ] && [ ! -e "$c" ] && pass "image allow: every used-up copy is deleted, not only the last" || fail "image allow: copies left: $(ls "$G/allowed")"
@@ -448,16 +458,16 @@ input "$T/shot.png" "" 'bad/../pixels.s1' | run_hook >/dev/null 2>&1
 [ ! -e "$CHEAPSHOT_HOME/recent" ] && pass "invalid session writes no reference" || fail "invalid session wrote reference"
 
 # 6b. PR #319 Astra review: a last line with no trailing newline is a record whose write did not
-# finish (a write cut short before its newline), so it is never honoured, even as a plain PDF
-# entry, and the rewrite drops it. The complete entry before it is kept.
+# finish (a write cut short before its newline), so it is never honoured, even when all of it is
+# there, and the rewrite drops it. The complete entry before it is kept.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/other.pdf\n%s\t/tmp/shot.pdf' "$((now + 200))" "$((now + 200))" > "$G/allow"
+{ grant "$((now + 200))" /tmp/other.pdf; printf '%s' "$(grant "$((now + 200))" /tmp/shot.pdf)"; } > "$G/allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "unterminated entry: the PDF Read is denied with text, not passed" || fail "unterminated entry: the PDF Read was passed: $out"
 grep -q -- '--note-passthrough allow' "$FAKE_LOG" && fail "unterminated entry: recorded as an allow" || pass "unterminated entry: not recorded as an allow"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "unterminated entry dropped on the rewrite" || pass "unterminated entry dropped on the rewrite"
-[ "$(cat "$G/allow")" = "$((now + 200))	/tmp/other.pdf" ] && pass "unterminated entry: the complete entry before it is kept" || fail "unterminated entry: other entry: $(cat "$G/allow")"
+[ "$(cut -f1,2 "$G/allow")" = "$((now + 200))	/tmp/other.pdf" ] && pass "unterminated entry: the complete entry before it is kept" || fail "unterminated entry: other entry: $(cat "$G/allow")"
 
 # 6b2. PR #319 Astra review: an allow file the hook cannot open for reading (mode 000 here) is not
 # rewritten from an empty read. Every entry stays, the Read is not allowed, and the lock and the
@@ -467,7 +477,7 @@ if [ "$(id -u)" = 0 ]; then
 else
   fresh
   now=$(date +%s)
-  printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n%s\t/tmp/third.pdf\n' "$((now + 200))" "$((now + 200))" "$((now + 200))" > "$G/allow"
+  { grant "$((now + 200))" /tmp/shot.pdf; grant "$((now + 200))" /tmp/other.pdf; grant "$((now + 200))" /tmp/third.pdf; } > "$G/allow"
   cp "$G/allow" "$T/allow.before"
   chmod 000 "$G/allow"
   out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
@@ -488,7 +498,7 @@ fi
 fresh
 now=$(date +%s)
 long=$(printf '%01500d' 0 | tr 0 a)
-{ printf '%s\t/tmp/shot.pdf\n' "$((now + 200))"
+{ grant "$((now + 200))" /tmp/shot.pdf
   for i in 1 2 3 4 5 6 7 8; do printf '%s\t/tmp/kept-%s.pdf\n' "$((now + 200))" "$i"; done
   printf '%s\t/tmp/%s.pdf\n' "$((now + 200))" "$long"; } > "$G/allow"
 cp "$G/allow" "$T/allow.before"
@@ -499,21 +509,19 @@ cmp -s "$G/allow" "$T/allow.before" && pass "short rewrite: the allow file is un
 [ ! -e "$G/allow.lock" ] && pass "short rewrite: lock released" || fail "short rewrite: lock left behind"
 set -- "$G"/allow.??????
 [ ! -e "$1" ] && pass "short rewrite: no rewrite temp file left" || fail "short rewrite: temp file left: $*"
-# Control: the same file with no size limit is used, so the deny above is the failed write.
-before="$T/allow.before"
-fresh
-cp "$before" "$G/allow"
+# Control: the same file with no size limit is used, so the deny above is the failed write, and that
+# run gave the entry back.
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "short rewrite control: with no limit the entry is used" || fail "short rewrite control: $out"
+granted "$out" && pass "short rewrite control: with no limit the entry is used" || fail "short rewrite control: $out"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "short rewrite control: entry consumed" || pass "short rewrite control: entry consumed"
 [ "$(grep -c . "$G/allow")" = 9 ] && pass "short rewrite control: the nine other entries kept" || fail "short rewrite control: $(grep -c . "$G/allow") entries left"
 
 # 6c. an entry standardised to /tmp/x matches a Read of /private/tmp/x (Task 3 strips /private)
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/x.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/x.pdf > "$G/allow"
 out=$(input /private/tmp/x.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "/private prefix: allowed /tmp path passes through" || fail "/private prefix: allowed /tmp path passes through"
+granted "$out" && pass "/private prefix: allowed /tmp path passes through" || fail "/private prefix: allowed /tmp path passes through"
 grep -q '/tmp/x.pdf' "$G/allow" && fail "/private prefix: entry consumed" || pass "/private prefix: entry consumed"
 dec=$(input /private/tmp/x.pdf | run_hook 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')
 [ "$dec" = deny ] && pass "/private prefix: second Read denied again" || fail "/private prefix: second Read denied again"
@@ -535,42 +543,42 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason /
 # A busy lock with no entry for this path says nothing to the user about it.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/other.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/other.pdf > "$G/allow"
 mkdir "$G/allow.lock"
 o=$(input /tmp/shot.png | run_hook 2>/dev/null)
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"allow file was busy"*) fail "busy lock, no entry for this path: user told anyway";; *) pass "busy lock, no entry for this path: no note";; esac
 # A lock left by a killed holder (older than 3 minutes) is cleared and the entry is used.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock"; touch -t 202001010000 "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
+granted "$out" && pass "stale lock: cleared, the allowed PDF passes" || fail "stale lock: $out"
 [ ! -e "$G/allow.lock" ] && pass "stale lock: no lock left behind" || fail "stale lock: lock left behind"
 # A stale lock a killed hook left holds its owner file, as old as the lock: cleared with it.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
 touch -t 202001010000 "$G/allow.lock/owner" "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$G")"
+granted "$out" && [ ! -e "$G/allow.lock" ] && pass "stale hook lock: cleared with its owner file, the PDF passes" || fail "stale hook lock: $out $(ls -a "$G")"
 # CHE-876: an old lock directory whose owner file is fresh is a live claim made after the age
 # check (a uutils mkdir that said yes to the old ownerless directory): the claim is left alone,
 # so the hook finds the lock busy, keeps the entry and does not pass the file.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock"; : > "$G/allow.lock/owner"
 touch -t 202001010000 "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 [ -f "$G/allow.lock/owner" ] && pass "CHE-876: a fresh claim in an old lock is not removed" || fail "CHE-876: the live owner file was removed"
 grep -q '/tmp/shot.pdf' "$G/allow" && pass "CHE-876: the entry is kept while the claim holds" || fail "CHE-876: entry used under another holder's lock"
-[ -n "$out" ] && pass "CHE-876: the PDF is not passed on the entry" || fail "CHE-876: the PDF passed under another holder's lock"
+o=$out; denied "CHE-876: a PDF with an entry under another holder's lock"
 # The same for the break lock: an old one with a fresh owner is a live breaker, left alone.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock" "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
 touch -t 202001010000 "$G/allow.lock" "$G/allow.lock.break"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
@@ -579,16 +587,16 @@ o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 # stale lock, and the entry is used.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock" "$G/allow.lock.break"; : > "$G/allow.lock.break/owner"
 touch -t 202001010000 "$G/allow.lock.break/owner" "$G/allow.lock.break" "$G/allow.lock"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && [ ! -e "$G/allow.lock.break" ] && pass "CHE-876: a killed breaker's old break lock is cleared, then the stale lock" || fail "CHE-876: killed breaker: $out $(ls -a "$G")"
+granted "$out" && [ ! -e "$G/allow.lock" ] && [ ! -e "$G/allow.lock.break" ] && pass "CHE-876: a killed breaker's old break lock is cleared, then the stale lock" || fail "CHE-876: killed breaker: $out $(ls -a "$G")"
 # Clearing a stale lock is guarded by allow.lock.break: while another process holds it,
 # the hook leaves the stale lock alone (that process may already have replaced it with its own).
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock"; touch -t 202001010000 "$G/allow.lock"
 mkdir "$G/allow.lock.break"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
@@ -597,11 +605,11 @@ grep -q '/tmp/shot.pdf' "$G/allow" && pass "break lock held: the entry is kept" 
 # A break lock left by a crash (older than 3 minutes) is cleared, then the stale lock.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock" "$G/allow.lock.break"
 touch -t 202001010000 "$G/allow.lock" "$G/allow.lock.break"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && [ ! -e "$G/allow.lock" ] && [ ! -e "$G/allow.lock.break" ] && pass "stale break lock: cleared, then the stale lock, and the PDF passes" || fail "stale break lock: $out $(ls -a "$G")"
+granted "$out" && [ ! -e "$G/allow.lock" ] && [ ! -e "$G/allow.lock.break" ] && pass "stale break lock: cleared, then the stale lock, and the PDF passes" || fail "stale break lock: $out $(ls -a "$G")"
 # A rewrite that fails answers no allow and keeps the entry's allow copy, so the entry still works
 # on the next Read (CHE-799 review). Made to fail with an immutable allow file (macOS chflags).
 if command -v chflags >/dev/null 2>&1; then
@@ -650,12 +658,12 @@ wait "$hp" 2>/dev/null
 # A holder that lets go inside the wait: the hook takes the lock then and uses the entry.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock"
 ( sleep 2; rmdir "$G/allow.lock" ) &
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
 wait
-[ -z "$out" ] && pass "lock released in time: the hook waits and the PDF passes" || fail "lock released in time: $out"
+granted "$out" && pass "lock released in time: the hook waits and the PDF passes" || fail "lock released in time: $out"
 grep -q '/tmp/shot.pdf' "$G/allow" && fail "lock released in time: entry not consumed" || pass "lock released in time: entry consumed"
 [ ! -e "$G/allow.lock" ] && pass "lock released in time: the hook released its own lock" || fail "lock released in time: lock left behind"
 # Every exit releases the lock: a hit (allow with a fresh copy), a miss, and a PDF pass-through.
@@ -710,7 +718,7 @@ else
   chmod +x "$nowner/mkdir"
   fresh
   now=$(date +%s)
-  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+  grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
   o=$( (PATH="$nowner:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) )
   [ ! -e "$G/allow.lock" ] && pass "owner file refused: no ownerless lock left behind" || { chmod 700 "$G/allow.lock"; fail "owner file refused: an ownerless lock was left behind"; }
   [ "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty')" = deny ] && pass "owner file refused: the Read is not allowed" || fail "owner file refused: $o"
@@ -720,7 +728,7 @@ fi
 # file): only that process clears the stale lock, so this hook leaves it and the entry alone.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$G/allow.lock" "$G/allow.lock.break"
 : > "$G/allow.lock/owner"; : > "$G/allow.lock.break/owner"
 # The lock's owner is as old as the lock (CHE-876: a fresh one is never cleared, whatever the break
@@ -744,23 +752,87 @@ done
 [ "$n" = 1 ] && pass "mkdir that says yes, two hooks at once: the entry is spent once" || fail "mkdir that says yes, two hooks at once: $n allows"
 [ ! -e "$G/allow.lock" ] && pass "mkdir that says yes, two hooks at once: no lock left behind" || fail "mkdir that says yes, two hooks at once: lock left behind"
 
+# 6d2. One entry is answered once, whatever happens to the lock. A hook is held just before its mv
+# while its lock is made to look 3 minutes old, so a second hook clears the lock and reads the same
+# entry. Exactly one of them may answer allow.
+fresh
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
+mkdir "$T/slow"; printf '#!/bin/sh\nsleep 4\nexec "%s" "$@"\n' "$(command -v mv)" > "$T/slow/mv"; chmod +x "$T/slow/mv"
+( PATH="$T/slow:$PATH"; input /tmp/shot.pdf | run_hook > "$T/race1.out" 2>/dev/null ) &
+i=0; until [ -n "$(find "$G" -name 'used.*')" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+touch -t 202601010000 "$G/allow.lock/owner" "$G/allow.lock"
+input /tmp/shot.pdf | run_hook > "$T/race2.out" 2>/dev/null
+wait
+n=0; for r in "$T/race1.out" "$T/race2.out"; do granted "$(cat "$r")" && n=$((n + 1)); done
+[ "$n" = 1 ] && pass "held hook loses its lock: the entry is still used once" || fail "held hook loses its lock: $n allows"
+# An entry that comes back after it was used (such a hook's late rewrite) is not used again.
+fresh
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"; cp "$G/allow" "$T/again"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); granted "$o" && pass "entry put back: the first Read is allowed" || fail "entry put back: first Read: $o"
+cp "$T/again" "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "entry put back after use"
+# A claim older than 6 minutes is swept, a newer one is kept.
+: > "$G/used.old"; touch -t 202601010000 "$G/used.old"; grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
+input /tmp/other.pdf | run_hook >/dev/null 2>&1
+[ ! -e "$G/used.old" ] && [ "$(find "$G" -name 'used.*' | wc -l | tr -d ' ')" = 1 ] && pass "old claims are swept, a new one is kept" || fail "claims: $(ls "$G")"
+# The expiry is read again after the claim, so a hook held past it does not use the entry. This date
+# is 20 s ahead from the claim until the lock is released, more than the entry has left and less
+# than the hook's time budget.
+fresh
+grant "$(($(date +%s) + 15))" /tmp/shot.pdf > "$G/allow"
+mkdir "$T/late"; printf '#!/bin/sh\nn=$("%s" "$@") || exit\n[ "$*" = +%%s ] && [ -d "%s/allow.lock" ] && [ -n "$(find "%s" -name "used.*")" ] && n=$((n + 20))\necho "$n"\n' "$(command -v date)" "$G" "$G" > "$T/late/date"; chmod +x "$T/late/date"
+o=$( (PATH="$T/late:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) ); denied "an entry that expired while the hook was held"
+# A hook that ends with the entry still in the file gives its claim back, so the next Read can use the
+# entry: one stopped while it copies, and one whose copy and rewrite both fail.
+fresh
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"; input /tmp/shot.pdf > "$T/sig-in.json"
+mkdir "$T/heldcp"; printf '#!/bin/sh\nsleep 2\nexec "%s" "$@"\n' "$(command -v cp)" > "$T/heldcp/cp"; chmod +x "$T/heldcp/cp"
+PATH="$T/heldcp:$fake:$PATH" ${HOOK_SH:-sh} "$hook" < "$T/sig-in.json" >/dev/null 2>&1 & hp=$!
+i=0; until [ -n "$(find "$G" -name 'used.*')" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$i" -lt 50 ] && pass "stopped hook: it had claimed the entry" || fail "stopped hook: no claim seen"
+kill -TERM "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); granted "$o" && pass "stopped hook: the next Read uses the entry" || fail "stopped hook: next Read: $o"
+fresh
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
+mkdir "$T/nocopy"; for c in cp mv; do printf '#!/bin/sh\nexit 1\n' > "$T/nocopy/$c"; chmod +x "$T/nocopy/$c"; done
+o=$( (PATH="$T/nocopy:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) ); denied "copy and rewrite both fail"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); granted "$o" && pass "copy and rewrite both fail: the next Read uses the entry" || fail "copy and rewrite both fail: next Read: $o"
+
+# 6d3. A PDF allow covers the PDF that was approved, not whatever is at its path at the Read.
+fresh
+printf '%%PDF-approved' > "$T/doc.pdf"
+grant "$(($(date +%s) + 200))" "$T/doc.pdf" > "$G/allow"
+printf '%%PDF-replaced' > "$T/doc.pdf"
+o=$(input "$T/doc.pdf" 2-3 | run_hook 2>/dev/null)
+granted "$o" && pass "PDF replaced after allow: the Read gets the approved bytes" || fail "PDF replaced after allow: $o"
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.updatedInput | "\(.pages) \(.file_path)"')" in "2-3 $CHEAPSHOT_HOME/read-copies/"*.pdf) pass "PDF allow: pages kept, and the copy is a .pdf in read-copies";; *) fail "PDF allow: input: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"pixels only"*) fail "PDF allow: message says pixels only: $o";; *"whole PDF"*) pass "PDF allow: the user is told it is the whole PDF";; *) fail "PDF allow: message: $o";; esac
+# An older binary writes an entry with no hash. It says nothing about the content, so it is refused.
+fresh
+printf '%s\t%s\n' "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "PDF entry with no hash"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"older cheapshot binary"*"update cheapshot"*) pass "PDF entry with no hash: the user is told to update";; *) fail "PDF entry with no hash: message: $o";; esac
+printf '%s\t%s\n' "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
+o=$(input /tmp/shot.pdf | FAKE_PAGES=42 run_hook 2>/dev/null)
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision + " " + .systemMessage')" in "ask "*"older cheapshot binary"*"update cheapshot"*) pass "long PDF, entry with no hash: asks, and says to update";; *) fail "long PDF, entry with no hash: $o";; esac
+
 # 6e. CHE-799: the /private match runs both ways (PR 278 fixed it for the Codex hook): an entry
 # spelled /private/tmp/... matches a Read of /tmp/..., as 6c matches the reverse.
 fresh
 now=$(date +%s)
-printf '%s\t/private/tmp/y.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /private/tmp/y.pdf > "$G/allow"
 out=$(input /tmp/y.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "/private entry: a Read of the /tmp path passes" || fail "/private entry: $out"
+granted "$out" && pass "/private entry: a Read of the /tmp path passes" || fail "/private entry: $out"
 grep -q 'y.pdf' "$G/allow" && fail "/private entry: entry consumed" || pass "/private entry: entry consumed"
 
 # 6f. CHE-798: grants are read only from "$CHEAPSHOT_HOME/grants/allow" (else "$HOME/Library/
 # Application Support/cheapshot/grants/allow"), never $TMPDIR, which a sandboxed agent shell can
 # write, and only when that folder is a plain folder this user owns with mode 700.
-# A grant forged in the old $TMPDIR/cheapshot-allow gets no pass, plain or hashed, and is left alone.
+# A grant forged in the old $TMPDIR/cheapshot-allow gets no pass, for a PDF or an image, and is left alone.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/cheapshot-allow"
-o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "forged plain grant in \$TMPDIR/cheapshot-allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$TMPDIR/cheapshot-allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "forged PDF grant in \$TMPDIR/cheapshot-allow"
 grep -q '/tmp/shot.pdf' "$TMPDIR/cheapshot-allow" && pass "forged grant in \$TMPDIR: the hook never rewrites the old file" || fail "forged grant in \$TMPDIR: old file changed"
 grep -qx -- '--note-passthrough allow' "$FAKE_LOG" && fail "forged grant in \$TMPDIR: recorded as an allow" || pass "forged grant in \$TMPDIR: no allow on the ledger"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no longer looks"*"brew upgrade"*) pass "entry in the old place: the user is told to update the binary";; *) fail "entry in the old place: user message: $o";; esac
@@ -775,7 +847,7 @@ o=$(input /tmp/shot.png | run_hook 2>/dev/null); denied "forged hashed grant in 
 fresh
 now=$(date +%s)
 rmdir "$G"; mkdir -m 700 "$TMPDIR/elsewhere"; ln -s "$TMPDIR/elsewhere" "$G"
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/elsewhere/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$TMPDIR/elsewhere/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants folder is a symlink"
 grep -q '/tmp/shot.pdf' "$TMPDIR/elsewhere/allow" && pass "grants folder is a symlink: the entry behind it is left alone" || fail "grants folder is a symlink: entry used"
 [ ! -e "$TMPDIR/elsewhere/allow.lock" ] && pass "grants folder is a symlink: no lock taken through it" || fail "grants folder is a symlink: lock taken"
@@ -786,18 +858,18 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason /
 for md in 755 750 711 500; do
   fresh
   now=$(date +%s)
-  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+  grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
   chmod "$md" "$G"
   o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants folder mode $md"
   case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"chmod 700"*) pass "grants folder mode $md: told to chmod 700";; *) fail "grants folder mode $md: user message: $o";; esac
   chmod 700 "$G"
   grep -q '/tmp/shot.pdf' "$G/allow" && pass "grants folder mode $md: the entry is left alone" || fail "grants folder mode $md: entry used"
   out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-  [ -z "$out" ] && pass "grants folder mode $md, set back to 700: the entry passes" || fail "grants folder back to 700: $out"
+  granted "$out" && pass "grants folder mode $md, set back to 700: the entry passes" || fail "grants folder back to 700: $out"
 done
 # A grants path that is a plain file, not a folder, is refused.
 fresh
-rmdir "$G"; printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))" > "$G"
+rmdir "$G"; grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "grants path is a file"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"chmod"*) fail "grants path is a file: told to chmod it";; *"remove it"*) pass "grants path is a file: told to remove it";; *) fail "grants path is a file: no fix named: $o";; esac
 # Another owner cannot be set up without root; PrivateFolderTests pins that refusal in the binary,
@@ -813,24 +885,26 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"not private"*)
 for how in unset empty; do
   fresh
   now=$(date +%s)
-  hg="$TMPDIR/h/Library/Application Support/cheapshot/grants"; mkdir -p "$hg" && chmod 700 "$hg"
-  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$hg/allow"; seal "$hg/allow"
+  # Outside $TMPDIR, as a real home is: the hook makes no copy inside it (CHE-920).
+  uh=$(mktemp -d "$ROOT/user.XXXXXX")
+  hg="$uh/Library/Application Support/cheapshot/grants"; mkdir -p "$hg" && chmod 700 "$hg"
+  grant "$((now + 200))" /tmp/shot.pdf > "$hg/allow"; seal "$hg/allow"
   if [ "$how" = unset ]; then
-    out=$(input /tmp/shot.pdf | (unset CHEAPSHOT_HOME; HOME="$TMPDIR/h" run_hook 2>/dev/null))
+    out=$(input /tmp/shot.pdf | (unset CHEAPSHOT_HOME; HOME="$uh" run_hook 2>/dev/null))
   else
-    out=$(input /tmp/shot.pdf | CHEAPSHOT_HOME="" HOME="$TMPDIR/h" run_hook 2>/dev/null)
+    out=$(input /tmp/shot.pdf | CHEAPSHOT_HOME="" HOME="$uh" run_hook 2>/dev/null)
   fi
-  [ -z "$out" ] && pass "CHEAPSHOT_HOME $how: the grant under \$HOME/Library/Application Support/cheapshot passes" || fail "CHEAPSHOT_HOME $how: $out"
+  granted "$out" && pass "CHEAPSHOT_HOME $how: the grant under \$HOME/Library/Application Support/cheapshot passes" || fail "CHEAPSHOT_HOME $how: $out"
   grep -q '/tmp/shot.pdf' "$hg/allow" && fail "CHEAPSHOT_HOME $how: entry not consumed" || pass "CHEAPSHOT_HOME $how: entry consumed"
 done
 # The hook's rewrite file is made inside the grants folder, never in $TMPDIR (a slow mv shows it).
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n%s\t/tmp/other.pdf\n' "$((now + 200))" "$((now + 200))" > "$G/allow"
+{ grant "$((now + 200))" /tmp/shot.pdf; grant "$((now + 200))" /tmp/other.pdf; } > "$G/allow"
 out=$(input /tmp/shot.pdf | run_hook 2>/dev/null)
-[ -z "$out" ] && pass "rewrite: the allowed PDF passes" || fail "rewrite: $out"
+granted "$out" && pass "rewrite: the allowed PDF passes" || fail "rewrite: $out"
 [ "$(find "$TMPDIR" -maxdepth 1 -name 'cheapshot-allow*' | wc -l | tr -d ' ')" = 0 ] && pass "rewrite: nothing written to \$TMPDIR" || fail "rewrite: $(ls -a "$TMPDIR")"
-[ "$(ls -A "$G")" = allow ] && pass "rewrite: only the allow file is left in the grants folder" || fail "rewrite: grants holds $(ls -A "$G")"
+[ "$(ls -A "$G" | grep -v '^used\.')" = allow ] && pass "rewrite: only the allow file and the claim are left in the grants folder" || fail "rewrite: grants holds $(ls -A "$G")"
 # CHE-798 review: the old $TMPDIR/cheapshot-allow is never opened, only its metadata looked at. An
 # agent can put anything there, and a read that stalls past Claude Code's 120 s hook timeout sends
 # the file unredacted. Watched by hand (no timeout(1) needed): the hook must finish in 15 s.
@@ -870,7 +944,7 @@ fi
 # An unreadable old file still gets the note (so nothing reads it), and the note does not claim
 # it holds an entry for this file; one not changed in the last 5 minutes gets none.
 fresh
-printf '%s\t/tmp/other.pdf\n' "$(($(date +%s) + 200))" > "$TMPDIR/cheapshot-allow"; chmod 000 "$TMPDIR/cheapshot-allow"
+grant "$(($(date +%s) + 200))" /tmp/other.pdf > "$TMPDIR/cheapshot-allow"; chmod 000 "$TMPDIR/cheapshot-allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "unreadable old allow file"
 m=$(printf '%s' "$o" | jq -r '.systemMessage // empty')
 case "$m" in *"recent"*"no longer looks"*"brew upgrade"*) pass "unreadable old allow file: the user is told from its metadata alone";; *) fail "unreadable old allow file: user message: $m";; esac
@@ -883,7 +957,7 @@ case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"no longer look
 # A symlink at grants/allow itself is never followed, even to a live entry; the link is kept.
 fresh
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/elsewhere-allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$TMPDIR/elsewhere-allow"
 ln -s "$TMPDIR/elsewhere-allow" "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "symlink at grants/allow"
 grep -q '/tmp/shot.pdf' "$TMPDIR/elsewhere-allow" && pass "symlink at grants/allow: the entry behind it is left alone" || fail "symlink at grants/allow: entry used"
@@ -895,7 +969,7 @@ for rel in rel-home ./rel-home; do
   fresh
   now=$(date +%s)
   mkdir -p "$TMPDIR/rel-home"; mkdir -m 700 "$TMPDIR/rel-home/grants"
-  printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$TMPDIR/rel-home/grants/allow"
+  grant "$((now + 200))" /tmp/shot.pdf > "$TMPDIR/rel-home/grants/allow"
   o=$(cd "$TMPDIR" && input /tmp/shot.pdf | CHEAPSHOT_HOME="$rel" run_hook 2>/dev/null); denied "CHEAPSHOT_HOME=$rel"
   grep -q '/tmp/shot.pdf' "$TMPDIR/rel-home/grants/allow" && pass "CHEAPSHOT_HOME=$rel: the entry is left alone" || fail "CHEAPSHOT_HOME=$rel: entry used"
 done
@@ -1099,8 +1173,7 @@ pdflink
 o=$(input "$TMPDIR/x.png" | FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "42-page PDF behind an image-named link"
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"--pages 1-5"*) pass "long PDF link: the user is pointed at --pages";; *) fail "long PDF link systemMessage: $o";; esac
 # CHE-400 (#141 review nits): strict mode denies that long PDF too, and a plain (hashless) allow
-# entry for the link is not honoured (it is honoured for a .pdf name only, and the target may hold
-# an image).
+# entry for the link is not honoured.
 pdflink
 o=$(input "$TMPDIR/x.png" | CHEAPSHOT_STRICT=1 FAKE_RAW='{"version":"0.7.0","results":[{"file":"x","text":"","source":{"path":"x","pages":42}}],"image_tokens":0,"text_tokens":0}' run_hook 2>/dev/null); denied "strict: 42-page PDF behind an image-named link"
 pdflink
@@ -1712,17 +1785,17 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"cheapshot allow '$PWD/-dash.png'"*) pass "dash path: user's allow command is absolute";; *) fail "dash path allow command: $o";; esac
 # The absolute entry `cheapshot allow` writes for that command matches a Read of the relative path.
 fresh
-printf '%s\t%s\n' "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$G/allow"
+grant "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$G/allow"
 out=$(input "-dash.pdf" | run_hook 2>/dev/null)
-[ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
+granted "$out" && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: absolute allow entry matches" || fail "dash path allow entry: $out $(cat "$FAKE_LOG")"
 # CHE-725: the same match when the base the relative path resolves against starts with /private
 # (a suite run from a folder under /private/tmp, or a shell whose $PWD is the physical path). The
 # entry names the resolved path exactly, so it matches the path Read opens, not only that path
 # with /private removed. Set by .cwd, so it holds wherever the suite runs; the file need not exist.
 fresh
-printf '%s\t%s\n' "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$G/allow"
+grant "$(($(date +%s) + 200))" "/private$T/-dash.pdf" > "$G/allow"
 out=$(printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"-dash.pdf"}}' "/private$T" | run_hook 2>/dev/null)
-[ -z "$out" ] && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: /private allow entry matches a relative Read under /private" || fail "dash path /private allow entry: $out $(cat "$FAKE_LOG")"
+granted "$out" && grep -qx -- '--note-passthrough allow --session s1' "$FAKE_LOG" && pass "dash path: /private allow entry matches a relative Read under /private" || fail "dash path /private allow entry: $out $(cat "$FAKE_LOG")"
 # CHE-725 (Astra review of PR #333): $(...) strips a trailing newline, so a Read from .cwd
 # "$T/ex<newline>" resolved to $T/ex/report.pdf here while Read opens the other folder's file,
 # and $T/ex/report.pdf's hashless allow entry passed it raw, strict mode included. Two real
@@ -1733,7 +1806,7 @@ nl='
 for mode in 0 1; do
   fresh
   mkdir "$T/ex" "$T/ex$nl"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex$nl/report.pdf"
-  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
+  grant "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
   o=$(printf '{"session_id":"s1","cwd":"%s\\n","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"report.pdf"}}' "$T/ex" \
     | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "newline .cwd, strict=$mode: relative PDF"
   case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in *"control character"*) pass "newline .cwd, strict=$mode: reason names the control character";; *) fail "newline .cwd, strict=$mode reason: $o";; esac
@@ -1741,7 +1814,7 @@ for mode in 0 1; do
   [ -s "$FAKE_LOG" ] && fail "newline .cwd, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline .cwd, strict=$mode: nothing read or recorded"
   fresh
   mkdir "$T/ex"; printf '%%PDF-1.4 a\n' > "$T/ex/report.pdf"; printf '%%PDF-1.4 b\n' > "$T/ex/report.pdf$nl"
-  printf '%s\t%s\n' "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
+  grant "$(($(date +%s) + 200))" "$T/ex/report.pdf" > "$G/allow"
   o=$(input "$T/ex/report.pdf\\n" | CHEAPSHOT_STRICT=$mode run_hook 2>/dev/null); denied "absolute file_path ending in a newline, strict=$mode"
   grep -qF "$T/ex/report.pdf" "$G/allow" && pass "newline file_path, strict=$mode: the other file's entry is not used" || fail "newline file_path, strict=$mode: entry consumed"
   [ -s "$FAKE_LOG" ] && fail "newline file_path, strict=$mode: binary ran: $(cat "$FAKE_LOG")" || pass "newline file_path, strict=$mode: nothing read or recorded"
@@ -1917,9 +1990,9 @@ fresh
 o=$(input /tmp/shot.png | CHEAPSHOT_STRICT=1 CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null)
 [ -z "$o" ] && pass "strict: CHEAPSHOT_PASSTHROUGH=1 still passes through" || fail "strict: passthrough env: $o"
 now=$(date +%s)
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 o=$(input /tmp/shot.pdf | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null)
-[ -z "$o" ] && pass "strict: an allow entry still passes through" || fail "strict: allow entry: $o"
+granted "$o" && pass "strict: an allow entry still passes through" || fail "strict: allow entry: $o"
 fresh
 # A path starting with "-" is denied in strict mode too, and reaches the binary only after "--".
 o=$(input "-dash.png" | CHEAPSHOT_STRICT=1 run_hook 2>/dev/null)
@@ -3515,23 +3588,23 @@ for f in /tmp/shot.pdf /tmp/shot.png; do
   cmp -s "$G/allow" "$T/allow.before" && pass "seal: $f: the file is left as it was" || fail "seal: $f: file changed"
 done
 # A "._" file beside it means the disk, not the version, is why: updating would not help.
-printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))" > "$G/allow"; seal "$G/allow"; : > "$G/._allow"
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"; seal "$G/allow"; : > "$G/._allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: a disk that keeps attributes as files"; rm "$G/._allow"
 case "$o" in *"brew upgrade"*) fail "seal: disk: told to update: $o";; *"Mac-formatted disk"*) pass "seal: disk: the user is told why";; *) fail "seal: disk: no note: $o";; esac
 # An allow file far larger than cheapshot writes is refused, sealed or not.
-{ printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) + 200))"; head -c 1100000 /dev/zero | tr '\0' x; } > "$G/allow"; seal "$G/allow"
+{ grant "$(($(date +%s) + 200))" /tmp/shot.pdf; head -c 1100000 /dev/zero | tr '\0' x; } > "$G/allow"; seal "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an oversized allow file"
 # An unsealed entry that has expired is no reason to tell the user to update.
-printf '%s\t/tmp/shot.pdf\n' "$(($(date +%s) - 10))" > "$G/allow"
+grant "$(($(date +%s) - 10))" /tmp/shot.pdf > "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an expired unsealed entry"
 case "$o" in *"brew upgrade"*) fail "seal: expired entry: told to update: $o";; *) pass "seal: an expired unsealed entry gives no update note";; esac
 # An entry changed after it was sealed is not used either; the sealed one works once.
 now=$(date +%s)
-printf '%s\t/tmp/other.pdf\n' "$((now + 200))" > "$G/allow"; seal "$G/allow"
-printf '%s\t/tmp/shot.pdf\n' "$((now + 200))" > "$G/allow"
+grant "$((now + 200))" /tmp/other.pdf > "$G/allow"; seal "$G/allow"
+grant "$((now + 200))" /tmp/shot.pdf > "$G/allow"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: an entry changed after it was sealed"
 seal "$G/allow"
-o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); [ -z "$o" ] && pass "seal: a sealed entry is used" || fail "seal: sealed entry refused: $o"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); granted "$o" && pass "seal: a sealed entry is used" || fail "seal: sealed entry refused: $o"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "seal: a sealed entry works once"
 unset NO_SEAL
 

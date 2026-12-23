@@ -168,9 +168,12 @@ extension Redact {
     public static func pdf(url: URL, redactor: Redactor, options: PDFOptions = PDFOptions(),
                            progress: ((Int, Int) -> Void)? = nil) throws -> PDFResult {
         guard !redactor.rules.isEmpty, redactor.compileFailures.isEmpty else { throw PDFFailure.unusableRules }
-        let data: Data
+        return try pdf(data: try readPDF(url), redactor: redactor, options: options, progress: progress)
+    }
+
+    private static func readPDF(_ url: URL) throws -> Data {
         do {
-            data = try readFile(url, limit: Limits.standard.maxInputBytes)
+            return try readFile(url, limit: Limits.standard.maxInputBytes)
         } catch let failure as Failure {
             switch failure {
             case .missing: throw PDFFailure.missing
@@ -178,7 +181,18 @@ extension Redact {
             default: throw PDFFailure.unreadable
             }
         }
-        return try pdf(data: data, redactor: redactor, options: options, progress: progress)
+    }
+
+    /// The file's bytes, read once and unchanged, when they are a PDF: what `cheapshot allow` copies.
+    /// A PDF may have a few bytes before its header, which ImageIO then gives no type, so the header
+    /// is looked for in the first 1,024. An image under a `.pdf` name is refused, since a whole copy
+    /// would keep its location and camera metadata.
+    public static func pdfBytes(path: String) throws -> Data {
+        let data = try readPDF(URL(fileURLWithPath: path))
+        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { $0 as String }
+        guard data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil,
+              type == nil || type == ImageLoader.pdfTypeIdentifier else { throw PDFFailure.unreadable }
+        return data
     }
 
     /// The composition. Tests inject stub OCR (per 1-based page number) and smaller limits here.

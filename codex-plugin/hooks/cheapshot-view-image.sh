@@ -36,11 +36,19 @@ allow_lock=/dev/null
 fixed_deny='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot stopped before it could read this image, so view_image was denied. Tell the user."},"systemMessage":"cheapshot: the hook stopped early, so view_image was denied. See the hook stderr."}'
 keep=""
 nt_file=""
+# claimed lists the entries this hook has claimed (below). give_back frees them while they are still in
+# the allow file, so a hook that was stopped, or whose rewrite failed, leaves them for the next try.
+# The list is cleared first: a claim is never given back twice, which could free a peer's.
+claimed=""
+give_back() {
+  gb=$claimed; claimed=""
+  for gb_h in $gb; do rm -f "$grants/used.$gb_h"; done
+}
 drop_dir() { rm -f "$1/owner"; rmdir "$1" 2>/dev/null; }
 on_exit() {
   [ "$errf" = /dev/null ] || rm -f "$errf"
   [ -n "$nt_file" ] && rm -f "$nt_file"
-  [ -n "$keep" ] && rm -f "$keep"
+  [ -n "$keep" ] && { give_back; rm -f "$keep"; }
   if [ "$locked" = 1 ]; then locked=0; drop_dir "$allow_lock"; fi
   if [ "$replied" != 1 ]; then
     replied=1
@@ -516,10 +524,11 @@ fi
 errf=$(mktemp "$tmp/cheapshot-err.XXXXXX") || errf=/dev/null
 
 # One-shot allowlist written by `cheapshot allow <path>` and `cheapshot mask`, one entry per line:
-#   "<expiry epoch>\t<path>"                    plain entry (a PDF, or an older binary)
+#   "<expiry epoch>\t<path>"                    plain entry, from an older binary: refused
 #   "<expiry>\t<path>\t<sha256>"                 mask: <path> is the masked copy, <sha256> its hash
-#   "<expiry>\t<path>\t<sha256>\t<copy>"         allow of an image: <copy> is a stripped copy
+#   "<expiry>\t<path>\t<sha256>\t<copy>"         allow: <copy> is a stripped copy of an image
 #                                               (pixels only, no GPS, camera or date metadata)
+#                                               or an exact copy of a PDF,
 #                                               and <sha256> is the copy's hash
 # Expired lines are dropped; the first live match for this path is consumed. An entry also
 # matches the path with a leading /private removed (`cheapshot allow` standardises paths), and a
@@ -735,6 +744,18 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   }
   case "$npath" in /private/*) nalt="${npath#/private}" ;; *) nalt="/private$npath" ;; esac
   matches_path() { [ "$1" = "$path" ] || [ "$1" = "$rpath" ] || [ "$1" = "$alt" ] || [ "$1" = "$npath" ] || [ "$1" = "$nalt" ]; }
+  # claim: takes this entry for this hook, and fails when another hook has had it or it has expired.
+  # The lock alone cannot promise one use: it can be cleared as stale under a hook that was paused.
+  # noclobber makes the shell create the file with O_EXCL, so one hook gets each entry. The expiry
+  # is read after the claim and claims are swept after 6 minutes, longer than an entry lives, so an
+  # entry whose claim is gone has expired, or was given back unused (give_back, above).
+  find "$grants" -mindepth 1 -maxdepth 1 -type f -name 'used.*' -mmin +6 -exec rm -f {} + 2>/dev/null
+  claim() {
+    seal_of "$exp$tab$p$tab$sum$tab$copy" || return 1
+    ( set -C; : > "$grants/used.$so_h" ) 2>/dev/null || return 1
+    claimed="$claimed $so_h"
+    [ "$exp" -ge "$(date +%s)" ] 2>/dev/null
+  }
   # The entries to keep are gathered here and written in one go after the loop, so the write can be
   # checked once and read back (as the Claude Read hook does, PR #319 Astra review).
   kept=""
@@ -763,7 +784,7 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
         # of the fresh copy, which is what view_image will read.
         # The copy goes in the grants folder (checked private above, and outside what the agent's
         # sandbox may write), not $TMPDIR, so no agent can swap it between the hash and view_image.
-        if [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$grants/view.XXXXXX"); then
+        if claim && [ -f "$src" ] && [ ! -L "$src" ] && rd=$(mktemp -d "$grants/view.XXXXXX"); then
           f="$rd/$(basename "$src")"
           if cp "$src" "$f" 2>/dev/null && chmod 600 "$f" && [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ]; then
             hit=1; fresh="$f"
@@ -801,6 +822,7 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
     keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do drop_copy "$c"; done
   else
+    give_back
     rm -f "$keep"; keep=""
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     hit=0; fresh=""; stale=0; mask_note=""
