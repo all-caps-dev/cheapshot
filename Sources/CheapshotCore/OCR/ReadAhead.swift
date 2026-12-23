@@ -9,7 +9,7 @@
 // Nothing is sent, and no answer is kept, unless the whole-image request found text and was warm
 // (under `OCR.coldSeconds`): on a cold start two processes compiling Vision's models at once is what
 // makes Vision drop lines without an error. For the same reason a helper is used only after it has
-// read the whole image exactly as this process did. A retry closes it: the second pass, and every request after
+// read the whole image as this process did: the same text, in the same places. A retry closes it: the second pass, and every request after
 // it, asks Vision again.
 import Foundation
 import CoreGraphics

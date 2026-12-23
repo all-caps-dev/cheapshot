@@ -74,7 +74,7 @@ final class VisionPoolTests: XCTestCase {
     }
 
     /// Helpers that cannot start, exit, answer nonsense or hang give no answer, do not hold the read
-    /// longer than `patience`, and are not tried again. What this process read itself is kept.
+    /// much longer than `grace` once its own work is done, and are not tried again. What this process read itself is kept.
     func testABrokenHelperGivesNoAnswer() throws {
         let image = try Self.image(300, 1800)            // tall enough for two helpers
         let broken = ["missing": "/nonexistent/cheapshot", "exits": "/usr/bin/false",
@@ -87,7 +87,7 @@ final class VisionPoolTests: XCTestCase {
             let jobs = jobs(6), t0 = ProcessInfo.processInfo.systemUptime
             let own = OCRLine(text: "own", bbox: .zero, confidence: 1)
             ahead.fetch(jobs, budget: ReadBudget(total: 60)) { _ in usleep(20_000); return [own] }
-            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - t0, VisionPool.patience + 2, name)
+            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - t0, VisionPool.grace + 1.5, name)
             let got = jobs.compactMap(ahead.lines)
             XCTAssertEqual(got.count, 6, "\(name): a helper that never proved itself is given no job")
             XCTAssertTrue(got.allSatisfy { $0 == [own] }, name)
@@ -98,6 +98,38 @@ final class VisionPoolTests: XCTestCase {
             again.fetch(jobs, budget: ReadBudget(total: 60)) { _ in [own] }
             XCTAssertEqual(jobs.compactMap(again.lines).count, 6, name)
         }
+    }
+
+    /// A helper counts as reading like this process only with the same text in the same places.
+    func testTheSameLinesInOtherPlacesAreNotTheSame() {
+        let box = CGRect(x: 10, y: 20, width: 100, height: 12)
+        func line(_ text: String, _ b: CGRect) -> [OCRLine] { [OCRLine(text: text, bbox: b, confidence: 1)] }
+        let own = line("a", box)
+        XCTAssertTrue(VisionPool.same(own, line("a", box.offsetBy(dx: 0.4, dy: -0.4))))
+        XCTAssertFalse(VisionPool.same(own, line("b", box)))
+        XCTAssertFalse(VisionPool.same(own, line("a", box.offsetBy(dx: 1, dy: 0))))
+        XCTAssertFalse(VisionPool.same(own, line("a", box.offsetBy(dx: 0, dy: 1))))
+        XCTAssertFalse(VisionPool.same(own, line("a", box.insetBy(dx: -1, dy: 0))))
+        XCTAssertFalse(VisionPool.same(own, own + own))
+        XCTAssertFalse(VisionPool.same(own, []))
+    }
+
+    /// A helper that is let go, idle or stopped, does not stay as a zombie in a process that lives on.
+    func testHelpersThatAreLetGoAreCollected() throws {
+        func children() -> Set<pid_t> {
+            var pids = [pid_t](repeating: 0, count: 4096)
+            let n = proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+            return Set(pids.prefix(max(0, Int(n))).filter { $0 > 0 })
+        }
+        let before = children()
+        for stop in [false, true, false, true] {
+            let helper = try XCTUnwrap(VisionPool.Helper(executable: "/bin/cat"))
+            XCTAssertFalse(children().subtracting(before).isEmpty, "the helper is a child")
+            if stop { helper.kill() }
+        }
+        let end = Date() + 5
+        while !children().subtracting(before).isEmpty, Date() < end { usleep(50_000) }
+        XCTAssertEqual(children().subtracting(before), [])
     }
 
     /// A short image starts fewer helpers than the pool may have: one for every three bands.

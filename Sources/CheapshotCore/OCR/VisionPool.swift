@@ -29,6 +29,9 @@ public final class VisionPool: @unchecked Sendable {
     /// 0.6 s; one past this is as slow as a cold start (`OCR.coldSeconds`), whose answers are not
     /// trusted to be complete.
     static let patience: TimeInterval = OCR.coldSeconds
+    /// Seconds this process waits, once it has no request left to make, for a helper that has not
+    /// proved itself. All it could still add is that one reading.
+    static let grace: TimeInterval = 0.5
 
     /// The person's choice. The CLI sets it once, before the first read.
     public var setting = SpeedSetting.automatic
@@ -67,8 +70,9 @@ public final class VisionPool: @unchecked Sendable {
     /// Runs each job once: this process takes the first and works on through `own`, and up to
     /// the setting's number of helpers (`SpeedSetting.helpers`) take the next job as they come free.
     /// For each `read`, a helper first reads the whole image. Its lines must be the ones this process read (`whole`),
-    /// or it is not used: a process whose Vision is not ready can drop lines without an error. That
-    /// reading is an answer too, the second whole-image request a redacted read makes anyway.
+    /// text and place, or it is not used: a process whose Vision is not ready can drop lines without an error. That
+    /// reading is an answer too, the second whole-image request a redacted read makes anyway. A helper still at it
+    /// `grace` seconds after this process ran out of work is stopped, so a slow one cannot hold up the read.
     /// `answer` is called with each result, from any lane. A failed job gets no call.
     func run(_ jobs: [ReadAhead.Job], of image: CGImage, read: UUID, whole: (job: ReadAhead.Job, lines: [OCRLine]),
              budget: ReadBudget, own: @escaping (ReadAhead.Job) throws -> [OCRLine],
@@ -77,6 +81,7 @@ public final class VisionPool: @unchecked Sendable {
         guard helpers > 0, jobs.count > 1, budget.remaining > 0, let pixels = Pixels(image) else { return }
         let state = NSLock()
         var next = 1                                        // guarded by `state`; 0 is this process's
+        var proving: [Helper] = [], stopped = false         // guarded by `state`
         func pull() -> ReadAhead.Job? {
             state.lock(); defer { state.unlock() }
             guard next < jobs.count, budget.remaining > 0 else { return nil }
@@ -93,7 +98,13 @@ public final class VisionPool: @unchecked Sendable {
                     h.read(job, pixels, until: ProcessInfo.processInfo.systemUptime + min(Self.patience, budget.remaining))
                 }
                 if h.proven != read {
-                    if let lines = ask(whole.job), lines.map(\.text) == whole.lines.map(\.text) {
+                    state.lock()
+                    let late = stopped
+                    if !late { proving.append(h) }
+                    state.unlock()
+                    let lines = late ? nil : ask(whole.job)
+                    state.lock(); proving.removeAll { $0 === h }; state.unlock()
+                    if let lines, Self.same(lines, whole.lines) {
                         h.proven = read; answer(whole.job, lines); answers += 1
                     } else { ok = false }
                 }
@@ -108,7 +119,18 @@ public final class VisionPool: @unchecked Sendable {
         // A failure here ends this process's share: `ReadAhead` keeps it for the read to meet.
         var mine: ReadAhead.Job? = jobs[0]
         while let job = mine { do { answer(job, try own(job)) } catch { break }; mine = pull() }
-        lanes.wait()
+        if lanes.wait(timeout: .now() + Self.grace) == .timedOut {
+            state.lock(); stopped = true; proving.forEach { $0.kill() }; state.unlock()
+            lanes.wait()                                    // a proven helper has a request the read needs
+        }
+    }
+
+    /// The same lines, in the same places to half a pixel.
+    static func same(_ a: [OCRLine], _ b: [OCRLine]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { x, y in
+            x.text == y.text && abs(x.bbox.minX - y.bbox.minX) <= 0.5 && abs(x.bbox.minY - y.bbox.minY) <= 0.5
+                && abs(x.bbox.maxX - y.bbox.maxX) <= 0.5 && abs(x.bbox.maxY - y.bbox.maxY) <= 0.5
+        }
     }
 
     // MARK: - Pixels
@@ -262,9 +284,17 @@ public final class VisionPool: @unchecked Sendable {
             return answer.lines.map(\.line)
         }
 
+        /// Safe until `deinit`: the pid is not collected, so it cannot belong to another process.
         func kill() { Darwin.kill(pid, SIGKILL) }
-        /// Closing its stdin ends the helper.
-        deinit { close(input); close(output); var s: Int32 = 0; waitpid(pid, &s, WNOHANG) }
+        /// Ends the helper and collects its exit status on another thread, so none is left as a zombie
+        /// in a process that lives on, and nothing waits for it here.
+        deinit {
+            close(input); close(output); kill()
+            DispatchQueue.global(qos: .utility).async { [pid] in
+                var s: Int32 = 0
+                while waitpid(pid, &s, 0) < 0, errno == EINTR {}
+            }
+        }
     }
 
     // MARK: - Helper side
