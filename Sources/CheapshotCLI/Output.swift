@@ -110,6 +110,11 @@ public enum Output {
                             image by its pixel size, a PDF by its page sizes and own text;
                             text tokens are the 4-chars-per-token estimate. If the file cannot be
                             priced, the text still prints, stderr warns, no line, exit 3
+          $CHEAPSHOT_SPEED  automatic (default), low-memory or fastest: how many helper processes
+                            read an image taller than 512 px side by side, at 105 to 310 MB each.
+                            low-memory uses none, automatic one, fastest more on a very tall
+                            image. Without it: "speed" in settings.json next to the ledger. It
+                            never changes the text or what is redacted
           --force-ocr       OCR every PDF page, even one whose text layer checks out
           --scene <f>       video scene-change threshold, default 0.25
           --frames-at <list>  with --video: read these times instead of scene detection
