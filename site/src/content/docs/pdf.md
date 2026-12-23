@@ -82,6 +82,6 @@ the document does not have.
 
 Both apply exactly as they do for images. The ledger records `mode: "pdf"` and
 counts what an agent would have paid to be sent the PDF, each page's image plus
-its extracted text ([how it is counted](/cheapshot/use/#output)), which makes the
+its extracted text ([how it is counted](/use/#output)), which makes the
 PDF figure an estimate of avoided cost rather than a measured saving. See
-[Ledger](/cheapshot/ledger/).
+[Ledger](/ledger/).

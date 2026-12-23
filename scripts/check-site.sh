@@ -3,8 +3,8 @@ set -e
 cd "$(dirname "$0")/.."
 test -f site/package.json || { echo "site/package.json missing"; exit 1; }
 cd site
-grep -q "base: '/cheapshot/'" astro.config.mjs || { echo "astro base must be /cheapshot/"; exit 1; }
-grep -q "site: 'https://all-caps-dev.github.io'" astro.config.mjs || { echo "astro site origin wrong"; exit 1; }
+grep -q "base: '/'" astro.config.mjs || { echo "astro base must be /"; exit 1; }
+grep -q "site: 'https://docs.cheapturn.app'" astro.config.mjs || { echo "astro site origin wrong"; exit 1; }
 if [ -n "$CI" ] || [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm run build
 test -f dist/index.html || { echo "no dist/index.html"; exit 1; }

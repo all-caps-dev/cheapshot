@@ -5,10 +5,11 @@ import lucode from 'lucode-starlight';
 // Languages: which are on, and their UI strings. See i18n.mjs for the rule.
 import { starlightLocaleConfig, label, localized } from './i18n.mjs';
 
-// GitHub Pages project site: origin + repo name. `base` stays at the top level.
+// GitHub Pages site on its own domain, set in the repository's Pages settings, so it is served from
+// the root. Without that domain GitHub serves it under /<repo name>/ and every link breaks.
 export default defineConfig({
-  site: 'https://all-caps-dev.github.io',
-  base: '/cheapshot/',
+  site: 'https://docs.cheapturn.app',
+  base: '/',
   integrations: [
     starlight({
       // The title is the product name and the description is a plain string in
@@ -25,8 +26,8 @@ export default defineConfig({
       // Footer override: renders lucode's doc footer, then the site's footer
       // line, which the theme shows only on the home page.
       components: { Footer: './src/components/Footer.astro' },
-      // English stays at the root (/cheapshot/use/). A language only gets
-      // a folder (/cheapshot/es/use/) once i18n.mjs finds it complete; with
+      // English stays at the root (/use/). A language only gets
+      // a folder (/es/use/) once i18n.mjs finds it complete; with
       // none complete this adds nothing and the site is monolingual English.
       ...starlightLocaleConfig(),
       // Labels live in src/i18n/ui/en.json; label() adds the translations from
