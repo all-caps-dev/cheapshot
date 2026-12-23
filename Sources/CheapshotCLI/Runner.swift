@@ -7,6 +7,8 @@ public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
         // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
         if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }
+        // `cheapshot setup` takes no path either (Setup.swift).
+        if arguments.first == "setup" { return Setup.run(arguments: Array(arguments.dropFirst()), io: io) }
         var opts: Options
         do { opts = try Options.parse(arguments) }
         catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
