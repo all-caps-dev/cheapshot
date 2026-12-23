@@ -183,7 +183,7 @@ enum Setup {
         }
     }
 
-    /// Two switches leave the plugins installed and the pictures uncovered. Read only, never changed:
+    /// Three switches leave the plugins installed and pictures or secrets uncovered. Read only, never changed:
     /// whoever set one did it on purpose.
     private static func checkSwitches(_ io: CLIIO) throws {
         let folder = io.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? io.home + "/.claude"
@@ -196,6 +196,23 @@ enum Setup {
         let inSettings = (settings["env"] as? [String: Any])?["CHEAPSHOT_PASSTHROUGH"].map { "\($0)" }
         if inSettings == "1" || io.environment["CHEAPSHOT_PASSTHROUGH"] == "1" {
             throw NotYet(why: "CHEAPSHOT_PASSTHROUGH=1 is set, which lets original images through.\nUnset it, then run `cheapshot setup` again.")
+        }
+        // Claude's reads use the CHEAPSHOT_HOME in its settings, which may not be this shell's. Check both.
+        let shellHome = io.environment["CHEAPSHOT_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        var environments = [(io.environment, "Run `cheapshot redaction on`" + (shellHome.map { " with CHEAPSHOT_HOME set to \($0)" } ?? ""))]
+        if let home = (settings["env"] as? [String: Any])?["CHEAPSHOT_HOME"] as? String, home != io.environment["CHEAPSHOT_HOME"] {
+            environments.append((io.environment.merging(["CHEAPSHOT_HOME": home]) { $1 },
+                                 "Run `cheapshot redaction on` with CHEAPSHOT_HOME set to \(home), as in \(file)"))
+        }
+        for (environment, fix) in environments {
+            switch RedactionSwitch.state(environment: environment, home: io.home) {
+            case .on(ignored: false): break
+            case .off:
+                throw NotYet(why: "`cheapshot redaction off` is in force, so secrets are not hidden.\n\(fix), then `cheapshot setup` again.")
+            // A record the binary cannot use leaves redaction on, but setup promises nothing it cannot read.
+            case .on(ignored: true):
+                throw NotYet(why: "the saved redaction switch at \(RedactionSwitch.url(environment: environment, home: io.home).path) cannot be read.\n\(fix), then `cheapshot setup` again.")
+            }
         }
     }
 

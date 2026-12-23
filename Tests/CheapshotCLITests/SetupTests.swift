@@ -2,6 +2,7 @@
 // nothing), and the failure it guards: a plugin that did not go in must never read as "Protected".
 // A fake `claude` keeps the plugin state in memory; nothing here touches a real Claude setup.
 import XCTest
+import CheapshotCore
 @testable import CheapshotCLI
 
 final class SetupTests: XCTestCase {
@@ -32,7 +33,7 @@ final class SetupTests: XCTestCase {
     }
 
     /// Runs setup in a terminal where the person presses Return.
-    private func setup(_ claude: FakeClaude, pasteLevel: String? = nil) throws -> (code: Int32, out: String, err: String) {
+    private func setup(_ claude: FakeClaude, pasteLevel: String? = nil, prepare: (_ environment: [String: String], _ home: String) throws -> Void = { _, _ in }) throws -> (code: Int32, out: String, err: String) {
         var out = "", err = ""
         let home = NSTemporaryDirectory() + "cheapshot-setup-tests-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: home) }
@@ -40,8 +41,10 @@ final class SetupTests: XCTestCase {
             try FileManager.default.createDirectory(atPath: home + "/.config/cheapshot", withIntermediateDirectories: true)
             try level.write(toFile: home + "/.config/cheapshot/paste-mode", atomically: true, encoding: .utf8)
         }
+        let environment = ["CLAUDE_CONFIG_DIR": home, "CHEAPSHOT_HOME": home]
+        try prepare(environment, home)
         let io = CLIIO(out: { out += $0 }, err: { err += $0 }, readStdin: { "" },
-                       environment: ["CLAUDE_CONFIG_DIR": home, "CHEAPSHOT_HOME": home], home: home, isInteractive: true)
+                       environment: environment, home: home, isInteractive: true)
         let tools = Setup.Tools(claudePath: { "/fake/claude" }, claude: { claude.run($1) }, warm: {}, answer: { "" })
         return (Setup.run(arguments: [], io: io, tools: tools), out, err)
     }
@@ -95,5 +98,33 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(result.out.contains("\nProtected, except for some pastes: "), result.out)
         XCTAssertTrue(result.out.contains("/.config/cheapshot/paste-mode is set to 00"), result.out)
         XCTAssertFalse(result.out.contains("\nProtected: "), result.out)
+    }
+
+    /// With redaction switched off, or a switch record nobody can read, setup must not say "Protected".
+    func testRedactionSwitchedOffIsNotProtected() throws {
+        let off = try setup(FakeClaude()) { _ = try RedactionSwitch.turnOff(environment: $0, home: $1) }
+        XCTAssertEqual(off.code, 1)
+        XCTAssertTrue(off.err.contains("Not protected yet: `cheapshot redaction off` is in force"), off.err)
+        XCTAssertTrue(off.err.contains("Run `cheapshot redaction on` with CHEAPSHOT_HOME set to "), off.err)
+        XCTAssertFalse(off.out.contains("\nProtected"), off.out)
+
+        let unreadable = try setup(FakeClaude()) { environment, home in
+            _ = try RedactionSwitch.turnOff(environment: environment, home: home)
+            try "damaged".write(to: RedactionSwitch.url(environment: environment, home: home), atomically: false, encoding: .utf8)
+        }
+        XCTAssertEqual(unreadable.code, 1)
+        XCTAssertTrue(unreadable.err.contains("cannot be read"), unreadable.err)
+        XCTAssertFalse(unreadable.out.contains("\nProtected"), unreadable.out)
+
+        // Off only in the home that Claude's settings name, not in this shell's.
+        let elsewhere = try setup(FakeClaude()) { _, home in
+            let other = home + "/other"
+            _ = try RedactionSwitch.turnOff(environment: ["CHEAPSHOT_HOME": other], home: home)
+            try JSONSerialization.data(withJSONObject: ["env": ["CHEAPSHOT_HOME": other]])
+                .write(to: URL(fileURLWithPath: home + "/settings.json"))
+        }
+        XCTAssertEqual(elsewhere.code, 1)
+        XCTAssertTrue(elsewhere.err.contains("/other, as in "), elsewhere.err)
+        XCTAssertFalse(elsewhere.out.contains("\nProtected"), elsewhere.out)
     }
 }
