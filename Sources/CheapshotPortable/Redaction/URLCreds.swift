@@ -108,7 +108,7 @@ public enum URLCreds {
 
     /// Swift: the backward passes for one closer. Each host check reads at most 254 units and
     /// stops at the next non-host unit, so every pass is linear.
-    private static func tables(_ u: [UInt16], closer: UInt16?) -> Tables {
+    private static func tables(_ u: [UInt16], closer: UInt16?, wide: Bool = false) -> Tables {
         let n = u.count
         var stop = [Bool](repeating: false, count: n + 1)
         if let closer {
@@ -126,7 +126,7 @@ public enum URLCreds {
                 let newItem = isQuote(closer) ? isRawCloser(u, i, closer) : c == opener
                 if isPasswordStop(c) || schemeSep || newItem {
                     ext = -1
-                } else if c == at && i + 1 < n && (isHostChar(u[i + 1]) || u[i + 1] == lbracket) {
+                } else if c == at && i + 1 < n && isHostStart(u[i + 1], wide: wide) {
                     ext = Int32(i)
                 }
                 i -= 1
@@ -142,7 +142,7 @@ public enum URLCreds {
                 let isAt = u[i] == at
                 t.strictNext[i] = isAt && hostThenEnd(u, i + 1, { _, k in stop[k] }) ? Int32(i) : t.strictNext[i + 1]
                 t.looseLast[i] = t.looseLast[i + 1] != -1 ? t.looseLast[i + 1]
-                    : (isAt && i + 1 < n && (isHostChar(u[i + 1]) || u[i + 1] == lbracket) ? Int32(i) : -1)
+                    : (isAt && i + 1 < n && isHostStart(u[i + 1], wide: wide) ? Int32(i) : -1)
             }
             i -= 1
         }
@@ -150,7 +150,72 @@ public enum URLCreds {
     }
 
     /// Swift: the NSRanges (UTF-16) of every `user:password` span, left to right, not overlapping.
-    public static func ranges(in text: String) -> [NSRange] {
+    public static func ranges(in text: String) -> [NSRange] { ranges(in: text, wide: false) }
+
+    /// The same scan with rule 5 reading a wider host: the last `@` may also be followed by a
+    /// host that is not written out, `$` (`@${DB_HOST}`, `@$HOST`), `%` (a percent-encoded
+    /// socket path, `@%2Fvar%2Frun`), `{` (`@{{ host }}`) or `/` (no host at all, `@/db`).
+    /// ``ranges(in:)`` asks for a host character there, so `postgres://u:password@${DB_HOST}/db`
+    /// kept its password. Rule 4 (the strict end) is the same in both, so a hit here starts where
+    /// the plain one does and ends at the same `@` or a later one: it never covers less. These
+    /// are URL_CREDS's late hits (``Rule/lateMatcher``).
+    ///
+    /// A hit whose password is itself only a reference is dropped here: a template such as
+    /// `postgresql://{user}:{password}@{host}:{port}/{db}`, `${DB_USER}:${DB_PASS}@${DB_HOST}`
+    /// or `%s:%s@%s` holds no password, and with a host that is not written out the plain
+    /// reading left it readable (``isReference(_:)``). What the plain reading takes is not
+    /// touched: these are only the late hits.
+    public static func wideHostRanges(in text: String) -> [NSRange] {
+        let found = ranges(in: text, wide: true)
+        guard !found.isEmpty else { return found }
+        let u = Array(text.utf16)
+        return found.filter { r in
+            let span = u[r.location..<NSMaxRange(r)]
+            let password = span.firstIndex(of: colon).map { span[($0 + 1)...] } ?? span
+            return !isReference(password)
+        }
+    }
+
+    /// True when `s` is one whole reference and nothing else: `${NAME}`, `${{name}}`, `$NAME`,
+    /// `{name}`, `{}`, `{{name}}`, `#{name}`, `<name>`, `%s` and its kin (`%d`, `%v`, `%@`),
+    /// `%(name)s`. Between the brackets only a name: letters, digits, `_`, `.` and `-`
+    /// (`.Values.db`, `secrets.DB_PASS`, `your-password`). Anything else in there can be a
+    /// written value (`${DB_PASS:-hunter2pass}` holds the password to fall back on).
+    static func isReference(_ s: ArraySlice<UInt16>) -> Bool {
+        guard let first = s.first, let last = s.last, s.count >= 2 else { return false }
+        func isName(_ c: UInt16) -> Bool {
+            (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || (c >= 0x30 && c <= 0x39) || c == 0x5F
+        }
+        func isRefName(_ t: ArraySlice<UInt16>) -> Bool {
+            !t.isEmpty && t.allSatisfy { isName($0) || $0 == 0x2E || $0 == 0x2D }
+        }
+        // `name`, or `{name}` for the doubled form.
+        func nameOrBraced(_ t: ArraySlice<UInt16>) -> Bool {
+            if t.count >= 2, t.first == 0x7B, t.last == 0x7D { return isRefName(t.dropFirst().dropLast()) }
+            return isRefName(t)
+        }
+        let inner = s.dropFirst().dropLast()
+        switch first {
+        case 0x24:                                              // $NAME, ${NAME}, ${{name}}
+            if s.dropFirst().first == 0x7B { return last == 0x7D && nameOrBraced(inner.dropFirst()) }
+            return s.dropFirst().allSatisfy(isName)
+        case 0x7B:                                              // {name}, {}, {{name}}
+            guard last == 0x7D else { return false }
+            return inner.isEmpty || nameOrBraced(inner)
+        case 0x23:                                              // #{name}
+            return s.dropFirst().first == 0x7B && last == 0x7D && isRefName(inner.dropFirst())
+        case 0x3C:                                              // <name>
+            return last == 0x3E && isRefName(inner)
+        case 0x25:                                              // %s, %d, %v, %@, %(name)s
+            if s.count == 2 { return last == 0x73 || last == 0x64 || last == 0x76 || last == 0x40 }
+            return s.dropFirst().first == 0x28 && last == 0x73 && s.dropLast().last == 0x29
+                && s.dropFirst(2).dropLast(2).allSatisfy(isName)
+        default:
+            return false
+        }
+    }
+
+    private static func ranges(in text: String, wide: Bool) -> [NSRange] {
         let all = Array(text.utf16)
         // Fast path: most text has no "://" at all.
         guard all.count >= 5, hasSchemeSeparator(all, 0, all.count) else { return [] }
@@ -162,7 +227,7 @@ public enum URLCreds {
             var hi = lo
             while hi < all.count, !isWhitespace(all[hi]) { hi += 1 }
             if hi - lo >= 5, hasSchemeSeparator(all, lo, hi) {
-                for r in tokenRanges(Array(all[lo..<hi])) {
+                for r in tokenRanges(Array(all[lo..<hi]), wide: wide) {
                     out.append(NSRange(location: r.location + lo, length: r.length))
                 }
             }
@@ -173,7 +238,7 @@ public enum URLCreds {
 
     /// Swift: rules 1 to 5 over one whitespace-free token. The token's end stands for the
     /// whitespace or end of text after it, which every rule treats the same way.
-    private static func tokenRanges(_ u: [UInt16]) -> [NSRange] {
+    private static func tokenRanges(_ u: [UInt16], wide: Bool) -> [NSRange] {
         let n = u.count
         var cache: [Int: Tables] = [:]
         var out: [NSRange] = []
@@ -183,7 +248,7 @@ public enum URLCreds {
             if u[k] == colon && u[k + 1] == slash && u[k + 2] == slash, k + 3 >= lastEnd {
                 let closer = closerFor(u, schemeSeparatorAt: k)
                 let key = closer.map(Int.init) ?? -1
-                if cache[key] == nil { cache[key] = tables(u, closer: closer) }
+                if cache[key] == nil { cache[key] = tables(u, closer: closer, wide: wide) }
                 if let end = passwordEnd(u, from: k + 3, cache[key]!) {
                     out.append(NSRange(location: k + 3, length: end - (k + 3)))
                     lastEnd = end
@@ -299,6 +364,11 @@ public enum URLCreds {
     }
     private static func isHostChar(_ c: UInt16) -> Bool {
         (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || (c >= 0x30 && c <= 0x39) || c == 0x2E || c == 0x2D
+    }
+    /// What may follow the `@` that ends a password under rule 5: a host character or `[`, and
+    /// for the wide reading also `$`, `%`, `{` or `/` (``wideHostRanges(in:)``).
+    private static func isHostStart(_ c: UInt16, wide: Bool) -> Bool {
+        isHostChar(c) || c == lbracket || (wide && (c == 0x24 || c == 0x25 || c == 0x7B || c == slash))
     }
     private static func isHexColonDot(_ c: UInt16) -> Bool {
         (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66) || (c >= 0x41 && c <= 0x46) || c == colon || c == 0x2E

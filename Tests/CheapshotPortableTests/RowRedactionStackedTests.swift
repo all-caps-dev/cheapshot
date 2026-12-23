@@ -152,7 +152,9 @@ final class RowRedactionStackedTests: XCTestCase {
     }
 
     /// A value in two boxes under the caption is read as one line: its first box is hidden and
-    /// its second prints, as `Password: <half> <half>` does on one line (a stated limit).
+    /// its second prints, as two boxes right beside the label do (a stated limit). A join of
+    /// boxes is read without the value-with-spaces reading (`AddedReadings.joined`), which
+    /// hides both halves when they stand on one line of text.
     func testAValueInTwoBoxesHidesItsFirstBox() {
         let halves = [String(Self.value.prefix(6)), String(Self.value.suffix(6))]
         let boxes: [CGRect?] = [label, caption, CGRect(x: 180, y: 102, width: 56, height: 16),
@@ -164,7 +166,9 @@ final class RowRedactionStackedTests: XCTestCase {
         XCTAssertEqual(out.crossed.text, "Password:\ncurrent\n[SECRET]\n" + halves[1])
         XCTAssertEqual(out.crossed.report.counts, ["SECRET": 1])
         XCTAssertEqual(RowRedaction.rowHits(lines, boxes: boxes, with: Redactor()), [2])
-        XCTAssertEqual(Redactor().redact("Password: " + halves.joined(separator: " ")).text, "Password: [SECRET] " + halves[1])
+        let oneLine = "Password: " + halves.joined(separator: " ")
+        XCTAssertEqual(AddedReadings.$joined.withValue(true) { Redactor().redact(oneLine).text }, "Password: [SECRET] " + halves[1])
+        XCTAssertEqual(Redactor().redact(oneLine).text, "Password: [SECRET]")
     }
 
     /// Two fields side by side, a value under each caption: the line of values is read between

@@ -1362,9 +1362,26 @@ extension Redactor {
         // so a view's `redact` keeps a key-alone Bearer tail after a placeholder an earlier pass
         // placed (pre-push review of cada361c, ``Redactor/droppingTypedKeyTails(_:in:input:report:)``).
         guard ledger != nil else {
-            var run = self
-            run.ledger = PlaceholderLedger(input: input, format: format)
-            return run.redactMarkup(input, format: format)
+            func reading() -> (text: String, report: RedactionReport) {
+                var run = self
+                run.ledger = PlaceholderLedger(input: input, format: format)
+                return run.redactMarkup(input, format: format)
+            }
+            // The added late readings (``AddedReadings``) can change which of the readings
+            // below is picked: a mask of theirs in a first reading stops a later one from
+            // running. When one of them found something, the file is read once more without
+            // them, as it was read before they existed, and the result with them stands only
+            // when it shows nothing that reading hides. A file where they find nothing is read
+            // once, as before.
+            let around = AddedReadings.witness
+            let witness = AddedReadings.Witness()
+            let added = AddedReadings.$witness.withValue(witness) { reading() }
+            guard witness.hit else { return added }
+            // A reading that runs inside another one's (a fresh redactor called from a view)
+            // tells that one too, so its own check still runs.
+            around?.hit = true
+            let before = AddedReadings.$off.withValue(true) { reading() }
+            return Self.addedStands(added.text, over: before.text, input: input, format: format) ? added : before
         }
         // CHE-841: the views read a decoded CR as LF. That reading is used only when main's reading
         // (the same views with their CRs as decoded, run with its own ledger) masked nothing, so
@@ -1391,6 +1408,33 @@ extension Redactor {
             ? [main.text, MarkupDecode.rtfText(main.text), MarkupDecode.rtfText(main.text, separated: true)]
             : [main.text, MarkupDecode.renderedText(main.text), MarkupDecode.decodeReferencesToFixedPoint(main.text)]
         return mainViews.contains { Self.onlyMasksMore(folded.text, than: LineEnds.lf($0)) } ? folded : main
+    }
+
+    /// Whether `added`, a file's result with the added late readings (``AddedReadings``), shows
+    /// nothing that `before`, its result without them, hides. Three ways to know:
+    ///
+    /// - `before` is the input: that reading masked nothing, so it shows the whole file and no
+    ///   result can show more. This is the file where only a view finds the late hit (a value
+    ///   with a control word inside it), so the result is a view and `before` is the source.
+    /// - `added` is `before`, or one of the texts `before` reads as, with more masked
+    ///   (``onlyMasksMore(_:than:)``), as the check on folded line ends below compares them.
+    /// - RTF only, where a mask can change which view is printed: `added` passes the three
+    ///   checks ``redactRTFKeepingMain(_:variants:)`` makes before it lets one reading stand
+    ///   for another (no word of any length and no run between spaces that `before`'s texts
+    ///   do not show, and no run `before` hid).
+    ///
+    /// Anything else, and `before` stands: the result is then the one from before the added
+    /// readings existed, and the late hit is lost for that file.
+    static func addedStands(_ added: String, over before: String, input: String, format: MarkupDecode.Format) -> Bool {
+        if before == input { return true }
+        let views = format == .rtf
+            ? [before, MarkupDecode.rtfText(before), MarkupDecode.rtfText(before, separated: true)]
+            : [before, MarkupDecode.renderedText(before), MarkupDecode.decodeReferencesToFixedPoint(before)]
+        if views.contains(where: { onlyMasksMore(added, than: $0) || onlyMasksMore(added, than: LineEnds.lf($0)) }) { return true }
+        guard format == .rtf else { return false }
+        return maskCheck(before: views, minWord: 1)([added])[0]
+            && showsNoNewRun([added], before: views)
+            && showsNoHiddenRun(added, source: input, redacted: before)
     }
 
     /// One reading of ``redactMarkup(_:format:)``, with the views folding line ends or not as

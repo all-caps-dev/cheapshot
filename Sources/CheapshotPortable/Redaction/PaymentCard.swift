@@ -80,6 +80,134 @@ public enum PaymentCard {
         return out
     }
 
+    // MARK: late hits
+
+    /// How a card number is grouped in print: 4-4-4-4 (16 digits), 4-6-5 (American Express),
+    /// 4-6-4 (Diners Club) and 4-4-4-4-3 (19 digits).
+    static let groupings: [[Int]] = [[4, 4, 4, 4, 3], [4, 4, 4, 4], [4, 6, 5], [4, 6, 4]]
+
+    /// A grouped card with dots between its groups, or with two or three spaces in at least one
+    /// gap (OCR widens gaps). Not next to another number: no digit, and no digit and separator,
+    /// on either side, so a dotted version or a row of figures is never read from its middle.
+    private static let wideRegex: NSRegularExpression = {
+        func shape(_ g: [Int], _ sep: String) -> String {
+            g.map { #"\d{\#($0)}"# }.joined(separator: sep)
+        }
+        let dotted = groupings.map { shape($0, #"\."#) }.joined(separator: "|")
+        let spaced = groupings.map { shape($0, "[ ]{1,3}") }.joined(separator: "|")
+        return try! NSRegularExpression(
+            pattern: #"(?<![\d.])(?:"# + dotted + #")(?!\d|\.\d)|(?<!\d)(?<!\d[ ]{1,3})(?:"# + spaced + #")(?![ ]{0,3}\d)"#)
+    }()
+
+    /// CARD's late hits (``Rule/lateMatcher``): card numbers the rule's own reading
+    /// (``ranges(in:)``) does not take. Every rule reads the text it read before, and these go
+    /// in at the end, so they only turn more of the text into a token.
+    /// 1. A grouped card with a short number beside it (`4111 1111 1111 1111 12/27`, an expiry;
+    ///    `... 123`, a security code; `12 4111 ...`). The candidate takes the extra digits, the
+    ///    checksum fails, and the number stayed. Read here only from inside a candidate the
+    ///    checksum refused. A card that starts inside one and ends past it is read too
+    ///    (`2026-12-22 4111 1111 1111 1111`, `Order 5521 4111 1111 1111 1111`: the candidate is
+    ///    cut at 19 digits), but only when the card's last group is the last of the whole run
+    ///    of digits, so a long row of four-digit figures gets one more try at its end and no
+    ///    more.
+    /// 2. Dots or wide gaps between the groups (`4111.1111.1111.1111`, `4111  1111  1111  1111`).
+    /// Both ask for more than the checksum, since they read where the plain rule found nothing:
+    /// the groups must be one of ``groupings`` (or one unspaced run), and the first digit 2 to 6,
+    /// where every card network's numbers start.
+    public static func lateRanges(in text: String) -> [NSRange] {
+        let units = Array(text.utf16)
+        guard units.count >= 13 else { return [] }
+        let all = NSRange(location: 0, length: units.count)
+        var out: [NSRange] = []
+        for m in candidateRegex.matches(in: text, range: all) {
+            let r = m.range
+            let candidate = String(decoding: units[r.location..<NSMaxRange(r)], as: UTF16.self)
+            guard !Validators.paymentCard(candidate), candidate.contains(" ") || candidate.contains("-") else { continue }
+            // A card that runs past one refused candidate can reach into the next one's digits.
+            if let inner = cardInside(units, r), inner.location >= (out.last.map { NSMaxRange($0) } ?? 0) { out.append(inner) }
+        }
+        let fromCandidates = out
+        var next = 0   // the first candidate hit that ends after the wide match being read
+        for m in wideRegex.matches(in: text, range: all) {
+            let r = m.range
+            let run = units[r.location..<NSMaxRange(r)]
+            // All single spaces is the plain rule's own shape: it took it or refused it.
+            if !run.contains(0x2E), !hasWideGap(run) { continue }
+            guard isCard(run.filter { $0 >= 0x30 && $0 <= 0x39 }) else { continue }
+            // Both lists run left to right, so one pass finds a wide match that overlaps a hit above.
+            while next < fromCandidates.count, NSMaxRange(fromCandidates[next]) <= r.location { next += 1 }
+            if next < fromCandidates.count, fromCandidates[next].location < NSMaxRange(r) { continue }
+            out.append(r)
+        }
+        return out.sorted { $0.location < $1.location }
+    }
+
+    /// How far past a refused candidate ``cardInside(_:_:)`` reads: the longest grouping
+    /// (19 digits and four separators) less the one group it must start with.
+    static let reachPastCandidate = 24
+
+    /// Swift: the first card that starts inside the refused candidate `r`: consecutive groups
+    /// in one of ``groupings`` with one kind of separator between them, or one unspaced group
+    /// of 13 to 19 digits, that passes ``isCard(_:)``. The groups may run past the candidate's
+    /// end (it is cut at 19 digits), by at most ``reachPastCandidate`` units, and then only when
+    /// no further group of digits follows the card.
+    private static func cardInside(_ u: [UInt16], _ r: NSRange) -> NSRange? {
+        func isDigit(_ k: Int) -> Bool { k < u.count && u[k] >= 0x30 && u[k] <= 0x39 }
+        func isSep(_ k: Int) -> Bool { k < u.count && (u[k] == 0x20 || u[k] == 0x2D) }
+        // The groups of digits that follow the candidate, each after one separator.
+        let inside = NSMaxRange(r)
+        var end = inside
+        while end - inside < reachPastCandidate, isSep(end), isDigit(end + 1) {
+            end += 1
+            while isDigit(end), end - inside < reachPastCandidate + 19 { end += 1 }
+        }
+        // The groups: (start, end) of each digit run, and the separator before it.
+        var groups: [(start: Int, end: Int, sep: UInt16)] = []
+        var i = r.location
+        while i < end {
+            var sep: UInt16 = 0
+            if u[i] == 0x20 || u[i] == 0x2D { sep = u[i]; i += 1 }
+            var j = i
+            while j < end, u[j] != 0x20, u[j] != 0x2D { j += 1 }
+            if j > i { groups.append((i, j, sep)) }
+            i = j
+        }
+        for a in groups.indices where groups[a].start < inside {
+            for shape in groupings where a + shape.count <= groups.count {
+                let part = groups[a..<(a + shape.count)]
+                guard zip(part, shape).allSatisfy({ $0.end - $0.start == $1 }),
+                      Set(part.dropFirst().map(\.sep)).count == 1 else { continue }
+                // Past the candidate: the card must end the run of digits.
+                let last = part.last!.end
+                if last > inside, isDigit(last) || (isSep(last) && isDigit(last + 1)) { continue }
+                let digits = part.flatMap { u[$0.start..<$0.end] }
+                if isCard(digits) { return NSRange(location: part.first!.start, length: last - part.first!.start) }
+            }
+            let g = groups[a]
+            if (13...19).contains(g.end - g.start), isCard(Array(u[g.start..<g.end])),
+               !isURLPathResourceID(u, range: NSRange(location: g.start, length: g.end - g.start)) {
+                return NSRange(location: g.start, length: g.end - g.start)
+            }
+        }
+        return nil
+    }
+
+    /// The late hits' test for a run of digits: the first is 2 to 6, and the number passes
+    /// ``Validators/paymentCard(_:)`` (the checksum, and for an unspaced run its length rules).
+    private static func isCard(_ digits: [UInt16]) -> Bool {
+        guard let first = digits.first, first >= 0x32, first <= 0x36 else { return false }
+        return Validators.paymentCard(String(decoding: digits, as: UTF16.self))
+    }
+
+    private static func hasWideGap(_ run: ArraySlice<UInt16>) -> Bool {
+        var k = run.startIndex
+        while k + 1 < run.endIndex {
+            if run[k] == 0x20, run[k + 1] == 0x20 { return true }
+            k += 1
+        }
+        return false
+    }
+
     /// True when the unspaced digit run `[r.location, NSMaxRange(r))` sits as a numeric resource
     /// ID in the path of a URL or request path (`https://aliexpress.us/item/<digits>.html`,
     /// `/item/<digits>`) with no card or payment cue in front of it. Reads at

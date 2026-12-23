@@ -1,0 +1,12 @@
+[DISCORD_WEBHOOK]
+{"webhook":"[SLACK_WEBHOOK]"}
+{"dsn":"postgres:\/\/[URL_CREDS]:5432\/app"}
+{"url":"https:\/\/example.com\/a\/b"}
+DATABASE_URL=postgres://[URL_CREDS]@${DB_HOST}/db
+postgres://[URL_CREDS]@/db
+https://unpkg.com/react@18/umd/react.js
+Authorization: AWS4-HMAC-SHA256 [SECRET]
+curl -H 'Authorization: Digest [SECRET]' https://example.com/x
+Authorization: required for all endpoints
+postgresql://{user}:{password}@{host}:{port}/{db}
+postgres://${DB_USER}:${DB_PASS}@${DB_HOST}/app

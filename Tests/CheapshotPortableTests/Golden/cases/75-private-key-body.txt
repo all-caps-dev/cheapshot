@@ -1,0 +1,9 @@
+-----BEGIN RSA PRIV⟦⟧ATE KEY-----
+/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJ⟦⟧CQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcp
+MIIEpAIBAAKCAQEAx7Kq2mZ9vB3nR8tY1pL4sD6fHq7Jw2Xc⟦⟧5Vb8Nm1Qz3Er6Ty9Ui0Op4As7Df1Gh2Jk5Lm8Nb0Vc3Xz6Yq
++abc/DEF0123⟦⟧456789==
+-----END RSA PRIVATE KEY-----
+/usr/local/Cellar/python/3/Frameworks/Python/Versions/Current/lib
+-----BEGIN PUBLIC KEY-----
+/usr/local/lib
+-----END PUBLIC KEY-----
