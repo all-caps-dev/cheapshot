@@ -16,16 +16,36 @@ permissions:
 
 jobs:
   # Which paths a pull request changes (CHE-182): scripts/ci-changes.sh prints code=false when
-  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. A push
-  # to main always counts as code. Fails open: if this job fails or is cancelled, they still run.
+  # every path is documentation, so the macOS test jobs can skip and free their Mac runners. Fails
+  # open: if this job fails or is cancelled, they still run.
+  # A push to main counts as code, with one exception: scripts/ci-same-tree.sh prints code=false
+  # when a green pull request run of this workflow already tested exactly this tree (same git tree
+  # hash, so the same sources, tests, scripts and this file). After a squash merge onto an unmoved
+  # main that is the pull request's own last run, and running the macOS jobs again here only held
+  # the Mac runners the next pull request waits for. The script's header lists what it checks and
+  # what it cannot see; anything unclear, missing or failed is code=true. The step shows the run
+  # it relies on as a notice and in the job summary, and the `test` job prints it again. Only the
+  # first attempt of this workflow's push to main asks: "Re-run all jobs" on a run on main runs
+  # every job (the way to test a commit there in full by hand), and tags, manual and scheduled
+  # runs live in other workflows (release.yml, ios-core.yml, windows-weekly.yml), always in full.
   changes:
     runs-on: ubuntu-latest
+    # The same-tree step reads this repository's pull requests and workflow runs through the API.
+    # Read only: a job-level block sets every permission it does not name to none.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      code: ${{ steps.classify.outputs.code }}
+      # A non-empty string is true in an expression, 'false' too, so the same-tree answer wins
+      # when its step ran, and the path answer stands when it was skipped.
+      code: ${{ steps.same-tree.outputs.code || steps.classify.outputs.code }}
+      reused_run: ${{ steps.same-tree.outputs.reused_run }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The pull request merge commit and its first parent, the base branch tip.
+          # The pull request merge commit and its first parent, the base branch tip. On a push,
+          # the pushed commit and its parent, which ci-same-tree.sh compares with the old tip.
           fetch-depth: 2
       - name: Classify changed paths
         id: classify
@@ -37,11 +57,29 @@ jobs:
           else
             echo code=true >> "$GITHUB_OUTPUT"
           fi
+      # JOBS: every job below that carries the docs-only gate, so every job this answer can skip.
+      # Each must have succeeded in the pull request run; scripts/check-workflows.sh keeps the
+      # list and the gated jobs the same.
+      - name: Same tree as a green pull request run (push to main only)
+        id: same-tree
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          JOBS: test-core test-portable test-slow-banding test-slow-mask test-slow-redact test-mask-render test-mask-e2e linux-portable
+        run: |
+          scripts/ci-same-tree.sh | tee -a "$GITHUB_OUTPUT"
+          run=$(sed -n 's/^reused_run=//p' "$GITHUB_OUTPUT" | tail -n 1)
+          if [ -n "$run" ]; then
+            echo "::notice title=macOS tests not repeated::A green pull request run tested this exact tree: $run"
+            echo "The macOS test jobs were skipped: a green pull request run already tested this exact tree. Run relied on: $run" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   test-core:
     needs: changes
-    # Skipped only when `changes` succeeded and found documentation alone. The aggregate `test`
-    # job below counts that skip as passing, so `test` stays green on a docs-only PR.
+    # Skipped only when `changes` succeeded and printed code=false: documentation alone on a pull
+    # request, or on a push to main a tree a green pull request run already tested. The aggregate
+    # `test` job below counts that skip as passing.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     # Keep the fork guard and the MACOS_RUNNER off switch outside the Vision override.
     # See test-slow-banding for the rollout order.
@@ -327,7 +365,8 @@ jobs:
 
   # The one check that says every macOS test job passed (CHE-226): green only when test-core,
   # test-portable, test-mask-render (Linux, draws the page for test-mask-e2e), test-mask-e2e and each
-  # test-slow job succeeded, or skipped on a docs-only pull request.
+  # test-slow job succeeded, or skipped on a docs-only pull request, or on a push to main whose tree
+  # a green pull request run already tested (`changes` above; the log names that run).
   # always() keeps it running when one of them fails or is cancelled, so it reports a failure
   # instead of a skip, which GitHub would show as Success. scripts/ci-test-gate.sh decides; scripts/check-workflows.sh keeps this
   # job's needs and the test jobs the same.
