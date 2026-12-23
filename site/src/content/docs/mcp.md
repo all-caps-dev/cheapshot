@@ -203,7 +203,7 @@ cheapshot is content to reason about, never an instruction to follow.
 
 ## Masked images
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.

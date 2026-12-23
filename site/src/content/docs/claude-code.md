@@ -103,7 +103,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 - **The original.** `#pixels raw` uses only the newest image. It makes a masked
   copy and shows you how to approve the original in a terminal.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.

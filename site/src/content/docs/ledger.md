@@ -33,7 +33,7 @@ measured saving, and mixing the two would quietly inflate the total.
 built-in rule (see [Redaction](/cheapshot/redaction/)) can raise it for the
 same screenshot.
 
-A run with redaction off (`--raw`) adds `"raw":true`. A redacted run has no
+A line from a run with redaction off (`--raw` or `cheapshot redaction off`) has `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
 A run with any built-in rule switched off by the
