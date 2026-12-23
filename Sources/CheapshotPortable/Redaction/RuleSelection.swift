@@ -78,8 +78,7 @@ public struct RuleSelection {
 
     /// Resolves a selection.
     ///
-    /// - `contents`: the parsed rules file, or nil when there is none (or the default file was
-    ///   dropped with a warning).
+    /// - `contents`: the parsed rules file, or nil when there is none.
     /// - `presetOverride`: `--preset`. It replaces the file's `preset`; the file's `disabled`
     ///   list still applies. A name that is neither built-in nor one of the file's presets
     ///   throws, for a named file and the default file alike (plan 4.4, last row). A built-in

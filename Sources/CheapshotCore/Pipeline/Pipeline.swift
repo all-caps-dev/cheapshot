@@ -18,19 +18,27 @@ public enum Pipeline {
     public struct RulesSource: Equatable {
         public let url: URL
         /// True for a file passed explicitly (--rules) or through $CHEAPSHOT_RULES. A named file
-        /// that is missing or broken is an error; the default file is not (see ``redactor(rules:warn:)``).
+        /// is read strictly: a missing file, an unknown preset or rule name is an error. The
+        /// default file only warns on an unknown preset, rule name or key; one that cannot be
+        /// read or parsed is an error too (see ``ruleSelection(rules:presetOverride:policy:warn:)``).
         public let named: Bool
         public init(url: URL, named: Bool) { self.url = url; self.named = named }
     }
 
     /// First match wins: `explicitPath`, then $CHEAPSHOT_RULES, then rules.json next to the
     /// ledger when that file exists. nil means built-in rules only.
+    ///
+    /// A `rules.json` that is a link to nothing (a rules file kept in a folder that was moved)
+    /// counts as there: reading it then fails, and the error names it, where `fileExists`
+    /// alone follows the link, says no, and the run went on without the custom rules.
     public static func rulesSource(explicitPath: String?, environment: [String: String], home: String) -> RulesSource? {
         if let p = explicitPath { return RulesSource(url: URL(fileURLWithPath: p), named: true) }
         if let p = environment["CHEAPSHOT_RULES"], !p.isEmpty { return RulesSource(url: URL(fileURLWithPath: p), named: true) }
         let fallback = Ledger.resolveURL(environment: environment, home: home)
             .deletingLastPathComponent().appendingPathComponent("rules.json")
-        return FileManager.default.fileExists(atPath: fallback.path) ? RulesSource(url: fallback, named: false) : nil
+        let fm = FileManager.default
+        let there = fm.fileExists(atPath: fallback.path) || (try? fm.destinationOfSymbolicLink(atPath: fallback.path)) != nil
+        return there ? RulesSource(url: fallback, named: false) : nil
     }
 
     /// Every built-in rule, plus the custom rules in `rules` placed first so they win. The file's
@@ -39,9 +47,8 @@ public enum Pipeline {
     /// A caller that honours switches uses ``ruleSelection(rules:presetOverride:policy:warn:)``
     /// and shows the marks itself.
     ///
-    /// A named file that cannot be read or parsed throws. The default file failing does not: it
-    /// calls `warn` and keeps the built-in rules, because failing every run would let the Read
-    /// hook pass raw pixels through (a typo, or the app writing the file at that moment).
+    /// A file that cannot be read or parsed throws, named or default
+    /// (``ruleSelection(rules:presetOverride:policy:warn:)`` says why the default file does too).
     public static func redactor(rules: RulesSource?, warn: (String) -> Void) throws -> Redactor {
         Redactor(selection: try ruleSelection(rules: rules, policy: .allRules, warn: warn))
     }
@@ -52,9 +59,18 @@ public enum Pipeline {
     ///
     /// Failure direction is always toward more redaction. A named file is read strictly: a
     /// missing or broken file, a version above 2, an unknown preset or rule name all throw. The
-    /// default file is read leniently: one that cannot be read or parsed calls `warn` and runs
-    /// every built-in rule; an unknown preset or rule name inside it warns and is ignored. An
-    /// unknown `presetOverride` throws either way.
+    /// default file is read leniently in one way only: an unknown preset, rule name or top-level
+    /// key inside it warns and is ignored. A default file that cannot be read or parsed (not
+    /// JSON, a malformed object, a bad custom rule, a version this build does not know) throws
+    /// too, as ``RuleFile/LoadError`` with a message that names the file and the reason
+    /// (``RuleFile/LoadError/naming(file:)``). It used to warn and run the built-in rules alone, which
+    /// dropped every custom rule of the user's with nothing shown where an agent reads: the Read
+    /// hook and the MCP server keep stderr to themselves. Every caller that hands text or pixels
+    /// to a model refuses on this error (both hooks deny on a line that starts
+    /// `cheapshot: rules file` or `cheapshot: cannot read rules file`, the proxies and the paste
+    /// plugin hold the request back, the MCP server returns the error), so the failure is a
+    /// refusal that says what to fix, not a pass. A run that does not redact (`--raw`) never
+    /// gets here. An unknown `presetOverride` throws either way.
     public static func ruleSelection(rules: RulesSource?, presetOverride: String? = nil,
                                      policy: RuleTogglePolicy = .honour,
                                      warn: (String) -> Void) throws -> RuleSelection {
@@ -65,8 +81,8 @@ public enum Pipeline {
             } else {
                 do {
                     contents = try RuleFile.loadContents(rules.url, strict: false) { warn("\(rules.url.path): \($0)") }
-                } catch {
-                    warn("ignoring \(rules.url.path): \(error); using built-in rules only")
+                } catch let error as RuleFile.LoadError {
+                    throw error.naming(file: rules.url.path)
                 }
                 // CHE-492: --preset names a built-in preset this default file also defined. The
                 // file's version was dropped above; resolve runs everything rather than the
