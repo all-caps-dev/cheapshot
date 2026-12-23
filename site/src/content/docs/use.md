@@ -109,7 +109,7 @@ never its path. macOS only.
 
 Clipboard text is never read: use `pbpaste | cheapshot --text -` for that.
 `--raw` is a usage error with it (only
-[`cheapshot redaction off`](/cheapshot/redaction/#turn-redaction-off) turns its redaction off), and so are files,
+[`cheapshot redaction off`](/redaction/#turn-redaction-off) turns its redaction off), and so are files,
 `--pages` and the other input modes. Blank text is a failure, stricter than a
 file read: exit 1, or exit 3 when a screenshot-like image is still blank after
 the retry (likely a cold start, so try again).
@@ -191,7 +191,7 @@ The payload is one object: `version`, `results[]`, the run totals
 `image_tokens` and `text_tokens`, each the sum over `results[]`, and
 `redacted`: `true` when redaction ran, `false` for a `--raw` run, whose `text`
 is the OCR text as recognized. While
-[`cheapshot redaction off`](/cheapshot/redaction/#turn-redaction-off) is in
+[`cheapshot redaction off`](/redaction/#turn-redaction-off) is in
 effect, `redacted` is `false` and `redaction_switch` is `"off"`; the key is
 absent otherwise. `redacted` is on every payload, so treat a
 payload without it (a binary older than 0.7.1) as unknown, not as redacted.
@@ -303,7 +303,7 @@ In Claude Code, type `#pixels` after Claude reads an image, or `#pixels shot.png
 to pick one. Claude gets a masked copy, once, within five minutes. The steps are
 on the [Claude Code page](/cheapshot/claude-code/#masked-images).
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.

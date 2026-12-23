@@ -329,7 +329,7 @@ While it is off:
   carries no metadata. A copy made while redaction was off is refused once it is back on. A plain Read still gets text, not the picture.
 - Every read says so: a line on stderr, `"redacted": false` with
   `"redaction_switch": "off"` in `--json`, and `"raw":true` on its
-  [ledger](/cheapshot/ledger/) line when it writes one.
+  [ledger](/ledger/) line when it writes one.
 - `cheapshot mask` and `cheapshot redact` still hide secrets, because hiding is all
   they do.
 
