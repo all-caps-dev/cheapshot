@@ -217,17 +217,80 @@ final class RulesFlagsTests: XCTestCase {
         }
     }
 
-    /// Mutation R4: a broken default file never switches rules off.
-    func testDefaultFileProblemsWarnAndKeepEveryRule() async throws {
-        for body in [#"{"preset": "nope"}"#, #"{"version": 3, "preset": "secrets-only"}"#, "not json",
-                     #"{"preset": "secrets-only", "disabled": "IPV4"}"#] {
-            try defaultFile(body)
-            let r = await run(["--json", "--text", "-"], stdin: sample)
-            XCTAssertEqual(r.code, 0, body)
-            XCTAssertTrue(r.err.contains("warning"), "\(body): \(r.err)")
-            XCTAssertFalse(r.err.contains("are off"), body)
-            let text = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first?["text"] as? String)
-            XCTAssertEqual(text, "mail [EMAIL] password=[SECRET]", body)
+    /// Mutation R4: a default file with a problem never switches rules off. An unknown preset
+    /// warns and every rule runs.
+    func testDefaultFileUnknownPresetWarnsAndKeepsEveryRule() async throws {
+        let body = #"{"preset": "nope"}"#
+        try defaultFile(body)
+        let r = await run(["--json", "--text", "-"], stdin: sample)
+        XCTAssertEqual(r.code, 0, body)
+        XCTAssertTrue(r.err.contains("warning"), "\(body): \(r.err)")
+        XCTAssertFalse(r.err.contains("are off"), body)
+        let text = try XCTUnwrap((try json(r.out)["results"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertEqual(text, "mail [EMAIL] password=[SECRET]", body)
+    }
+
+    /// Mutation R4, the other half: a default file that cannot be parsed stops the run. Exit 2,
+    /// nothing printed, and stderr names the file and the reason, opening the way the Read hook
+    /// looks for. These three used to warn and run the built-in rules alone, which kept every
+    /// built-in on but dropped the file's custom rules with nothing shown to an agent.
+    func testDefaultFileThatCannotBeParsedExits2AndNamesTheFile() async throws {
+        let cases: [(body: String, reason: String)] = [
+            (#"{"version": 3, "preset": "secrets-only"}"#, "/rules.json version 3 is newer than this cheapshot understands"),
+            ("not json", "/rules.json must be a JSON array of "),
+            (#"{"preset": "secrets-only", "disabled": "IPV4"}"#, "/rules.json object is malformed: "),
+            (#"[{"name": "bad name", "pattern": "x"}]"#, #"/rules.json: rule name "bad name" must be letters"#),
+            (#"[{"name": "open", "pattern": "("}]"#, "/rules.json: rule OPEN: invalid pattern"),
+        ]
+        // A file read writes a ledger line when it runs (testDefaultFilesRunLedgerHasNoRulesOff),
+        // so it is the argument that shows a refused run writes none.
+        let pdf = try textPDF()
+        for c in cases {
+            try defaultFile(c.body)
+            let ledger = try ledgerLines()
+            for args in [["--json", "--text", "-"], ["--all-rules", "--text", "-"], ["--list-rules"], [pdf], ["--json", pdf]] {
+                let r = await run(args, stdin: sample)
+                XCTAssertEqual(r.code, 2, "\(c.body) \(args)")
+                XCTAssertEqual(r.out, "", "\(c.body) \(args)")
+                XCTAssertTrue(r.err.hasPrefix("cheapshot: rules file /"), "\(c.body) \(args): \(r.err)")
+                XCTAssertTrue(r.err.contains(c.reason), "\(c.body) \(args): \(r.err)")
+                XCTAssertFalse(r.err.contains("ryan@example.com"), "the error quotes none of the input")
+            }
+            XCTAssertEqual(try ledgerLines(), ledger, "a refused run writes no ledger line: \(c.body)")
+            // Redaction off loads no rules file.
+            let raw = await run(["--raw", "--text", "-"], stdin: sample)
+            XCTAssertEqual(raw.code, 0, "\(c.body): \(raw.err)")
+            XCTAssertEqual(raw.out, sample + "\n", c.body)
+        }
+    }
+
+    /// A default rules.json that is there but cannot be read as a file stops the run too: a
+    /// link to nothing (`fileExists` follows the link and says no file, and the run used to go
+    /// on with the built-in rules alone) and a folder by that name.
+    func testDefaultFileThatCannotBeReadExits2AndNamesTheFile() async throws {
+        let rules = tmp.appendingPathComponent("rules.json")
+        let fm = FileManager.default
+        try fm.createSymbolicLink(atPath: rules.path, withDestinationPath: tmp.appendingPathComponent("moved/rules.json").path)
+        let pdf = try textPDF()
+        for kind in ["link to nothing", "folder"] {
+            if kind == "folder" {
+                try fm.removeItem(at: rules)
+                try fm.createDirectory(at: rules, withIntermediateDirectories: false)
+            }
+            let ledger = try ledgerLines()
+            defer { XCTAssertEqual(try? ledgerLines(), ledger, "a refused run writes no ledger line: \(kind)") }
+            for args in [["--json", "--text", "-"], ["--list-rules"], [pdf]] {
+                let r = await run(args, stdin: sample)
+                XCTAssertEqual(r.code, 2, "\(kind) \(args): \(r.err)")
+                XCTAssertEqual(r.out, "", "\(kind) \(args)")
+                XCTAssertTrue(r.err.hasPrefix("cheapshot: cannot read rules file /"), "\(kind) \(args): \(r.err)")
+                XCTAssertTrue(r.err.contains("/rules.json: "), "\(kind) \(args): \(r.err)")
+                XCTAssertFalse(r.err.contains("ryan@example.com"), "the error quotes none of the input")
+            }
+            // Redaction off loads no rules file.
+            let raw = await run(["--raw", "--text", "-"], stdin: sample)
+            XCTAssertEqual(raw.code, 0, "\(kind): \(raw.err)")
+            XCTAssertEqual(raw.out, sample + "\n", kind)
         }
     }
 
@@ -314,7 +377,7 @@ final class RulesFlagsTests: XCTestCase {
     static let notice = "cheapshot: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"
 
     /// A misspelt `rules` key in the default rules.json drops every custom rule. The run still
-    /// goes ahead (the default file never fails a run), but it is marked the three ways a weakened
+    /// goes ahead (an unknown key is a problem the default file only warns about), but it is marked the three ways a weakened
     /// run is: one stderr line, the `rules` key in --json (with `ignored_keys`) and the ledger.
     func testMisspeltRulesKeyInDefaultFileIsMarkedThreeWays() async throws {
         try defaultFile(Self.misspelt)
