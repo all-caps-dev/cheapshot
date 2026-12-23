@@ -40,8 +40,6 @@ final class FakeClipboard: ClipboardSource {
         self.image = image; self.fileURLs = fileURLs; self.text = text
     }
 
-    /// The user copied something: content changes and the count moves.
-    func userCopied(text: String) { image = nil; fileURLs = []; unresolvableFileItems = 0; self.text = text; count += 1 }
     /// The user copied one file in Finder: its URL replaces everything and the count moves.
     func userCopiedFile(_ url: URL) { image = nil; text = nil; unresolvableFileItems = 0; fileURLs = [url]; count += 1 }
 

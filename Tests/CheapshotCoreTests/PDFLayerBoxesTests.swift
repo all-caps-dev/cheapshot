@@ -4,11 +4,8 @@ import CoreText
 import PDFKit
 @testable import CheapshotCore
 
-/// CS-61: text-layer boxes for lines a redaction rule changes, in the raster pixel space of
-/// `PDFSource.renderCropBox`. Every fake secret below is committed as parts joined with the
-/// join marker and assembled at runtime, so no whole secret-shaped string sits in the file.
-/// No OCR runs here: the layer is what these boxes come from.
-final class PDFLayerBoxesTests: XCTestCase {
+/// Keep each document alive through the test in both layer suites.
+class PDFLayerFixture: XCTestCase {
     var tmp: URL!
     /// Documents are kept alive for the test: a PDFPage drawn after its PDFDocument is gone
     /// logs "Drawing a PDFPage when its PDFDocument is nil is unsupported".
@@ -28,16 +25,6 @@ final class PDFLayerBoxesTests: XCTestCase {
         docs.append(doc)
         return try XCTUnwrap(doc.page(at: 0))
     }
-
-    /// The fixture join marker, U+27E6 U+27E7, as in GoldenTests.
-    static let joinMarker = "\u{27E6}\u{27E7}"
-    static func assemble(_ raw: String) -> String { raw.replacingOccurrences(of: joinMarker, with: "") }
-    /// A fake live key, assembled from parts.
-    static let key = assemble("sk" + joinMarker + "-" + joinMarker + "live" + joinMarker + "_"
-                              + joinMarker + "51H" + joinMarker + "8q" + joinMarker + "2L")
-
-    /// The test rule: a Redactor whose only rule matches the fake key. A test may pass the real Redactor too.
-    static let keyRedactor = Redactor(rules: [Rule(name: "KEY", pattern: NSRegularExpression.escapedPattern(for: key), options: [])])
 
     struct Line {
         var text: String
@@ -74,6 +61,22 @@ final class PDFLayerBoxesTests: XCTestCase {
         XCTAssertTrue(doc.write(to: out))
         return out
     }
+}
+
+/// CS-61: text-layer boxes for lines a redaction rule changes, in the raster pixel space of
+/// `PDFSource.renderCropBox`. Every fake secret below is committed as parts joined with the
+/// join marker and assembled at runtime, so no whole secret-shaped string sits in the file.
+/// No OCR runs here: the layer is what these boxes come from.
+final class PDFLayerBoxesTests: PDFLayerFixture {
+    /// The fixture join marker, U+27E6 U+27E7, as in GoldenTests.
+    static let joinMarker = "\u{27E6}\u{27E7}"
+    static func assemble(_ raw: String) -> String { raw.replacingOccurrences(of: joinMarker, with: "") }
+    /// A fake live key, assembled from parts.
+    static let key = assemble("sk" + joinMarker + "-" + joinMarker + "live" + joinMarker + "_"
+                              + joinMarker + "51H" + joinMarker + "8q" + joinMarker + "2L")
+
+    /// The test rule: a Redactor whose only rule matches the fake key. A test may pass the real Redactor too.
+    static let keyRedactor = Redactor(rules: [Rule(name: "KEY", pattern: NSRegularExpression.escapedPattern(for: key), options: [])])
 
     /// The line's tight glyph rectangle in PDF page space (bottom-left origin, y up), computed
     /// independently of PDFKit's selection bounds.
