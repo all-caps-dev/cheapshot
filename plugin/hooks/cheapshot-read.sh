@@ -12,7 +12,8 @@
 # how to fix it, or names `cheapshot allow` or CHEAPSHOT_PASSTHROUGH=1; the model's reason names
 # none of them. A path starting with "-" is read like any other, after "--". By default the hook
 # asks before sending a PDF if the binary fails, times out or reports over 20 pages with no
-# range (CHE-895). With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
+# range (CHE-895). A missing binary denies a PDF too, in every mode: there is no one to ask in a
+# headless run, and a new install can have the plugin before the program. With CHEAPSHOT_STRICT=1 every failure denies (fail closed), so pixels never
 # reach the model unless a person chose that (CHEAPSHOT_PASSTHROUGH=1 for the session, or
 # `cheapshot allow <path>` from a terminal) or the image has no text to redact (Fleet #290 item
 # 4). "No text" passes only when the binary says so for a photo (ocr_status
@@ -259,11 +260,19 @@ raw_kind() {
   return 0
 }
 
+# The binary is not on PATH: never installed, or away for a moment while Homebrew upgrades it. The
+# model's reason names no fix; the user's message ends with $gone_fix. Neither holds a character
+# JSON would need escaped, since the jq-missing branch prints them in static JSON.
+gone_reason="the cheapshot program was not found, so this file was not read. Tell the user; do not retry another way."
+gone_fix="Install it: brew install all-caps-dev/tap/cheapshot (if Homebrew is upgrading it now, ask again in a minute). To turn this plugin off: claude plugin disable cheapshot@all-caps-dev, then start a new session. To send images and PDFs as they are, set CHEAPSHOT_PASSTHROUGH=1 for the session."
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode
-  # (NOV-160); a PDF Read only in strict mode, as before. Without jq the file type comes from a
-  # plain pattern match on the file_path extension in the raw hook JSON, not from the parsed
-  # path: this is the one place the hook decides image versus PDF that way. Static JSON only.
+  # (NOV-160); a PDF Read only in strict mode or when the binary is missing too (older macOS
+  # ships no jq, so there a new install has neither until Homebrew brings both). Without jq the
+  # file type comes from a plain pattern match on the file_path extension in the raw hook JSON, not
+  # from the parsed path: this is the one place the hook decides image versus PDF that way. Static
+  # JSON only.
   # CHEAPSHOT_PASSTHROUGH=1 is still honoured; a `cheapshot allow` entry is not, since matching
   # it needs the parsed path (the deny message says to install jq).
   [ "${CHEAPSHOT_PASSTHROUGH:-0}" = "1" ] && exit 0
@@ -271,7 +280,10 @@ if ! command -v jq >/dev/null 2>&1; then
   # end the match early and slip past the deny. The model's reason names neither the fix nor
   # the bypass; the user's systemMessage (and stderr) carries both.
   rk=$(raw_kind)
-  if [ "$rk" = img ]; then
+  if [ -n "$rk" ] && ! command -v cheapshot >/dev/null 2>&1; then
+    echo "cheapshot: the cheapshot program was not found, so the file was NOT sent. $gone_fix" >&2
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"},"systemMessage":"cheapshot: the cheapshot program was not found, so the file was NOT sent. %s"}\n' "$gone_reason" "$gone_fix"
+  elif [ "$rk" = img ]; then
     echo "cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)." >&2
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so the image Read was denied. Install it: brew install jq (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."}'
   elif [ "$strict" = 1 ] && [ "$rk" = pdf ]; then
@@ -281,8 +293,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # The raw id goes on the ledger line so a later tool can resolve the run to the conversation it
-# came from. $sid below is the sanitised form, for marker filenames only; it must not be used
-# here, because the sanitiser would silently rewrite an id that has to match a transcript name.
+# came from, so it is never sanitised: it has to match a transcript name.
 # No session_id means no --session flag at all, rather than an empty value. An id that starts
 # with - is left off too: the binary reads -h or --version anywhere before -- as a request for
 # help or the version, and a --flag value as a missing one, so such an id could fail the read.
@@ -453,7 +464,7 @@ nl='
 # -f, keeps the name.
 # CHE-356: the other way round, a .pdf-named link to an image-named file (doc.pdf -> shot.png) is
 # read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the ask on
-# a failure or a spent budget, the pass on a missing binary, the plain allow entry's pass (it would
+# a failure or a spent budget, the plain allow entry's pass (it would
 # hand over the original, metadata and all), the page probe and the PDF budget. $pdf_name is the
 # one test for that leniency: a .pdf name whose target is not image-named. What only a .pdf name
 # decides (mask refuses one, Runner.swift) still reads $ext.
@@ -553,8 +564,7 @@ sweep() {
   ( { find "$1" -maxdepth 1 -type d -name 'cheapshot-read.*' -mmin +2 -exec rm -rf {} +; rmdir "$sw_m"; } & ) </dev/null >/dev/null 2>&1
 }
 # Since CHE-915 the hook makes no cheapshot-read.* folder in $TMPDIR (it still writes the sweep
-# lock here and, when the binary is missing, a cheapshot-missing-<sid> marker), so this sweep only
-# clears folders an older hook left there.
+# lock here), so this sweep only clears folders an older hook left there.
 sweep "$tmp"
 # CHE-847: the copies a Read is pointed at now live in "<home>/read-copies" (read_copies, below),
 # swept the same way, and only while that folder passes the same private-folder checks. Since
@@ -565,12 +575,6 @@ if [ -n "$grants" ]; then
     sweep "$rc_sweep"
   fi
 fi
-sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' | tr -c 'A-Za-z0-9._\n-' '_')
-# A hint that lets the Read proceed: one line on stderr, the same text as systemMessage on stdout.
-hint() {
-  echo "$1" >&2
-  jq -n --arg m "$1" '{systemMessage: $m}'
-}
 
 # A deny: $1 is what the model sees, $2 what the user sees.
 # If jq fails, a fixed deny goes out instead, as in ask() (CHE-331): an empty reply would let the
@@ -1143,24 +1147,10 @@ cpath="$path"
 case "$path" in -*) cpath="$rpath" ;; esac
 
 if ! command -v cheapshot >/dev/null 2>&1; then
-  # An image is denied in every mode (NOV-160). `cheapshot allow` cannot help here (it needs the
-  # binary, and the allowlist is only read once the binary is found), so the user message offers
-  # the install and the session-wide CHEAPSHOT_PASSTHROUGH=1 instead.
-  if [ -z "$pdf_name" ]; then
-    deny "cheapshot is not installed, so the pixels were kept out. Tell the user." \
-         "cheapshot: binary not found; denied the Read of $path. Install it: brew install all-caps-dev/tap/cheapshot (or set CHEAPSHOT_PASSTHROUGH=1 for the session to read images as pixels)."
-    exit 0
-  fi
-  if [ "$strict" = 1 ]; then
-    deny "cheapshot is not installed, and strict mode keeps the pixels out. Tell the user." \
-         "cheapshot: binary not found; strict mode denied the Read of $path. Install it: brew install all-caps-dev/tap/cheapshot"
-    exit 0
-  fi
-  marker="$tmp/cheapshot-missing-$sid"
-  if [ ! -e "$marker" ]; then
-    : > "$marker"
-    hint "cheapshot: binary not found, reading $path as pixels. Install it: brew install all-caps-dev/tap/cheapshot"
-  fi
+  # An image and a PDF are denied in every mode. `cheapshot allow` cannot help here (it needs the
+  # binary, and the allowlist is only read once the binary is found), so $gone_fix offers the
+  # install, the plugin's off switch and the session-wide CHEAPSHOT_PASSTHROUGH=1 instead.
+  deny "$gone_reason" "cheapshot: the cheapshot program was not found, so $path was NOT sent. $gone_fix"
   exit 0
 fi
 
@@ -1797,8 +1787,9 @@ ready_name() {
   [ "$#" -ge 6 ] && printf 'ready.%s-%s-%s' "$1" "$6" "$(sw_vers -buildVersion 2>/dev/null)"
 }
 vision_ready() { [ -f "$warm_dir/$ready" ]; }
-# True when a first read ran out of time because the one-time setup is still going.
-setting_up() { [ "$first_read" = 1 ] && ! vision_ready; }
+# True when a first read ran out of time because the one-time setup is still going. Not when that
+# setup has failed (the "tried." file): asking again would not help, so the ordinary refusal applies.
+setting_up() { [ "$first_read" = 1 ] && ! vision_ready && [ ! -f "$warm_dir/tried.${ready#ready.}" ]; }
 # CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
 # -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
 # failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and

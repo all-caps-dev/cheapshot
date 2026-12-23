@@ -22,7 +22,7 @@ import {
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, OFF_FIRST_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_TIMEOUT_MS, FIRST_WAIT_MS, GETTING_READY,
+  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_TIMEOUT_MS, FIRST_WAIT_MS, GETTING_READY, NOT_FOUND,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 import { register } from '../hooks/register'
@@ -564,7 +564,9 @@ describe('core', () => {
     }
     const b = bottom()
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
-    expect(r.drop).toContain('cheapshot not found')
+    expect(r.drop).toBe(heldBack(NOT_FOUND))
+    expect(r.drop).toContain('brew install all-caps-dev/tap/cheapshot')
+    expect(r.drop).toContain('claude plugin disable cheapshot-paste@all-caps-dev')
     expect(b.entered).toHaveLength(0)
     // The two Homebrew prefixes are tried (before `which`); nothing under $HOME.
     const tried = h.runs.filter(a => a[0] === '/bin/test' && a[1] === '-x').map(a => a[2])
@@ -976,7 +978,7 @@ describe('core', () => {
     expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
     const h2 = harness(() => ok())
     h2.deps.run = async () => ok('', 1)
-    expect(await warmUp(h2.deps)).toContain('cheapshot not found')
+    expect(await warmUp(h2.deps)).toContain(NOT_FOUND)
   })
 
   test('prompt-time warm-up: at most once per 5 min, never on a prompt with images', async () => {

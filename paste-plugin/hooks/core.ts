@@ -491,8 +491,15 @@ export function noTextLine(n: number): string {
 
 /** The drop reason, also toasted, when an image could not be read. */
 export function heldBack(why: string): string {
+  if (why === NOT_FOUND) return `cheapshot: prompt held back, image NOT sent (${why}). ${NOT_FOUND_FIX}`
   return `cheapshot: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send a masked copy`
 }
+
+/** The program is not installed, or is away for a moment while Homebrew upgrades it. */
+export const NOT_FOUND = 'the cheapshot program was not found'
+/** For the person only (the drop line and the toast), never in text the model gets. #pixels needs the program too. */
+export const NOT_FOUND_FIX =
+  'Install it: brew install all-caps-dev/tap/cheapshot (if Homebrew is upgrading it now, try again in a minute). To turn this plugin off: claude plugin disable cheapshot-paste@all-caps-dev, then start a new session'
 
 // Where cheapshot was found: resolved once per module load (a reload
 // resolves it again). Tests call resetBinaryCache() between cases.
@@ -516,7 +523,7 @@ function tools(deps: Pick<Deps, 'run' | 'getHome' | 'now'>) {
     const which = await deps.run(['/usr/bin/which', 'cheapshot']).catch(() => undefined)
     const onPath = which?.exitCode === 0 ? which.stdout.trim().split('\n')[0] : undefined
     if (onPath && onPath.startsWith('/') && (await runnable(onPath))) return (binary = onPath)
-    throw new PassThrough('cheapshot not found on PATH or in /opt/homebrew/bin, /usr/local/bin')
+    throw new PassThrough(NOT_FOUND)
   }
 
   /** mktemp -d makes a 0700 directory under $TMPDIR that only this mod uses. */
@@ -1702,7 +1709,7 @@ export function createHandler(deps: Deps) {
         void deps
           .submit({ text: notSentText(text, count, why, true), ...asUserOf(e) })
           .catch(() => undefined)
-        return { drop: `cheapshot: ${count} image${count === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice` }
+        return { drop: `cheapshot: ${count} image${count === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice${why === NOT_FOUND ? `. ${NOT_FOUND_FIX}` : ''}` }
       }
       return { drop }
     }
