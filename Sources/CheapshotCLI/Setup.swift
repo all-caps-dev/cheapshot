@@ -20,6 +20,8 @@ enum Setup {
     /// of plugin it is needs 2.1.287 (https://code.claude.com/docs/en/plugins/mods); nobody has
     /// tested a paste on anything older than this, so an older one is not called protected.
     static let minimumClaude = "2.1.346"
+    /// cheapshot-paste before this sends the original image on `#pixels` (paste-plugin/README.md).
+    static let minimumPaste = "0.1.3"
 
     /// What the outside world does for setup; tests pass stubs.
     struct Tools {
@@ -101,6 +103,7 @@ enum Setup {
         guard still.isEmpty else {
             throw NotYet(why: "Claude Code does not list \(still.joined(separator: " or ")) as on.\nLook at `claude plugin list`, then run `cheapshot setup` again.")
         }
+        try checkPasteVersion(claude)
         try checkSwitches(io)
         io.out("""
 
@@ -112,7 +115,8 @@ enum Setup {
             To check, paste a screenshot with nothing private in it, in each app you use.
             A line starting "cheapshot -" under your message means it works.
 
-            Still not protected: the desktop app's Chat tab, claude.ai and the mobile app.
+            Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, and any
+            project where you turned these plugins off.
             Redaction can miss things. Check what you share.
 
             """)
@@ -157,6 +161,18 @@ enum Setup {
             throw NotYet(why: "could not read `claude \(arguments.joined(separator: " "))`: \(reason(result))")
         }
         return rows
+    }
+
+    /// An older cheapshot-paste is installed and on, but its `#pixels` sends the original image.
+    private static func checkPasteVersion(_ claude: ([String]) -> (code: Int32, out: String, err: String)) throws {
+        let paste = plugins[1].id
+        let row = try list(claude, ["plugin", "list", "--json"]).first {
+            $0["id"] as? String == paste && ["user", "managed"].contains($0["scope"] as? String)
+        }
+        let version = row?["version"] as? String ?? "of an unknown version"
+        guard version.first?.isNumber == true, version.compare(minimumPaste, options: .numeric) != .orderedAscending else {
+            throw NotYet(why: "cheapshot-paste \(version) is installed, and before \(minimumPaste) `#pixels` sends the original image.\nRun these, then `cheapshot setup` again:\n  claude plugin marketplace update \(marketplace)\n  claude plugin update \(paste)")
+        }
     }
 
     /// Two switches leave the plugins installed and the pictures uncovered. Read only, never changed:

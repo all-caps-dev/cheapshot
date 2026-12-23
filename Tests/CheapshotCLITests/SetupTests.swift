@@ -12,6 +12,8 @@ final class SetupTests: XCTestCase {
         var changes: [String] = []
         /// A plugin whose install says it worked but does not stick.
         var lost: String?
+        /// The version every installed plugin reports.
+        var version = "0.1.3"
 
         func run(_ arguments: [String]) -> (code: Int32, out: String, err: String) {
             let line = arguments.joined(separator: " ")
@@ -20,7 +22,7 @@ final class SetupTests: XCTestCase {
             case "plugin marketplace list --json":
                 return (0, "[" + marketplaces.map { #"{"name":"\#($0)"}"# }.joined(separator: ",") + "]", "")
             case "plugin list --json":
-                return (0, "[" + installed.map { #"{"id":"\#($0)","scope":"user","enabled":true}"# }.joined(separator: ",") + "]", "")
+                return (0, "[" + installed.map { #"{"id":"\#($0)","version":"\#(version)","scope":"user","enabled":true}"# }.joined(separator: ",") + "]", "")
             default: changes.append(line)
             }
             if line.hasPrefix("plugin marketplace add") { marketplaces.append("all-caps-dev") }
@@ -69,5 +71,15 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(result.err.contains("Not protected yet: "), result.err)
         XCTAssertTrue(result.err.contains("cheapshot-paste@all-caps-dev"), result.err)
         XCTAssertFalse(result.out.contains("\nProtected: "), result.out)
+    }
+
+    /// Both plugins are in and on, but this cheapshot-paste sends the original image on `#pixels`.
+    func testAnOldPastePluginIsNotProtected() {
+        let old = FakeClaude()
+        old.version = "0.1.2"
+        let outdated = setup(old)
+        XCTAssertEqual(outdated.code, 1)
+        XCTAssertTrue(outdated.err.contains("claude plugin update cheapshot-paste@all-caps-dev"), outdated.err)
+        XCTAssertFalse(outdated.out.contains("\nProtected: "), outdated.out)
     }
 }
