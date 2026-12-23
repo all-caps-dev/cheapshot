@@ -34,6 +34,9 @@ import CoreGraphics
 //    pass 3: `plain` stops before it.
 //    Before it, the partly-under sweep (CHE-865, `spill`) reads the boxes on an alternate's row
 //    that are neither beside it nor half under it, which pass 2 never read.
+// 5. Stacked pass (`stack`, RowRedaction+Stacked.swift): the boxes pass 1 left out of a row they
+//    sit beside (a value under a caption, beside a tall label) are read as one line with the
+//    row boxes beside them. Printed text only, like passes 3 and 4.
 //
 // Joined text is read only with the key-word rules (`keyedRules`, Fable F2): a hit needs a word
 // like `password` or `Bearer` in front of it, so a row of table cells (`398` | `612` | `3004`)
@@ -97,8 +100,9 @@ public enum RowRedaction {
     /// line for `[NAME]` tokens. Decide on `plain`, print `crossed`: a decision taken on the
     /// redacted text (`Pipeline.guardFlip` comparing two pages, the video dedupe comparing two
     /// frames) then comes out as it did before CHE-864, and what it prints hides at least as much.
-    /// With no fences named and no alternates, or when the page pass took a line break, the two
-    /// are the same.
+    /// When the page pass took a line break, or no pass after `plain` changed a line, the two are
+    /// the same. The stacked pass (RowRedaction+Stacked.swift) needs neither a fence nor an
+    /// alternate, so the two can differ on any read with boxes.
     public static func readings(_ text: String, boxes: [CGRect?], fences: Set<Int> = [], alternates: [OCRLine] = [],
                                 with redactor: Redactor) -> (plain: Reading, crossed: Reading) {
         let base = redactor.redact(text)
@@ -134,7 +138,7 @@ public enum RowRedaction {
     }
 
     /// The row pass, then the alternates pass, then (with `fences` named) the crossing pass, then
-    /// the extension pass (CHE-872/882), on lines that line up with `raw` and `boxes`. Returns
+    /// the extension pass (CHE-872/882) and the stacked pass, on lines that line up with `raw` and `boxes`. Returns
     /// the counts of the first two passes, the counts of the passes after them (`crossing`), and
     /// `plain`, the lines before those later passes.
     ///
@@ -165,6 +169,8 @@ public enum RowRedaction {
         var counted = Set<Int>()
         add(spill(&lines, raw: raw, boxes: boxes, partly: alt.partly, names: names, counted: &counted).counts, to: &after)
         add(extend(&lines, raw: raw, spans: alt.spans, names: names, counted: &counted).counts, to: &after)
+        // Last: boxes a row left out, read with the row boxes beside them (RowRedaction+Stacked.swift).
+        add(stack(&lines, boxes: boxes, keyed: &keyed, names: names).counts, to: &after)
         return (report, after, plain)
     }
 
