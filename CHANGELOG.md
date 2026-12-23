@@ -15,7 +15,7 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Fixed
 
-- Claude Code plugin 0.3.3: the status line script gives cheapshot 2 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
+- Claude Code plugin 0.3.3: the status line script gives cheapshot 5 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
 
 ## 0.7.3 (2026-12-22)
 

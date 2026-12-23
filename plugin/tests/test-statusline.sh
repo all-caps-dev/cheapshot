@@ -33,14 +33,14 @@ rm -rf "$nobin"
 out=$(printf '{}' | PATH="$fake:$PATH" FAKE_EXIT=1 sh "$script" 2>/dev/null); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] && pass "binary failure prints nothing" || fail "binary failure prints nothing"
 
-# A stuck binary is stopped by the script's 2 s limit: nothing printed, on either stream, and no
+# A stuck binary is stopped by the script's 5 s limit: nothing printed, on either stream, and no
 # process left. The stand-in would run for 20 s.
 slow=$(mktemp -d)
 printf '#!/bin/sh\necho $$ > "%s/pid"\nexec sleep 20\n' "$slow" > "$slow/cheapshot"; chmod +x "$slow/cheapshot"
 t0=$(date +%s)
 out=$(printf '{}' | PATH="$slow:$PATH" sh "$script" 2>&1); code=$?
 el=$(($(date +%s) - t0))
-[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -le 4 ] && pass "stuck binary prints nothing, in ${el}s" || fail "stuck binary (code=$code after ${el}s out='$out')"
+[ "$code" = 0 ] && [ -z "$out" ] && [ "$el" -le 9 ] && pass "stuck binary prints nothing, in ${el}s" || fail "stuck binary (code=$code after ${el}s out='$out')"
 pid=$(cat "$slow/pid" 2>/dev/null)
 if [ -z "$pid" ]; then fail "stuck binary: it never ran"
 elif kill -0 "$pid" 2>/dev/null; then fail "stuck binary: still running"; kill "$pid"
