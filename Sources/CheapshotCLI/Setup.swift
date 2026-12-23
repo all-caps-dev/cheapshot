@@ -64,7 +64,12 @@ enum Setup {
         let claude = { (arguments: [String]) in tools.claude(path, arguments) }
         try checkVersion(claude(["--version"]).out)
 
-        let known = try list(claude, ["plugin", "marketplace", "list", "--json"]).contains { $0["name"] as? String == marketplace }
+        let row = try list(claude, ["plugin", "marketplace", "list", "--json"]).first { $0["name"] as? String == marketplace }
+        let known = row != nil
+        // Another repository under the same name would install someone else's plugins.
+        if let repo = row?["repo"] as? String, repo.lowercased() != source.lowercased() {
+            throw NotYet(why: "Claude Code's \"\(marketplace)\" marketplace comes from \(repo), not \(source). Nothing was changed.\nRun `claude plugin marketplace remove \(marketplace)`, then `cheapshot setup` again.")
+        }
         let missing = try notInstalled(claude)
         var steps: [[String]] = []
         if !known { steps.append(["plugin", "marketplace", "add", source]) }
@@ -124,7 +129,7 @@ enum Setup {
             A line starting "cheapshot -" under your message means it works.
 
             Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, and any
-            project where you turned these plugins off.
+            project whose own settings turn off these plugins or all hooks.
             Redaction can miss things. Check what you share.
 
             """)
@@ -187,22 +192,33 @@ enum Setup {
     /// whoever set one did it on purpose.
     private static func checkSwitches(_ io: CLIIO) throws {
         let folder = io.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? io.home + "/.claude"
-        let file = folder + "/settings.json"
-        let settings = FileManager.default.contents(atPath: file)
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        if settings["disableAllHooks"] as? Bool == true {
-            throw NotYet(why: "\"disableAllHooks\" is true in \(file), which stops both plugins.\nRemove it, then run `cheapshot setup` again.")
+        // This account's settings, then a company's, which win.
+        var env: [String: Any] = [:], homeFile = ""
+        for file in [folder + "/settings.json", "/Library/Application Support/ClaudeCode/managed-settings.json"] {
+            let settings = FileManager.default.contents(atPath: file)
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if settings["disableAllHooks"] as? Bool == true {
+                throw NotYet(why: "\"disableAllHooks\" is true in \(file), which stops both plugins.\nRemove it, then run `cheapshot setup` again.")
+            }
+            let own = settings["env"] as? [String: Any] ?? [:]
+            if own["CHEAPSHOT_HOME"] != nil { homeFile = file }
+            env.merge(own) { $1 }
         }
-        let inSettings = (settings["env"] as? [String: Any])?["CHEAPSHOT_PASSTHROUGH"].map { "\($0)" }
+        let inSettings = env["CHEAPSHOT_PASSTHROUGH"].map { "\($0)" }
         if inSettings == "1" || io.environment["CHEAPSHOT_PASSTHROUGH"] == "1" {
             throw NotYet(why: "CHEAPSHOT_PASSTHROUGH=1 is set, which lets original images through.\nUnset it, then run `cheapshot setup` again.")
         }
-        // Claude's reads use the CHEAPSHOT_HOME in its settings, which may not be this shell's. Check both.
+        // Claude's reads use the CHEAPSHOT_HOME in its settings. With none there, the terminal passes on
+        // this shell's and the desktop app, started from the Dock, uses the default folder. Check each.
         let shellHome = io.environment["CHEAPSHOT_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        let claudeHome = env["CHEAPSHOT_HOME"] as? String
         var environments = [(io.environment, "Run `cheapshot redaction on`" + (shellHome.map { " with CHEAPSHOT_HOME set to \($0)" } ?? ""))]
-        if let home = (settings["env"] as? [String: Any])?["CHEAPSHOT_HOME"] as? String, home != io.environment["CHEAPSHOT_HOME"] {
+        if let home = claudeHome, home != shellHome {
             environments.append((io.environment.merging(["CHEAPSHOT_HOME": home]) { $1 },
-                                 "Run `cheapshot redaction on` with CHEAPSHOT_HOME set to \(home), as in \(file)"))
+                                 "Run `cheapshot redaction on` with CHEAPSHOT_HOME set to \(home), as in \(homeFile)"))
+        } else if claudeHome == nil, shellHome != nil {
+            environments.append((io.environment.filter { $0.key != "CHEAPSHOT_HOME" },
+                                 "Run `env -u CHEAPSHOT_HOME cheapshot redaction on`, for the desktop app"))
         }
         for (environment, fix) in environments {
             switch RedactionSwitch.state(environment: environment, home: io.home) {

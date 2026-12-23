@@ -9,6 +9,8 @@ final class SetupTests: XCTestCase {
     /// A stand-in for the `claude` command with an empty account.
     final class FakeClaude {
         var marketplaces: [String] = [], installed: [String] = []
+        /// Where the marketplace comes from.
+        var repo = "all-caps-dev/cheapshot"
         /// Every command that changes something, in order.
         var changes: [String] = []
         /// A plugin whose install says it worked but does not stick.
@@ -21,7 +23,7 @@ final class SetupTests: XCTestCase {
             switch line {
             case "--version": return (0, "2.1.357 (Claude Code)\n", "")
             case "plugin marketplace list --json":
-                return (0, "[" + marketplaces.map { #"{"name":"\#($0)"}"# }.joined(separator: ",") + "]", "")
+                return (0, "[" + marketplaces.map { #"{"name":"\#($0)","source":"github","repo":"\#(repo)"}"# }.joined(separator: ",") + "]", "")
             case "plugin list --json":
                 return (0, "[" + installed.map { #"{"id":"\#($0)","version":"\#(version)","scope":"user","enabled":true}"# }.joined(separator: ",") + "]", "")
             default: changes.append(line)
@@ -81,6 +83,17 @@ final class SetupTests: XCTestCase {
         XCTAssertFalse(result.out.contains("\nProtected: "), result.out)
     }
 
+    /// A marketplace with our name from another repository: nothing may be installed from it.
+    func testAnotherRepositoryUnderOurNameIsRefused() throws {
+        let claude = FakeClaude()
+        claude.marketplaces = ["all-caps-dev"]
+        claude.repo = "someone-else/cheapshot"
+        let result = try setup(claude)
+        XCTAssertEqual(result.code, 1)
+        XCTAssertTrue(result.err.contains("comes from someone-else/cheapshot"), result.err)
+        XCTAssertEqual(claude.changes, [])
+    }
+
     /// Both plugins are in and on, but this cheapshot-paste sends the original image on `#pixels`.
     func testAnOldPastePluginIsNotProtected() throws {
         let old = FakeClaude()
@@ -126,5 +139,11 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(elsewhere.code, 1)
         XCTAssertTrue(elsewhere.err.contains("/other, as in "), elsewhere.err)
         XCTAssertFalse(elsewhere.out.contains("\nProtected"), elsewhere.out)
+
+        // Off only in the default folder, which the desktop app reads: it does not get this shell's home.
+        let desktop = try setup(FakeClaude()) { _, home in _ = try RedactionSwitch.turnOff(environment: [:], home: home) }
+        XCTAssertEqual(desktop.code, 1)
+        XCTAssertTrue(desktop.err.contains("env -u CHEAPSHOT_HOME cheapshot redaction on"), desktop.err)
+        XCTAssertFalse(desktop.out.contains("\nProtected"), desktop.out)
     }
 }
