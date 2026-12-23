@@ -8,6 +8,7 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/cheapshot-read.sh",
             "timeout": 120,
+            "statusMessage": "cheapshot: checking the file (the first image after an install can take about 30 seconds)",
             "onFailure": "block"
           }
         ]

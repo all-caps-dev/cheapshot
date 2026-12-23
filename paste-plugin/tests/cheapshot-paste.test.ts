@@ -22,7 +22,7 @@ import {
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
   resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, OFF_FIRST_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
-  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_PNG_B64, WARM_UP_TIMEOUT_MS,
+  shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_TIMEOUT_MS, FIRST_WAIT_MS, GETTING_READY,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
 import { register } from '../hooks/register'
@@ -103,6 +103,8 @@ type HostOpts = {
   unlock?: { at: string; stat?: string }
   /** realpath answers that differ from the path itself (a symlinked folder on the way). */
   realpath?: Record<string, string>
+  /** The one-time setup: absent, the fake host cannot tell, so a paste skips the check. */
+  setup?: { ready: boolean }
   /** `cheapshot prompt-pixels`: 'fail' exits 1, 'off' is redaction switched off; absent, every image named on stdin is masked. */
   pixels?: 'fail' | 'off'
 }
@@ -148,6 +150,15 @@ function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {})
       return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '', ...(host.pixels === 'off' ? { redaction_switch: 'off' } : {}) }))
     }
     const last = String(argv.at(-1))
+    if (host.setup) {
+      if (cmd === '/usr/bin/stat' && last === BIN) return ok('123-456\n')
+      if (cmd === '/usr/bin/sw_vers') return ok('27D50\n')
+      if (last.endsWith('/cheapshot-paste-ready.123-456-27D50')) {
+        if (cmd === '/bin/test') return ok('', host.setup.ready ? 0 : 1)
+        host.setup.ready = true
+        return ok()
+      }
+    }
     if (cmd === BIN && argv[1] === 'mask') {
       return ok(`masked: ${maskedOf(last)}\nboxes: 1 (1 redacted, 0 low-confidence)\ncheapshot: allowed the masked copy for 5 minutes; Read the path above.\n`)
     }
@@ -233,7 +244,7 @@ describe('engine', () => {
     expect(r.text).toBe('why does this fail?')
     expect(seen.entered).toHaveLength(1)
     // The only process runs are the prompt-time warm-up's: the prompt itself is never read.
-    expect(seen.runs.filter(a => a.includes('--json') && !String(a.at(-1)).endsWith('/warm-up.png'))).toHaveLength(0)
+    expect(seen.runs.filter(a => a.includes('--json'))).toHaveLength(0)
   })
 
   test('a slash command with no attachment passes unchanged', async ($, on) => {
@@ -242,7 +253,7 @@ describe('engine', () => {
     expect(seen.entered).toHaveLength(1)
     expect(seen.entered[0]?.text).toBe('/review the diff')
     // Only the prompt-time warm-up may run: the prompt itself is never read.
-    expect(seen.runs.filter(a => a.includes('--json') && !String(a.at(-1)).endsWith('/warm-up.png'))).toHaveLength(0)
+    expect(seen.runs.filter(a => a.includes('--json'))).toHaveLength(0)
   })
 
   test('a slash command with a pasted image: held back, nothing enters, no resubmit', async ($, on) => {
@@ -943,24 +954,18 @@ describe('core', () => {
   })
 
 
-  test('warm-up: one cheapshot run on a blank 0600 temp image, kept out of the ledger, cleaned up', async () => {
+  test('warm-up: one `cheapshot warm`, cleaned up', async () => {
     const h = harness(() => ok('{"results":[{"text":""}]}'))
     let timeout: number | undefined
-    const stdins: (string | undefined)[] = []
     const run = h.deps.run
     h.deps.run = async (argv, init) => {
       if (argv[0] === LOCKF) timeout = init?.timeoutMs
-      if (argv[0] === '/usr/bin/base64') stdins.push(init?.stdin)
       return run(argv, init)
     }
     expect(await warmUp(h.deps)).toBe('warm')
-    expect(h.runs.find(a => a[0] === BIN)).toEqual([BIN, '--json', '--no-ledger', `${TMP}/warm-up.png`])
+    expect(h.runs.find(a => a[0] === BIN)).toEqual([BIN, 'warm'])
     // -t 0: the warm-up never queues behind another cheapshot run.
     expect(h.runs.find(a => a[0] === LOCKF)?.slice(0, 6)).toEqual([LOCKF, '-k', '-s', '-t', '0', LOCK])
-    expect(h.runs.find(a => a[0] === '/usr/bin/install')).toEqual([
-      '/usr/bin/install', '-m', '600', '/dev/null', `${TMP}/warm-up.png`,
-    ])
-    expect(stdins).toEqual([WARM_UP_PNG_B64])
     expect(timeout).toBe(WARM_UP_TIMEOUT_MS)
     expect(h.runs.at(-1)).toEqual(['/bin/rm', '-rf', '--', TMP])
   })
@@ -1079,6 +1084,37 @@ describe('cutoff', () => {
     // No local save directory: only the working folder, which the background run removes.
     expect(h.runs.filter(a => a[0] === '/usr/bin/mktemp')).toEqual([['/usr/bin/mktemp', '-d', '-t', 'cheapshot-paste']])
     expect(r.drop).toContain('1 image still warming up (cold start), NOT sent; resend it in about 30 s')
+  })
+
+  test('first paste after an install: says so, runs `cheapshot warm` with the long wait, then sends the text; once', async () => {
+    const h = harness(argv => (argv[1] === 'warm' ? ok() : ok(cheapshotJson(filesOf(argv)))), { text: 'ok' }, { setup: { ready: false } })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.filter(a => a[0] === BIN).map(a => a[1])).toEqual(['warm', '--json'])
+    expect(h.runs.filter(a => a[0] === PERL).map(a => a[8])).toEqual([String(FIRST_WAIT_MS), String(CUTOFF_MS)])
+    expect(h.status).toEqual([readingStatus(1), GETTING_READY, readingStatus(1), undefined])
+    expect(h.toasts[0]).toBe(GETTING_READY)
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.runs.filter(a => a[0] === BIN && a[1] === 'warm')).toHaveLength(1)
+  })
+
+  test('first paste: a warm-up that fails at once (exit 3) is tried once more, then the read runs', async () => {
+    let warms = 0
+    const h = harness(argv => (argv[1] === 'warm' ? { ...ok(), exitCode: ++warms === 1 ? 3 : 0 } : ok(cheapshotJson(filesOf(argv)))), { text: 'ok' }, { setup: { ready: false } })
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('cheapshot read 1 image as text')
+    expect(h.runs.filter(a => a[0] === BIN).map(a => a[1])).toEqual(['warm', 'warm', '--json'])
+  })
+
+  test('first paste, setup outlasts the wait: not sent, no pixels, the model is told the user resends', async () => {
+    const h = harness(() => STILL_RUNNING, { text: 'ok' }, { setup: { ready: false } })
+    const b = bottom()
+    const r = await createHandler(h.deps)(submitted({ text: 'hm', attachments: [IMAGE] }), b.next)
+    await Promise.resolve()
+    expect(b.entered).toHaveLength(0)
+    expect(h.submits[0]?.text).toBe('hm\n\n' + pendingNotice('Image #1'))
+    expect(r.drop).toContain('NOT sent')
+    expect(h.runs.some(a => a[0] === '/bin/rm')).toBe(false) // the warm-up's background run owns the folder
   })
 
   test('sdk host (T3): two images but one attachment line: the counts differ, so held, nothing read', async () => {
@@ -2670,17 +2706,6 @@ describe('review fixes', () => {
     }
   })
 
-  test('the warm-up PNG carries only IHDR, IDAT and IEND', () => {
-    const bytes = Uint8Array.from(atob(WARM_UP_PNG_B64), c => c.charCodeAt(0))
-    const types: string[] = []
-    for (let p = 8; p < bytes.length;) {
-      const len = (bytes[p]! << 24) | (bytes[p + 1]! << 16) | (bytes[p + 2]! << 8) | bytes[p + 3]!
-      types.push(String.fromCharCode(...bytes.slice(p + 4, p + 8)))
-      p += 12 + len
-    }
-    expect(types).toEqual(['IHDR', 'IDAT', 'IEND'])
-    expect(imageSize(decodeHead(WARM_UP_PNG_B64))).toEqual({ width: 64, height: 32 })
-  })
 })
 
 // ---------- Second review round: one test per item ----------

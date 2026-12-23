@@ -17,6 +17,11 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Fixed
 
+- The first image after an install or a macOS update gets read (Claude Code plugin 0.3.5, cheapshot-paste 0.1.5; the binary is unchanged). macOS prepares its text reader once for each new program, about 30 s, longer than the 25 s a read gets, so the first image was refused.
+  - The Read hook now runs `cheapshot warm` first when it has not finished for this binary and macOS build, waits up to 65 s for it, then reads the image. If that warm-up fails, later reads do not wait for it again. PDFs keep their usual limits. The spinner says the first image can take about 30 seconds.
+  - A first paste waits for `cheapshot warm` too, up to 75 s, and says it is getting ready. Before, it stopped after 5 s and asked for the image again.
+  - cheapshot-paste's own warm-up runs `cheapshot warm`, which has 60 s, in place of a blank-image read that stopped at 25 s.
+  - A setup that takes longer still is refused with a message that says to ask again in a minute. No picture is sent, and the 25 s read limit has not changed.
 - Claude Code plugin 0.3.3: the status line script gives cheapshot 5 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
 
 ### Added

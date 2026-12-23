@@ -1,6 +1,6 @@
 {
   "name": "cheapshot-paste",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Pasted images reach the model as cheapshot's on-device OCR text (secrets redacted) instead of pixels. Type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
   "author": {
     "name": "ALL CAPS RESEARCH & DESIGN LLC"
