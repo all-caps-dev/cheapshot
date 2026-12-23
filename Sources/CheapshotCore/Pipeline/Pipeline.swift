@@ -1,8 +1,7 @@
 // Swift. The read pipeline: image, PDF or text in; redacted text, redaction counts, token counts
 // and ledger lines out. The CLI and the native app both call this, so the same input and the
 // same rules give the same answer in both (native app plan, step 2: moved here unchanged from
-// Sources/CheapshotCLI/Runner.swift at 1c0876a, v0.6.0; PipelineParityTests in the CLI tests prove the
-// CLI's output did not change).
+// Sources/CheapshotCLI/Runner.swift at 1c0876a, v0.6.0).
 //
 // Nothing here prints, exits or decides an output format. Callers do that: the CLI turns these
 // results into its text or --json output, the app into a window.
