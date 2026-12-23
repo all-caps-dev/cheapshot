@@ -69,6 +69,10 @@ for h in '## Install' '## Use' '## Redaction' '## More ways to use it' '## Licen
   expect fail "missing section $h" "README lacks section $h"
 done
 
+# The Claude Code setup must stay above the savings: moving the quickstart to the end fails.
+awk '/^## /{ q = /^## Install Quickstart/ } q { held = held $0 "\n"; next } { print } END { printf "%s", held }' "$src" > "$work/README.md"
+expect fail "quickstart below the savings" "setup must come before the savings"
+
 # The brew install line is required.
 grep -v 'brew install all-caps-dev/tap/cheapshot' "$src" > "$work/README.md"
 expect fail "missing brew line" "lacks the brew line"
