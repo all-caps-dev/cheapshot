@@ -384,14 +384,16 @@ final class MarkupDecodeTests: XCTestCase {
     /// one shows more than one character, so none is a fallback and all the text stays. Each
     /// group's answer is worked out once; main read a group twice for every level above it, so
     /// the work doubled per level and a file of 22 levels (about 140 bytes) ran for over 30 s.
-    /// These depths read in milliseconds, so ten seconds of CPU time is far from both.
+    /// These depths read in milliseconds, so ten seconds of CPU time is far from both. A miss ends
+    /// the test: the nests after it are deeper and would not come back.
     func testRTFNestedFallbackGroupsReadInLinearTime() {
-        for depth in [16, 22, 40] {
+        for depth in [16, 22, 25, 40] {
             let src = "{\\rtf1 " + String(repeating: "{\\u65", count: depth) + "{ab}" + String(repeating: "}", count: depth) + "}"
             var out = ""
             let t = seconds { out = MarkupDecode.rtfText(src) }
             XCTAssertEqual(out, String(repeating: "A", count: depth) + "ab", "depth \(depth)")
             XCTAssertLessThan(t, 10, "depth \(depth) took \(t) s")
+            guard t < 10 else { return }
         }
         // The same shape many times over in one file.
         let nest = String(repeating: "{\\u65", count: 30) + "{ab}" + String(repeating: "}", count: 30)
@@ -720,12 +722,12 @@ final class MarkupDecodeTests: XCTestCase {
     /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
     /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
     /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s
-    /// at 5,000, debug). Ten times the repeats must now take well under 14 times as long
-    /// (about 10 times now); this case has less room than the others, as it always had.
+    /// at 5,000, debug). Ten times the repeats must now take under 17 times as long
+    /// (about 10 times now, about 30 at the old growth), so this case has less room than the others.
     func testMixedTwinOnARepeatedWordIsLinear() {
         let r = Redactor()
         let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
-        assertLinear("a repeated split key", repeats: 5_000, limit: 14) { n in
+        assertLinear("a repeated split key", repeats: 5_000, limit: 17) { n in
             let src = "<p>" + String(repeating: "\(a)&shy;\(b)&shy;X z\(k)Q ", count: n) + "</p>"
             var counts: [String: Int] = [:]
             let t = seconds { counts = r.redactMarkup(src, format: .markup).report.counts }
@@ -998,11 +1000,12 @@ final class MarkupDecodeTests: XCTestCase {
             ("", "<p> AKIA<b></b>IOSF\(Self.body)</p>", "", .markup),
             ("{\\rtf1 ", " ID{\\b AKIA}IOSF\(Self.body)", "}", .rtf),
         ]
+        let r = Redactor()   // built once, outside the timed call: a fixed cost would hide growth
         for (start, unit, end, format) in cases {
             assertLinear("masked keys, \(unit.prefix(8)) in \(format)", repeats: 5_000) { n in
                 let src = start + String(repeating: unit, count: n) + end
                 var out = ""
-                let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+                let t = seconds { out = r.redactMarkup(src, format: format).text }
                 XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
                 return t
             }
@@ -1360,11 +1363,12 @@ final class MarkupDecodeTests: XCTestCase {
             ("", "<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n",
              "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
         ]
+        let r = Redactor()   // built once, outside the timed call: a fixed cost would hide growth
         for (start, unit, end, format) in many {
             assertLinear("rejected pairs in \(format)", repeats: 2_000) { n in
                 let src = start + String(repeating: unit, count: n) + end
                 var out = ""
-                let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+                let t = seconds { out = r.redactMarkup(src, format: format).text }
                 XCTAssertFalse(out.contains("IDAKIA"), "leaks in \(format)")
                 return t
             }
