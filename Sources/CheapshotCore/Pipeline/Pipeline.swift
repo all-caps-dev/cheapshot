@@ -68,7 +68,7 @@ public enum Pipeline {
     /// hook and the MCP server keep stderr to themselves. Every caller that hands text or pixels
     /// to a model refuses on this error (both hooks deny on a line that starts
     /// `cheapshot: rules file` or `cheapshot: cannot read rules file`, the proxies and the paste
-    /// plugin hold the request back, the MCP server returns the error), so the failure is a
+    /// plugin hold the request back, the MCP server fails the call), so the failure is a
     /// refusal that says what to fix, not a pass. A run that does not redact (`--raw`) never
     /// gets here. An unknown `presetOverride` throws either way.
     public static func ruleSelection(rules: RulesSource?, presetOverride: String? = nil,

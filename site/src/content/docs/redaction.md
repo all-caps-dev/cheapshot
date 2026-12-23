@@ -338,7 +338,8 @@ names. One that cannot be read or parsed, or that has one invalid custom rule (a
 bad regex, a duplicate or badly formed name) or an unsupported version, exits 2
 as well, and the error names the file and the reason, for example
 `cheapshot: rules file /Users/me/Library/Application Support/cheapshot/rules.json: rule MY_TOKEN: invalid pattern sk-(`.
-The hooks deny the read on that error and the MCP server fails the call, so
+The hooks deny the read on that error and the MCP server fails the call (it
+tells the agent only that a rules file is broken, not the error's text), so
 nothing is read without your custom rules: fix the file, or move it away to run
 the built-in rules alone. Earlier versions skipped such a file with a stderr
 warning and ran the built-in rules alone, which dropped every custom rule where
