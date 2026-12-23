@@ -37,7 +37,7 @@
     <text class="blue h1" x="78" y="291">until compaction.</text>
     <rect class="tint" y="770" width="1600" height="130"/>
     <path class="line s-blue" stroke-width="6" transform="translate(80 808)" d="M44 13A22 22 0 1 0 48 37 M44 0V16H28"/>
-    <text class="ink note" x="166" y="849">Tokens read, not dollars. Cached reads can cost less.</text>
+    <text class="ink note" style="letter-spacing:0" x="166" y="849">Tokens read, not dollars. Cached reads can cost less.</text>
   </g>
   <!-- /frame -->
   <!-- x = 248 + (turn - 1) * 862 / 29    y = 679 - tokens * 279 / 272160 -->
