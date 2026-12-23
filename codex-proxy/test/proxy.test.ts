@@ -100,6 +100,21 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
   assert.equal(readFileSync(p.argsLog, 'utf8'), `--json --session codex-proxy -- ${p.image}\n`)
 })
 
+test('with redaction switched off the text goes on and every line says so; any other unredacted read is refused', async t => {
+  const input = (image: string) => ({ threadId: 'thr_1', input: [{ type: 'localImage', path: image }] })
+  const off = start(['app-server'], { FAKE_CHEAPSHOT_REDACTED: '"redacted":false,"redaction_switch":"off"' })
+  t.after(off.stop)
+  await off.request(2, 'turn/start', input(off.image))
+  const sent = off.engineLines().find(m => m.method === 'turn/start')
+  assert.match(sent.params.input[0].text, /^\[image 1, .*OCR text, NOT redacted: the user turned redaction off\]\n/)
+  assert.equal(off.notifications[0]!.params.run.entries[0].text, 'cheapshot -99% (1500→12 tok), redaction is OFF')
+  assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
+
+  const raw = start(['app-server'], { FAKE_CHEAPSHOT_REDACTED: '"redacted":false' })
+  t.after(raw.stop)
+  assert.match((await raw.request(2, 'turn/start', input(raw.image))).error.message, /did not say it redacted/)
+})
+
 test('when OCR fails the whole turn is rejected and nothing is forwarded', async t => {
   const p = start(['app-server'], { FAKE_CHEAPSHOT_EXIT: '1' })
   t.after(p.stop)
