@@ -350,7 +350,11 @@ final class RunnerTests: XCTestCase {
     func testJSONPayloadSaysWhetherItWasRedacted() async throws {
         func payload(_ args: [String]) async throws -> [String: Any] {
             let r = await run(args, stdin: "ryan@example.com")
-            return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], "\(args): \(r.out) \(r.err)")
+            let p = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], "\(args): \(r.out) \(r.err)")
+            // `as? Bool` also accepts 0 and 1; only a CFBoolean is a JSON true or false (CHE-879).
+            let flag = try XCTUnwrap(p["redacted"], "no redacted flag for \(args)")
+            XCTAssertEqual(CFGetTypeID(flag as CFTypeRef), CFBooleanGetTypeID(), "redacted is not a Boolean for \(args): \(flag)")
+            return p
         }
         func text(_ p: [String: Any]) -> String? { (p["results"] as? [[String: Any]])?.first?["text"] as? String }
 

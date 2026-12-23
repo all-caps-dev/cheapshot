@@ -15,8 +15,8 @@ import { forgetRejectedFlags } from "../src/run.js";
 beforeEach(() => forgetRejectedFlags());
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// dist/test/server.test.js -> ../../test/fake-bin holds the fake binary (tests run from dist/).
-const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin");
+// The plugin tests' fake binary, from mcp/dist/test/server.test.js (tests run from dist/).
+const fakeBin = path.resolve(here, "..", "..", "..", "plugin", "tests", "fake-bin");
 
 type ToolResult = { content: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
