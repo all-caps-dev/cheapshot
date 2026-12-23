@@ -4,6 +4,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ## Unreleased
 
+### Added
+
+- `cheapshot setup` connects cheapshot to Claude Code and the Claude desktop app's Code tab, which `brew install` alone does not do. It shows the `claude plugin` commands it will run, asks once, runs only what is missing, checks the text reader, reads the result back, and says "Protected" or "Not protected yet" with the reason. A second run changes nothing. `--yes` skips the question. It needs the `claude` command, 2.1.346 or later. The Homebrew formula now points to it after an install.
+
 ### Changed
 
 - Claude Code plugin 0.3.2: the Read hook fails closed in more cases. It is a hook change only: the 0.7.3 binary is unchanged, so update the plugin (`claude plugin update cheapshot@all-caps-dev`) and start a new session.

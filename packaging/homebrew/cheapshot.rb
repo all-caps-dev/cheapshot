@@ -12,6 +12,15 @@ class Cheapshot < Formula
     bin.install "cheapshot"
   end
 
+  def caveats
+    <<~EOS
+      Homebrew alone protects nothing: until cheapshot is connected to Claude Code,
+      a pasted screenshot still goes to Claude as a picture. To connect it, or to
+      check that it is connected, run:
+        cheapshot setup
+    EOS
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/cheapshot --version")
   end

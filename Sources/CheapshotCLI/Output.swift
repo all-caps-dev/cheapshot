@@ -13,6 +13,9 @@ public enum Output {
         cheapshot \(cheapshotVersion) - on-device screenshot OCR for AI agents
 
         USAGE
+          cheapshot setup [--yes]          connect cheapshot to Claude Code and the desktop app's Code
+                                           tab: adds the marketplace and both plugins, then checks.
+                                           Shows what it will run and asks first (--yes does not ask)
           cheapshot <file.png|file.pdf> [more ...]
           cheapshot [options] -- <file> ...  everything after -- is a file, even one starting with -
           cheapshot --newest [dir] [n]     a bare number is a count, not a dir (the MCP tool needs an absolute dir)

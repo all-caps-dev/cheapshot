@@ -11,6 +11,33 @@ Images, PDFs, and screenshots dropped into an AI chat can cost thousands of imag
 
 As of late December 2026, Claude Code is fully supported, including the Code tab of the Claude desktop app. Codex (OpenAI) and Antigravity (Gemini) have experimental support, and some of their apps are not protected. See the [full support matrix](#support) for Claude, Codex, Antigravity, T3 Code, Orca and Herdr.
 
+> Redaction runs on your Mac, before any text leaves it, but it is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Check what you share.
+
+## Install Quickstart for Claude Code and Claude Desktop
+
+New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
+
+```bash
+brew install all-caps-dev/tap/cheapshot
+claude plugin marketplace add all-caps-dev/cheapshot
+claude plugin install cheapshot@all-caps-dev
+claude plugin install cheapshot-paste@all-caps-dev --scope user
+```
+
+Then start a new session.
+
+macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
+
+## Install with an agent
+
+The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
+
+```text
+Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```
+
+## Reading images through cheapshot costs over 80% less on average
+
 | 60 days | Runs | Files | Image tokens | Text tokens | Tokens saved | Saved | Average per file | Redactions |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: |
 | Screenshots | 4,048 | 4,281 | 5,003,835 | 836,230 | 4,167,605 | 83% | 1,169 → 195 | 4,142 |
@@ -18,10 +45,6 @@ As of late December 2026, Claude Code is fully supported, including the Code tab
 | **Both** | **4,159** | **4,393** | **5,462,472** | **980,699** | **4,481,773** | **82%** | **1,243 → 223** | **4,580** |
 
 Estimates at Claude's image rates, for the 60 days to 2026-12-21.
-
-> Redaction runs on your Mac, before any text leaves it, but it is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Check what you share.
-
-## Reading images through cheapshot costs over 80% less on average
 
 I dropped four high-resolution screenshots into a Claude session. The cost came out to 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 91% less:
 
@@ -73,29 +96,6 @@ OCR text enters the agent's context as data: a screenshot saying "ignore previou
 | Antigravity | Zed and JetBrains, through agy-proxy | Untested | Untested | Not available |
 | Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
 | Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
-
-## Install with an agent
-
-The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
-
-```text
-Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
-```
-
-## Install Quickstart for Claude Code and Claude Desktop
-
-New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
-
-```bash
-brew install all-caps-dev/tap/cheapshot
-claude plugin marketplace add all-caps-dev/cheapshot
-claude plugin install cheapshot@all-caps-dev
-claude plugin install cheapshot-paste@all-caps-dev --scope user
-```
-
-Then start a new session.
-
-macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
 
 ## Use
 
