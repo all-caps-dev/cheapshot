@@ -663,6 +663,10 @@ running, waits up to 65 s for it, and then gives an image its usual 30 s. That i
 30 seconds)`. If the setup needs longer still, the Read is denied and the
 message says to ask again in a minute.
 
+If the warm-up the hook started fails, the hook leaves `tried.<id>` and later Reads
+do not wait for it again, until a later warm-up ends well. A PDF never waits this
+way: its first read keeps the usual limits.
+
 A pasted image waits the same way (cheapshot-paste 0.1.5 or later), with
 `cheapshot: getting ready on this Mac, about 30 seconds` under the prompt in the
 terminal. The desktop app and T3 Code show nothing until the text is ready.

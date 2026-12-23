@@ -52,7 +52,8 @@
 #   macOS update, about 25 to 32 s, longer than a read gets. Without that file the Read hook runs this
 #   script itself (argument "first") and waits for it, so the first image after an install or
 #   a macOS update gets read. An upgrade changes the name too; its warm-up is short when macOS has
-#   kept the models. "first" shares the throttle and both switches.
+#   kept the models. "first" shares the throttle and both switches. A "first" that fails leaves
+#   "tried.<same name>", so later Reads do not wait for it again; the next good warm-up removes it.
 # - CHEAPSHOT_NO_WARM=1 turns the warm-up off, and so does CHEAPSHOT_PASSTHROUGH=1 (the Read hook
 #   steps aside then, so nothing would use a warm Vision). No cheapshot on PATH also means no
 #   warm-up. On a prompt either switch makes the hook do nothing at all.
@@ -181,7 +182,10 @@ esac
       *) cheapshot --json --no-ledger "$2" && ready=1 || rm -f "$1/warm.stamp" ;;
     esac
     # Before warm.pid goes, so a Read waiting on that pid finds the ready file.
-    [ "$ready" = 1 ] && [ -n "$6" ] && { rm -f "$1"/ready.*; : > "$1/$6"; }
+    if [ -n "$6" ]; then
+      if [ "$ready" = 1 ]; then rm -f "$1"/ready.* "$1"/tried.*; : > "$1/$6"
+      elif [ "$7" = first ]; then : > "$1/tried.${6#ready.}"; fi
+    fi
     [ "$(cat "$1/warm.pid" 2>/dev/null)" = "$$ $3" ] && rm -f "$1/warm.pid"
-  ' sh "$dir" "$png" "$now" "$retry_under" "$retry_pause" "$(ready_name)" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+  ' sh "$dir" "$png" "$now" "$retry_under" "$retry_pause" "$(ready_name)" "${1:-}" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
 exit 0

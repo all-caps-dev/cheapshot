@@ -1350,7 +1350,7 @@ export function createHandler(deps: Deps) {
    * `cheapshot warm` under the lock, wait for it, and say so. A warm-up already running holds the
    * lock, so this waits for it too. Past the wait it throws Pending, like a cut-off read, and the
    * warm-up goes on in the background. A quick exit 3 (a cold start often fails once, then passes)
-   * is tried once more inside the same wait, as the cheapshot plugin's warm-up does. One that
+   * is tried once more at once, inside the same wait. One that
    * fails is not marked, and the read goes ahead on its usual limits.
    */
   async function getReady(bin: string, dir: string, n: number): Promise<void> {

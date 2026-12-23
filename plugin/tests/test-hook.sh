@@ -2899,7 +2899,9 @@ mkdir "$ROOT/cold-bin"
 cat > "$ROOT/cold-bin/cheapshot" <<EOF
 #!/bin/sh
 if [ "\${1:-}" = warm ]; then
-  echo warm >> "\$FAKE_LOG"; sleep "\$WARM_S"; : > "\$TMPDIR/compiled"; exit 0
+  echo warm >> "\$FAKE_LOG"; sleep "\$WARM_S"
+  [ "\${WARM_RC:-0}" = 0 ] || exit "\$WARM_RC"
+  : > "\$TMPDIR/compiled"; exit 0
 fi
 [ -f "\$TMPDIR/compiled" ] && [ "\${READ_HANGS:-0}" = 0 ] || sleep 60
 exec "$fake/cheapshot" "\$@"
@@ -2934,6 +2936,20 @@ fresh
 export READ_HANGS=1; first_hook 1 3; unset READ_HANGS
 denied "first read: slow read after the setup"
 case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: a slow read is called setup";; *"cheapshot allow"*) pass "first read: a slow read gets the ordinary message";; *) fail "first read: slow read message: $o";; esac
+# A warm-up that fails is waited for once. The next read starts none and gets the ordinary message.
+fresh
+export WARM_RC=3; first_hook 1 3
+denied "first read: the setup failed"
+n=$(grep -cx warm "$FAKE_LOG"); first_hook 1 3; unset WARM_RC
+denied "first read: after a failed setup"
+[ "$(grep -cx warm "$FAKE_LOG")" = "$n" ] && pass "first read: a failed setup is not run again (${el}s)" || fail "first read: a failed setup ran again"
+case "$(printf '%s' "$o" | jq -r .systemMessage)" in *"still getting ready"*) fail "first read: a failed setup is still called setup";; *"cheapshot allow"*) pass "first read: after a failed setup, the ordinary message";; *) fail "first read: failed setup message: $o";; esac
+# A PDF never waits for the setup: its time is for its pages.
+fresh
+: > "$TMPDIR/compiled"; t0=$(date +%s)
+input /tmp/shot.pdf | PATH="$ROOT/cold-bin:$PATH" WARM_S=7 CHEAPSHOT_NO_WARM=0 ${HOOK_SH:-sh} "$hook" >/dev/null 2>&1
+el=$(($(date +%s) - t0))
+[ "$el" -le 3 ] && ! grep -qx warm "$FAKE_LOG" && pass "first read: a PDF does not wait for the setup (${el}s)" || fail "first read: a PDF waited for the setup (${el}s)"
 # A FIFO at warm.stamp blocks the warm-up launcher. The hook must not hang on it: past Claude
 # Code's hook timeout an older version sends the file raw.
 fresh

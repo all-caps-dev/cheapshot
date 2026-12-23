@@ -92,8 +92,8 @@ warm_until=$((start + warm_wait))
 # signature, about 25 to 32 s (measured 2026-12-23, M4 Pro), so a read, which stops at 25 s, is
 # refused every time. When the warm-up hook's ready file is missing, this hook starts
 # the warm-up itself (its own 60 s budget, built-in image only) and waits for it up to 65 s from
-# the start; the read then gets its usual 30 s. 65 + 30 = 95 s stays under the PDF budget below and
-# the 120 s timeout in hooks.json. The binary's 25 s read limit does not change.
+# the start; the read then gets its usual 30 s. 65 + 30 = 95 s stays under the 120 s timeout in
+# hooks.json. Images only. The binary's 25 s read limit does not change.
 first_wait=$((budget * 2 + 5))
 first_read=0
 # A pid file older than this is stale, whatever pid it names (a crashed run, or the pid reused
@@ -1786,7 +1786,7 @@ ready_name() {
 }
 vision_ready() { [ -f "$warm_dir/$ready" ]; }
 # True when a first read ran out of time because the one-time setup is still going.
-setting_up() { [ "$first_read" = 1 ] && [ -z "$pdf_name" ] && [ -z "$tgt_pdf" ] && ! vision_ready; }
+setting_up() { [ "$first_read" = 1 ] && ! vision_ready; }
 # CHE-484: the model's pages value goes on the command line after --pages, and the binary reads
 # -h, --help or --version anywhere before "--", so pages "-h" ran help: the hook saw non-JSON and
 # failed() passed a PDF as pixels outside strict mode. pages must be N or N-M with N >= 1 and
@@ -1817,9 +1817,12 @@ if [ -n "$pages" ]; then
 fi
 
 # First read (`first_wait`, at the top): start the warm-up unless one is running, and wait for it.
-# With no ready file name, or with the warm-up switched off, the read goes ahead as before.
+# With no ready file name, with the warm-up switched off, or after a warm-up this hook started has
+# failed once ("tried.", cheapshot-warm.sh), the read goes ahead as before. So does every PDF: the
+# wait would come out of its 100 s, and a PDF that runs out of time asks to send the original.
 ready=$(ready_name)
-if [ -n "$ready" ] && [ "${CHEAPSHOT_NO_WARM:-0}" != 1 ] && ! vision_ready; then
+if [ -n "$ready" ] && [ "${CHEAPSHOT_NO_WARM:-0}" != 1 ] && [ -z "$pdf_name" ] && [ -z "$tgt_pdf" ] &&
+   ! vision_ready && [ ! -f "$warm_dir/tried.${ready#ready.}" ]; then
   warm_until=$((start + first_wait))
   # The launcher only forks, so it gets 5 s. Unbounded, a FIFO put at warm.stamp would hold it past
   # the 120 s hook timeout, which sends the file raw. The cut deadline lives only in the subshell.
@@ -1835,10 +1838,8 @@ fi
 while [ "$(date +%s)" -lt "$warm_until" ] && warm_running; do
   sleep 0.25 2>/dev/null || sleep 1
 done
-# Only a first read moves the deadline, and only an image's: a PDF's 100 s already covers both.
-if [ "$first_read" = 1 ] && [ -z "$pdf_name" ] && [ -z "$tgt_pdf" ]; then
-  deadline=$(($(date +%s) + budget))
-fi
+# Only a first read moves the deadline.
+[ "$first_read" = 1 ] && deadline=$(($(date +%s) + budget))
 
 if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
   # Cheap probe: one page, no ledger line, just to learn the page count.
