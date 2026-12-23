@@ -119,22 +119,26 @@ final class OCRConfusableTests: XCTestCase {
     }
 
     /// The rule is linear on a crafted long line: four times the input takes about four times as
-    /// long, where a quadratic scan would take about sixteen (the CookieChain bound of 8).
+    /// long, where a quadratic scan would take about sixteen (the CookieChain bound of 8). The two
+    /// sizes take turns, so a busy moment slows both, and each keeps its fastest of up to 200 tries.
+    /// After three tries a two-second cap applies, so a quadratic rule fails in minutes, not hours.
     func testLookAlikeRuleIsLinear() {
         let rule = Rule.builtin.filter { $0.name == "GITHUB_PAT" }[1]
         let regex = try! NSRegularExpression(pattern: rule.pattern, options: rule.options)
-        func fastest(_ s: String) -> Double {
-            var best = Double.infinity
-            for _ in 0..<3 {
-                let t0 = Date()
-                _ = regex.matches(in: s, range: NSRange(s.startIndex..., in: s))
-                best = min(best, Date().timeIntervalSince(t0))
-            }
-            return best
+        func time(_ s: String) -> Double {
+            let t0 = Date()
+            _ = regex.matches(in: s, range: NSRange(s.startIndex..., in: s))
+            return Date().timeIntervalSince(t0)
         }
         for unit in ["/chp", "+chp", "|chp", "=chp", "\u{0430}chp", "-chp", ".chp"] {
-            let small = fastest(String(repeating: unit, count: 1_000) + "_")
-            let large = fastest(String(repeating: unit, count: 4_000) + "_")
+            let shortLine = String(repeating: unit, count: 4_000) + "_"
+            let longLine = String(repeating: unit, count: 16_000) + "_"
+            var small = Double.infinity, large = Double.infinity
+            let start = Date()
+            for n in 0..<200 where n < 3 || Date().timeIntervalSince(start) < 2 {
+                small = min(small, time(shortLine))
+                large = min(large, time(longLine))
+            }
             XCTAssertLessThan(large / max(small, 1e-6), 8, "unit \(unit.debugDescription): 4x input time ratio")
         }
     }
