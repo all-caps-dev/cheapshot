@@ -347,7 +347,8 @@ ordinary approval hint.
 
 The plugin needs the `cheapshot` program. When it is not on `PATH`, because it
 was never installed or because Homebrew is upgrading it at that moment, every
-image and PDF Read is denied, in every mode.
+image and PDF Read is denied, in every mode, unless `CHEAPSHOT_PASSTHROUGH=1`
+is set.
 The system message gives the install command, `brew install
 all-caps-dev/tap/cheapshot`. Other files are read as usual. If you removed the
 program on purpose, turn the plugin off with
@@ -355,9 +356,10 @@ program on purpose, turn the plugin off with
 
 ### When the pixels go through
 
-The Read goes ahead with the pixels when any of these hold. Each one except a
-missing `jq` adds a zero-token `passthrough` line with its reason to
-the ledger, and `cheapshot --ledger` counts them:
+The Read goes ahead with the pixels when any of these hold. Each one adds
+a zero-token `passthrough` line with its reason to the ledger, and
+`cheapshot --ledger` counts them, except when `jq` or the `cheapshot` program is
+missing:
 
 - `CHEAPSHOT_PASSTHROUGH=1` is set in the environment.
 - `jq` is not on `PATH`, `cheapshot` is, and the file is a PDF. The hook steps aside with no
