@@ -155,7 +155,9 @@ updates. A model's answer alone cannot establish what the client uploaded.
   raster image extensions including PNG, JPEG, HEIC and WebP. Missing
   files, URLs, PDFs and text names add no context. A recognized file must
   be a regular file, pass the image type check and return a result marked
-  as redacted. An image with no words on the first pass adds “no text found”.
+  as redacted, unless you ran
+  [`cheapshot redaction off`](/redaction/#turn-redaction-off): the
+  text then goes on unredacted and says so. An image with no words on the first pass adds “no text found”.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude
   Code paste plugin's whole-word marker, any case) is blocked before any

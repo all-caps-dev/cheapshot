@@ -24,6 +24,7 @@
 # nothing and exit n instead. FAKE_RAW_STDERR is a line a FAKE_RAW run also prints on stderr.
 # FAKE_RAW_FILE names a file printed verbatim like FAKE_RAW, for output over Linux's 128 KiB cap on
 # one environment string (MAX_ARG_STRLEN), which FAKE_RAW itself cannot carry.
+# FAKE_UNPAINTED=1: a redeem says on stderr that the copy has nothing painted (redaction off).
 # FAKE_ENV_LOG names a file that gets one line per call: CHEAPSHOT_READ_BUDGET's value, or "unset",
 # so a test can prove the hook never passes the CLI-only read budget on.
 [ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -91,6 +92,7 @@ case "${1:-}" in
     # PixelsTicketStore compares ids only when both caller and ticket have one.
     [ -z "$sid" ] || [ -z "$tsid" ] || [ "$tsid" = "$sid" ] || exit 1
     [ "$(cat "$std_p" 2>/dev/null)" = masked ] && ( set -C; : > "$std_p.claim" ) 2>/dev/null || exit 1
+    [ "${FAKE_UNPAINTED:-0}" = 1 ] && echo 'cheapshot: mask --redeem: nothing is hidden in this copy: redaction was OFF when it was made' >&2
     [ -n "${FAKE_LOG:-}" ] && echo "masked read_hook ${sid:-nosession}" >> "$FAKE_LOG"
     printf '%s\n' "$std_p"
     [ "$sha" = 1 ] && printf masked | shasum -a 256 | cut -d' ' -f1

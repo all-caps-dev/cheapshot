@@ -566,9 +566,13 @@ hint() {
 # A deny: $1 is what the model sees, $2 what the user sees.
 # If jq fails, a fixed deny goes out instead, as in ask() (CHE-331): an empty reply would let the
 # Read through. The user's full message is still on stderr.
+# What the finished read said about redaction (redaction_word, below); empty until then, so a value
+# left in the environment counts for nothing.
+rw=
 deny() {
   # A refused old mask entry (set in the allowlist loop) is explained on every deny path.
   dm=$(with_img_allow "$2"); [ -n "${mask_note:-}" ] && dm="$dm $mask_note"
+  [ "$rw" = off ] && dm="$dm Redaction is OFF."
   echo "$dm" >&2
   # Buffered, so a jq that fails part-way prints none of its output before the fixed deny, and an
   # empty reply never stands in for one (Neon review).
@@ -889,13 +893,13 @@ ed_none=0
 # longer than 4096 characters is withheld with a fixed note and never redacted in part: a cut there
 # can split a key, and when redaction shrinks what comes before it (a long blob becomes one
 # placeholder) the cut piece would land inside the 300 shown. When the redaction run fails, the line
-# is withheld and a fixed note says so: an unredacted line is never shown.
+# is withheld and a fixed note says so. With redaction switched off, the user sees the line as it is.
 # Prints nothing with no stderr file or no line, or when the binary exited 0 (ed_none=1: its stderr
 # holds no error then). The model is never told any of it.
 err_detail() {
   [ "$errf" = /dev/null ] && return 0
   [ "${ed_none:-0}" = 1 ] && return 0
-  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
+  ed_l=$(tr -d '\000-\010\013-\037\177' < "$errf" 2>/dev/null | /usr/bin/grep -v -e '^[[:space:]]*$' -e '^try: cheapshot --help$' -e '^cheapshot: warning: ' -e '^cheapshot: custom rules may be missing: ' -e '^cheapshot: redaction is OFF ' -e '^cheapshot: [0-9][0-9]* [a-z()]*  [0-9][0-9]* image tokens -> ' | head -n 1 | cut -c 1-4097)
   [ -n "$ed_l" ] || return 0
   # Over 4096 characters: cut's own count, so the test means the same thing in every locale.
   if [ "$(printf '%s\n' "$ed_l" | cut -c 1-4096)" != "$ed_l" ]; then
@@ -1642,18 +1646,22 @@ if [ "$masked_path" = 1 ] && [ -z "$pdf_name" ]; then
     if bounded cp "$rpath" "$f" 2>/dev/null && chmod 600 "$f" &&
        got=$(bounded shasum -a 256 "$f" 2>/dev/null); then
       got=${got%% *}
-      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 --sealed 2>/dev/null)
+      redeemed=$(bounded cheapshot mask --redeem "$rpath" --via read_hook --session "$raw_sid" --sha256 --sealed 2>"$rd/redeem.err")
       rc=$?
+      # A copy made while redaction was switched off has nothing painted, and the binary says so.
+      view=masked
+      /usr/bin/grep -q '^cheapshot: mask --redeem: nothing is hidden ' "$rd/redeem.err" 2>/dev/null && view=unredacted
+      rm -f "$rd/redeem.err"
       r_path=${redeemed%%"$nl"*}
       r_hash=${redeemed#*"$nl"}
       case "$r_hash" in *[!0-9a-f]*|'') r_hash="" ;; esac
       if [ "$rc" = 0 ] && [ "$r_path" = "$std_rpath" ] && [ "${#r_hash}" = 64 ] &&
          [ "$got" = "$r_hash" ] &&
-         reply=$(printf '%s' "$input" | jq -ce --arg f "$f" '
+         reply=$(printf '%s' "$input" | jq -ce --arg f "$f" --arg v "$view" '
            {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-             permissionDecisionReason: "cheapshot: one masked view",
+             permissionDecisionReason: "cheapshot: one \($v) view",
              updatedInput: (.tool_input | .file_path = $f)},
-            systemMessage: "cheapshot: showing one masked copy."}' 2>/dev/null) && [ -n "$reply" ]; then
+            systemMessage: ("cheapshot: showing one " + (if $v == "masked" then "masked copy." else "copy with nothing hidden (redaction is OFF)." end))}' 2>/dev/null) && [ -n "$reply" ]; then
         printf '%s\n' "$reply"
         exit 0
       fi
@@ -1715,6 +1723,19 @@ cs_read() {
   done
   case "$rc" in 0|124) ;; *) printf '%s\n' "$cs_err" | said_out_of_time && rc=125 ;; esac
   return "$rc"
+}
+
+# One word for what $1, the JSON of a read, says about redaction:
+#   on    redacted: true, or no such field (an older binary)
+#   off   redacted: false with redaction_switch "off": a person ran `cheapshot redaction off`
+#   bad   anything else, or jq failed. Unredacted text with no such record never reaches the model.
+redaction_word() {
+  rw_w=$(printf '%s' "$1" | jq -r '
+    if type != "object" then "bad"
+    elif has("redaction_switch") then (if .redaction_switch == "off" and .redacted == false then "off" else "bad" end)
+    elif has("redacted") and .redacted != true then "bad"
+    else "on" end' 2>/dev/null)
+  case "$rw_w" in on|off) printf '%s' "$rw_w" ;; *) printf bad ;; esac
 }
 
 # The warm-up wait (set up at the top, by `warm_wait`). Only after the pass-through, allow and
@@ -1788,6 +1809,9 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
     *) failed "could not probe the page count (exit $pc)." ;;
   esac
   count=$(printf '%s' "$probe" | jq -r '.results[0].source.pages // 0')
+  # What a page range would give: not redacted text while the user has redaction switched off.
+  rt="redacted text"
+  [ "$(redaction_word "$probe")" = off ] && rt="text (redaction is OFF, so not redacted)"
   if [ "$count" -gt 20 ] 2>/dev/null; then
     if [ -n "$tgt_pdf" ]; then
       # The hook keeps an image-named link on the image rules, so it does not offer the .pdf
@@ -1795,13 +1819,13 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
       # (#141 review: whether Read honours pages on an image name was never measured). So a long
       # PDF behind an image-named link is denied in every mode, with the terminal page range.
       deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
-           "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For redacted text of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
+           "cheapshot: $path links to a PDF with $count pages, too long to read as-is. For $rt of a range, run from Bash: cheapshot --all-rules --pages 1-5 $path"
     elif [ "$strict" = 1 ]; then
-      deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get redacted text of a range." \
+      deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get $rt of a range." \
            "cheapshot: $path has $count pages; strict mode asked the agent for a page range."
     else
-      ask "This PDF has $count pages. For redacted text instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
-          "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For redacted text, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
+      ask "This PDF has $count pages. For $rt instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
+          "cheapshot: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For $rt, run cheapshot --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
     fi
     exit 0
   fi
@@ -1835,6 +1859,14 @@ elif [ "$sc" != 0 ]; then
   fi
   deny "cheapshot read $path but could not check its output, so the Read was denied. Tell the user; do not retry another way." \
        "cheapshot: jq failed while checking the read of $path, so the Read was denied."
+  exit 0
+fi
+
+# Checked before any text is taken out of the result, so this deny can hold none of it.
+rw=$(redaction_word "$out")
+if [ "$rw" = bad ]; then
+  deny "cheapshot read $path but did not confirm the text was redacted, so the Read was denied. Tell the user; do not retry another way." \
+       "cheapshot: the read of $path did not say it was redacted, and did not say you turned redaction off, so the Read was denied. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot)."
   exit 0
 fi
 
@@ -1962,7 +1994,9 @@ if [ -z "$text" ]; then
       exit 0
     fi
     note no_text
-    echo "cheapshot: no text in $path, reading it as pixels." >&2
+    pt_off=
+    [ "$rw" = off ] && pt_off=" Redaction is OFF."
+    echo "cheapshot: no text in $path, reading it as pixels.$pt_off" >&2
     exit 0
   fi
   # Any other empty image result fails closed, in every mode: the pixels may hold a secret that
@@ -2115,6 +2149,12 @@ if [ -n "$flag" ]; then
   # A flagged read is quoted with its gap warning too, so a host that folds the systemMessage
   # never shows a partial read as a clean success (pre-push review).
   [ -n "$say" ] && say="cheapshot: Read as text, with gaps: $flag ${say#cheapshot: }"
+fi
+# Redaction switched off: the text is as read, and the model, the user and the quoted line all say so.
+if [ "$rw" = off ]; then
+  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
+  user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
+  [ -n "$say" ] && say="cheapshot: Redaction is OFF, nothing was hidden. ${say#cheapshot: }"
 fi
 [ -n "$say" ] && model_line="$model_line Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: $say"
 printf '%s\n' "$user_line" >&2

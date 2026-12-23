@@ -9,13 +9,13 @@
       "name": "cheapshot",
       "source": "./plugin",
       "description": "Read the words in a screenshot or PDF instead of the pixels. A PreToolUse hook on Read, SessionStart and UserPromptSubmit warm-up hooks, a skill, and the cheapshot MCP server.",
-      "version": "0.3.3"
+      "version": "0.3.4"
     },
     {
       "name": "cheapshot-paste",
       "source": "./paste-plugin",
       "description": "Pasted images reach the model as cheapshot's on-device OCR text, secrets redacted, instead of pixels. A hooks module that drops the prompt and resubmits it as text; type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapshot binary; the cheapshot plugin is recommended beside it.",
-      "version": "0.1.3"
+      "version": "0.1.4"
     }
   ]
 }

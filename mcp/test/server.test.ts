@@ -104,6 +104,40 @@ test("server instructions are ASCII, at most 512 bytes, and name the tools", asy
   assert.match(ins, /cheapshot server note [0-9a-f]{8}:/);
 });
 
+// `cheapshot redaction off`: the binary's payload says so, and the agent gets a note of its own on a
+// good read and on a failed one, where the tagged form is never used.
+test("a read with redaction switched off says so to the agent", async () => {
+  const off = (extra: object) => JSON.stringify({ version: "0.7.4", redacted: false, redaction_switch: "off", image_tokens: 1018, text_tokens: 4, results: [{ file: "/tmp/shot.png", ocr_status: "ok", retried: false, redactions: {}, lines: [], ...extra }] });
+  try {
+    const c = await connected();
+    process.env.FAKE_RAW = off({ text: "plain words" });
+    const good = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(good.content[0].text, "plain words");
+    assert.match(good.content[1].text ?? "", /^cheapshot server note [0-9a-f]{8}: redaction is OFF/);
+    assert.equal(good.structuredContent?.redacted, false);
+    process.env.FAKE_RAW = off({ text: "", ocr_status: "empty", retried: true });
+    const bad = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[1].text ?? "", /^cheapshot: redaction is OFF/);
+    // Not redacted without the switch, or the two contradicting each other: nothing goes out.
+    const noSwitch = off({ text: "plain words" }).replace(',"redaction_switch":"off"', "");
+    for (const reply of [noSwitch, off({ text: "plain words" }).replace('"redacted":false', '"redacted":true')]) {
+      process.env.FAKE_RAW = reply;
+      const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
+      assert.equal(r.isError, true);
+      assert.equal(r.structuredContent, undefined);
+      assert.ok(!JSON.stringify(r).includes("plain words"));
+      assert.match(r.content[0].text ?? "", /did not confirm the text was redacted/);
+    }
+    // A raw call a person allowed for this server still works, and is not called the switch.
+    process.env.FAKE_RAW = noSwitch;
+    const allowed = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: "1" });
+    const raw = (await allowed.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
+    assert.equal(raw.content[0].text, "plain words");
+    assert.ok(!raw.content.some((b) => b.text?.includes("redaction is OFF")));
+  } finally { delete process.env.FAKE_RAW; }
+});
+
 test("cheapshot_ocr returns redacted text and the --json payload as structuredContent", async () => {
   const c = await connected();
   const r = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
