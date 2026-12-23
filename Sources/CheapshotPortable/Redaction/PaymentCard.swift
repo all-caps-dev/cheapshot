@@ -111,9 +111,13 @@ public enum PaymentCard {
     ///    of digits, so a long row of four-digit figures gets one more try at its end and no
     ///    more.
     /// 2. Dots or wide gaps between the groups (`4111.1111.1111.1111`, `4111  1111  1111  1111`).
-    /// Both ask for more than the checksum, since they read where the plain rule found nothing:
-    /// the groups must be one of ``groupings`` (or one unspaced run), and the first digit 2 to 6,
-    /// where every card network's numbers start.
+    /// 3. Wide gaps between the groups and the expiry date right after the card, or the
+    ///    security code and then the expiry date (`4111  1111  1111  1111  12/27`), as a card
+    ///    form reads in a screenshot when it is read as one line (``besideWide(_:)``). Reading 2 stops at any number beside the card and reading 1
+    ///    starts from candidates, which take single separators only, so neither read this.
+    /// All three ask for more than the checksum, since they read where the plain rule found
+    /// nothing: the groups must be one of ``groupings`` (or one unspaced run), and the first
+    /// digit 2 to 6, where every card network's numbers start.
     public static func lateRanges(in text: String) -> [NSRange] {
         let units = Array(text.utf16)
         guard units.count >= 13 else { return [] }
@@ -139,7 +143,123 @@ public enum PaymentCard {
             if next < fromCandidates.count, fromCandidates[next].location < NSMaxRange(r) { continue }
             out.append(r)
         }
-        return out.sorted { $0.location < $1.location }
+        out.sort { $0.location < $1.location }
+        let beside = besideWide(units)
+        guard !beside.isEmpty else { return out }
+        // Both lists run left to right. A card found twice is one hit.
+        var merged: [NSRange] = []
+        for r in (out + beside).sorted(by: { $0.location < $1.location }) {
+            if let last = merged.last, r.location < NSMaxRange(last) {
+                merged[merged.count - 1] = NSUnionRange(last, r)
+            } else {
+                merged.append(r)
+            }
+        }
+        return merged
+    }
+
+    /// Swift: reading 3 of ``lateRanges(in:)``. A card whose groups are one of ``groupings``
+    /// with one to three spaces between them and at least one gap of two or more, that starts
+    /// a run of numbers (no digit right before it, none one to three spaces before it, and
+    /// not the tail of a date, a decimal or a hyphenated number) and has, one to three spaces
+    /// after it, what a card form sets beside a card number
+    /// (``shortNumberAfter(_:_:lastGroup:)``): the expiry date, or the security code and then
+    /// the expiry date. The start is fixed, so a row of figures gets one try per grouping at
+    /// its first figure and none from its middle, and without a month and a year after its
+    /// first four figures it gets none. What is left: a row of exactly such figures that pass
+    /// the checksum, start with 2 to 6 and are followed by a month and a year
+    /// (`2023  2024  2025  2026  12/27`) is read as a card.
+    private static func besideWide(_ u: [UInt16]) -> [NSRange] {
+        func isDigit(_ k: Int) -> Bool { k >= 0 && k < u.count && u[k] >= 0x30 && u[k] <= 0x39 }
+        func isSpace(_ k: Int) -> Bool { k >= 0 && k < u.count && u[k] == 0x20 }
+        var out: [NSRange] = []
+        var i = 0
+        while i < u.count {
+            guard isDigit(i) else { i += 1; continue }
+            // `i` starts a run of digits. Before it: no digit, and none within three spaces.
+            var b = i - 1, spaces = 0
+            while spaces < 3, isSpace(b) { b -= 1; spaces += 1 }
+            var numberBefore = spaces > 0 && isDigit(b)
+            // `12/2026`, `3.4111`, `1-4111`, `2025–2026`: the first group is the end of another figure.
+            if spaces == 0, b >= 1, [0x2E, 0x2C, 0x3A, 0x2F, 0x2D, 0x2013].contains(u[b]), isDigit(b - 1) { numberBefore = true }
+            // The groups from here: runs of digits with one to three spaces between them, as
+            // many as the longest grouping has.
+            var groups: [(start: Int, end: Int)] = []
+            var k = i
+            var wide: [Bool] = []   // wide[n]: two or more spaces before group n
+            while groups.count < 5 {
+                var e = k
+                while isDigit(e), e - k <= 6 { e += 1 }
+                groups.append((k, e))
+                var g = e
+                while g - e < 3, isSpace(g) { g += 1 }
+                guard g > e, isDigit(g) else { break }
+                wide.append(g - e >= 2)
+                k = g
+            }
+            var hit: NSRange?
+            if !numberBefore {
+                for shape in groupings where shape.count <= groups.count {
+                    let part = groups[..<shape.count]
+                    guard zip(part, shape).allSatisfy({ $0.end - $0.start == $1 }),
+                          wide[..<(shape.count - 1)].contains(true),
+                          shortNumberAfter(u, part.last!.end, lastGroup: shape.last!),
+                          isCard(part.flatMap { u[$0.start..<$0.end] }) else { continue }
+                    hit = NSRange(location: i, length: part.last!.end - i)
+                    break
+                }
+            }
+            if let hit { out.append(hit); i = NSMaxRange(hit) } else { i = groups[0].end }
+            // Past the rest of this run of digits, so a run longer than a group is read once.
+            while isDigit(i) { i += 1 }
+        }
+        return out
+    }
+
+    /// True when, one to three spaces after `end`, a card form's expiry date follows, or its
+    /// security code and then the expiry date:
+    /// - the expiry date (``expiryDate(_:at:)``): a month, `/`, and a year of two or four digits
+    ///   (`12/27`, `12 / 2027`);
+    /// - the security code: three digits, or four after a group of five (only the 4-6-5 cards
+    ///   carry a four-digit code), and it counts only with the expiry date one to three spaces
+    ///   after it.
+    /// A bare three-digit number after four figures is not enough: a row of a table ends that
+    /// way too often.
+    private static func shortNumberAfter(_ u: [UInt16], _ end: Int, lastGroup: Int) -> Bool {
+        func isDigit(_ k: Int) -> Bool { k < u.count && u[k] >= 0x30 && u[k] <= 0x39 }
+        func spaces(from k: Int) -> Int { var e = k; while e - k < 3, e < u.count, u[e] == 0x20 { e += 1 }; return e }
+        let start = spaces(from: end)
+        guard start > end, isDigit(start) else { return false }
+        if expiryDate(u, at: start) { return true }
+        var e = start
+        while isDigit(e), e - start <= 4 { e += 1 }
+        guard e - start == 3 || (e - start == 4 && lastGroup == 5) else { return false }
+        let next = spaces(from: e)
+        return next > e && expiryDate(u, at: next)
+    }
+
+    /// True when an expiry date starts at `start`: a month (`1` to `12`, `01` to `09`), `/` with
+    /// up to three spaces on either side, and a year of two digits or of four from 2000 to 2099,
+    /// that is not the start of a longer figure or of an amount with a unit (no digit after it,
+    /// none after one of `.,:-`, and no letter or `%`: `1/1000`, `8/16GB` and `3/10%` are not
+    /// expiry dates). A day and a year (`12/27/2026`) read the same way: a date beside a card.
+    private static func expiryDate(_ u: [UInt16], at start: Int) -> Bool {
+        func isDigit(_ k: Int) -> Bool { k < u.count && u[k] >= 0x30 && u[k] <= 0x39 }
+        func spaces(from k: Int) -> Int { var e = k; while e - k < 3, e < u.count, u[e] == 0x20 { e += 1 }; return e }
+        var e = start
+        while isDigit(e), e - start <= 2 { e += 1 }
+        guard e - start == 1 || e - start == 2 else { return false }
+        let month = u[start..<e].reduce(0) { $0 * 10 + Int($1) - 0x30 }
+        let slash = spaces(from: e)
+        guard (1...12).contains(month), slash < u.count, u[slash] == 0x2F else { return false }
+        let year = spaces(from: slash + 1)
+        var y = year
+        while isDigit(y), y - year <= 4 { y += 1 }
+        guard y - year == 2 || y - year == 4 else { return false }
+        if y - year == 4, u[year] != 0x32 || u[year + 1] != 0x30 { return false }
+        if y + 1 < u.count, [0x2E, 0x2C, 0x3A, 0x2D].contains(u[y]), isDigit(y + 1) { return false }
+        if y < u.count, isASCIILetter(u[y]) || u[y] == 0x25 { return false }
+        return true
     }
 
     /// How far past a refused candidate ``cardInside(_:_:)`` reads: the longest grouping

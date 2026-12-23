@@ -458,6 +458,62 @@ final class LateReadingTests: XCTestCase {
                "1.4111.1111.1111.1111"])
     }
 
+    /// A card form in a screenshot, read as one line: wide gaps between the groups, and the
+    /// expiry date right after the card, or the security code and then the expiry date.
+    func testCardWithWideGapsAndItsExpiryRightAfterIt() {
+        let c = Self.card, w = c.replacingOccurrences(of: " ", with: "  "), w3 = c.replacingOccurrences(of: " ", with: "   ")
+        for (line, want) in [
+            ("card \(w)  12/27", "card [CARD]  12/27"), ("\(w) 12/27", "[CARD] 12/27"), ("\(w3)   12/2027", "[CARD]   12/2027"),
+            ("\(w)  1/27", "[CARD]  1/27"), ("\(w)  09 / 27", "[CARD]  09 / 27"), ("\(w)  12/27/2026", "[CARD]  12/27/2026"),
+            ("card 4111 1111  1111 1111 12/27", "card [CARD] 12/27"),
+            ("Card number  \(w)  12/27  123", "Card number  [CARD]  12/27  123"),
+            ("\(w)  123  12/27", "[CARD]  123  12/27"), ("\(w)  12/27.", "[CARD]  12/27."), ("\(w) 12/27 Jane Doe", "[CARD] 12/27 Jane Doe"),
+            ("amex 3782  822463  10005  04/28", "amex [CARD]  04/28"), ("amex 3782  822463  10005  1234  04/28", "amex [CARD]  1234  04/28"),
+            ("diners 3056  930902  5904  12/27", "diners [CARD]  12/27"),
+            ("6212  3456  7890  1234  569  12/27", "[CARD]  12/27"),
+            // Nineteen digits whose first sixteen pass the checksum too: the longest grouping is
+            // read first, so the last group is not taken for a security code and left showing.
+            ("6212  3456  7890  1232  563  12/27", "[CARD]  12/27"),
+            // A number more than three spaces before the card is not beside it.
+            ("2019    \(w)  12/27", "2019    [CARD]  12/27"),
+            // Two cards on one line, each with its own expiry.
+            ("\(w)  12/27 and \(w)  01/29", "[CARD]  12/27 and [CARD]  01/29"),
+            // The cost: four figures that pass the checksum and start with 2 to 6, with a month
+            // and a year right after them, read as a card.
+            ("2023  2024  2025  2026  12/27", "[CARD]  12/27"),
+        ] {
+            XCTAssertEqual(r(line), want, line)
+        }
+        // Ordinary rows that must read as they did. Every row here has four figures that pass
+        // the checksum and start with 2 to 6 (the card stands in for such figures), so only
+        // what stands around them keeps the row.
+        asBefore([
+            // A table: a fifth figure of four digits or of three, with or without more after it.
+            "\(w)  2027", "\(w)  2027  2028", "2023  2024  2025  2026  2027", "2023  2024  2025  2026  2027  2028",
+            "2023  2024  2025  2026  365", "2100  2900  1800  1950  350", "\(w)  123", "\(w)  123.", "\(w) 123 Jane Doe",
+            "\(w)  123%", "2100  2900  1800  1950  250ms", "amex 3782  822463  10005  1234", "diners 3056  930902  5904  1234",
+            // Not from the middle of a row: a number before the first group, or a first group
+            // that is the end of a date, a decimal or a hyphenated number.
+            "2019  \(w)  12/27", "12  \(w)  12/27", "Order 5521  \(w)  12/27", "12/2026  1100  3000  5600  12/27",
+            "3.\(w)  12/27", "1-\(w)  12/27", "10:\(w)  12/27", "2025\u{2013}\(w)  12/27",
+            // After it, a number that is not an expiry date: an order or invoice number, a phone
+            // number, an amount, a time, a count, a date written another way, a ratio.
+            "\(w)  12345", "\(w)  123456", "\(w)  20261222", "\(w)  555-0199", "\(w)  415 555 2671", "\(w)  123.45",
+            "\(w)  123,456", "\(w)  12:30", "\(w)  12", "\(w)  7", "\(w)  2026-12-22", "\(w)  123/45", "\(w)  123 4",
+            "\(w)  3/10.5", "\(w)  12/27.5", "\(w)  12/27-28", "\(w)  12/27:30",
+            // Not a month, or not a year.
+            "\(w)  13/27", "\(w)  0/27", "\(w)  00/27", "\(w)  12/271", "\(w)  12/7", "\(w)  12/20271",
+            // A fraction or a ratio with a unit: a four-digit year is 2000 to 2099, and no
+            // letter or percent sign comes right after the year.
+            "\(w)  1/1000", "\(w)  12/1024", "\(w)  12/1999", "\(w)  12/2100", "\(w)  8/16GB", "\(w)  10/50ms", "\(w)  3/10%",
+            // A code is three digits, or four only after a group of five; and only one code.
+            "\(w)  1234  12/27", "\(w)  12  12/27", "\(w)  123  456  12/27", "amex 3782  822463  10005  12345  04/28",
+        ])
+        // Figures that fail the checksum or start outside 2 to 6 stay whatever follows.
+        stays(["4111  1111  1111  1112  12/27", "1024  2048  4096  8192  12/27", "9111  1111  1111  1111  12/27",
+               "2019  2020  2021  2022  12/27", "totals 1200  3400  5600  7800  12/27", "2026  1222  1030  4512  04/27"])
+    }
+
     // MARK: markup files
 
     /// A late hit in a first reading of a markup file must not stop a later reading that hides
@@ -631,6 +687,8 @@ final class LateReadingTests: XCTestCase {
                 { String(repeating: "4111 1111 1111 1111 12 ", count: $0 / 23) }, { String(repeating: "5521 4111 1111 1111 1111 ", count: $0 / 25) },
                 { String(repeating: "4111 ", count: $0 / 5) }, { String(repeating: "4111.1111.1111.1111.", count: $0 / 20) },
                 { String(repeating: "4111  ", count: $0 / 6) }, { String(repeating: "2026-12-22 ", count: $0 / 11) },
+                { String(repeating: "4111  1111  1111  1111  12/27 ", count: $0 / 30) }, { String(repeating: "4111  1111  1111  1111  12 /   ", count: $0 / 31) },
+                { String(repeating: "4111  1111  1111  1111  123  12 ", count: $0 / 32) }, { String(repeating: "4", count: $0) + "  1111" },
             ]),
             ("URLCreds.wide", { URLCreds.wideHostRanges(in: $0) }, [
                 { String(repeating: "postgres://u:p@$ ", count: $0 / 17) }, { "postgres://u:" + String(repeating: "a@$", count: $0 / 3) },

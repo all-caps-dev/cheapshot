@@ -681,7 +681,8 @@ public struct Rule: Sendable {
         // Payment card numbers: Luhn checksum, valid network IIN/length (Validators.paymentCard),
         // and URL-path resource ID exclusion (PaymentCard.swift, CHE-809).
         // Late hits (PaymentCard.lateRanges): a grouped card with a short number beside it (an
-        // expiry, a security code), and one with dots or wide gaps between its groups.
+        // expiry, a security code), one with dots or wide gaps between its groups, and one with
+        // wide gaps and its expiry date right after it.
         Rule(name: "CARD",        pattern: PaymentCard.referencePattern, options: [],
              matcher: { PaymentCard.ranges(in: $0) }, lateMatcher: { text in AddedReadings.ranges { PaymentCard.lateRanges(in: text) } }),
         // Bare digit runs are build numbers, epochs, and elapsed nanoseconds far more often than
