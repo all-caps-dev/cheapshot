@@ -83,7 +83,7 @@ Settings the user controls (never set or unset them yourself):
 | `CHEAPSHOT_NO_PIXELS=1` | Disable masked tickets and views. |
 | `CHEAPSHOT_NO_WARM=1` | The plugin stops reading its small warm-up image in the background at session start and on prompts. The first image read after a pause can then be slow, or refused as out of time. |
 | `CHEAPSHOT_ALLOW_RAW=1` | The MCP tools accept `raw: true` (cheapshot-mcp 0.1.3 or later). |
-| `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read; a broken default file is skipped with a warning. Needs cheapshot 0.6.0. |
+| `CHEAPSHOT_RULES=<file>` | Extra redaction rules for runs without `--rules` (the hook, the MCP server); else `rules.json` next to the ledger. A broken named file denies the Read, and so does a default file that cannot be read or parsed (the error names the file); a wrong preset or rule name in the default file is only a warning. Needs cheapshot 0.6.0; a binary up to 0.7.3 skips a default file it cannot load. |
 
 ## Rules
 

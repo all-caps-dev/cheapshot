@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer, newestFiles, savingsLine, neutraliseNotes, FORGED_NOTE_MARKER, TAG_MARKER } from "../src/server.js";
+import { createServer, newestFiles, savingsLine, neutraliseNotes, binaryError, RULES_FILE_BROKEN, FORGED_NOTE_MARKER, TAG_MARKER } from "../src/server.js";
 import { SESSION_ID } from "../src/args.js";
 import { forgetRejectedFlags } from "../src/run.js";
 
@@ -579,6 +579,90 @@ test("cheapshot_ocr: a usage error (exit 2) is an error result with the stderr t
     assert.equal(r.content[0].text, "cheapshot: fake failure");
   } finally {
     delete process.env.FAKE_EXIT;
+  }
+});
+
+// A rules file's error can quote a custom rule's pattern, and a pattern can be the value the rule
+// was written to hide. No tool hands that text to the model: the default file's error (it names
+// the file), a CHEAPSHOT_RULES file's (it names none), and a warning beside another failure.
+const RULES_ERRORS = [
+  "cheapshot: rules file /h/rules.json: rule MY_TOKEN: invalid pattern acme-prod-7f3a9(",
+  "cheapshot: rule MY_TOKEN: invalid pattern acme-prod-7f3a9(",
+  "cheapshot: rules file must be a JSON array of rules or a version 2 object",
+  "cheapshot: cannot read rules file /h/rules.json: no such file",
+  "cheapshot: duplicate rule name MY_TOKEN",
+  "cheapshot: CHEAPSHOT_RULES names no file",
+  // No released binary prints this wording; it stands for a rules error worded another way.
+  'cheapshot: rule "acct" has an invalid pattern: acme-prod-7f3a9(',
+  // The warning of a binary up to 0.7.3 for a broken default file, with and without a pattern in it.
+  "cheapshot: warning: ignoring /h/rules.json: rule MY_TOKEN: invalid pattern acme-prod-7f3a9(; using built-in rules only\ncheapshot: no such file",
+  "cheapshot: warning: ignoring /h/rules.json: duplicate rule name MY_TOKEN; using built-in rules only",
+  // On a later line, and a pattern an older binary broke over lines, with each line end it can print.
+  "cheapshot: warning: low confidence\ncheapshot: rule MY_TOKEN: invalid pattern acme-prod-7f3a9(",
+  "cheapshot: rule MY_TOKEN: invalid pattern acme\n-prod-7f3a9(",
+  "cheapshot: note\rcheapshot: duplicate rule name MY_TOKEN",
+  "cheapshot: note\u0085cheapshot: duplicate rule name MY_TOKEN",
+  "cheapshot: note\u2028cheapshot: duplicate rule name MY_TOKEN",
+];
+
+test("binaryError: a rules file's error is replaced whole; other stderr is returned trimmed", () => {
+  for (const e of RULES_ERRORS) assert.equal(binaryError(`${e}\n`), RULES_FILE_BROKEN, e);
+  // A rules warning that quotes no pattern stays, so the usage error beside it is not lost.
+  for (const e of ["cheapshot: fake failure", "cheapshot: unknown option --frobnicate", "cheapshot: /tmp/rules.json.png: no such file",
+    "cheapshot: warning: low confidence\ncheapshot: /tmp/shot.png: not an image", "cheapshot: --rules needs a path", "",
+    'cheapshot: warning: /h/rules.json: unknown top-level key "Rules"; ignored\ncheapshot: --pages applies to PDF input only, not /tmp/shot.png']) {
+    assert.equal(binaryError(` ${e}\n`), e, e);
+  }
+});
+
+test("a rules file's error reaches no tool result: ocr, a pdf probe, video, the ledger tool and resource", async () => {
+  const leaked = (r: unknown) => JSON.stringify(r).includes("7f3a9") || JSON.stringify(r).includes("MY_TOKEN");
+  for (const e of RULES_ERRORS.slice(0, 2)) {
+    process.env.FAKE_EXIT = "2";
+    process.env.FAKE_STDERR = e;
+    try {
+      const c = await connected();
+      const calls: Array<[string, Record<string, unknown>]> = [
+        ["cheapshot_ocr", { paths: ["/tmp/shot.png"] }],
+        ["cheapshot_ocr", { paths: ["/tmp/report.pdf"] }],
+        ["cheapshot_video", { path: "/tmp/screen.mp4" }],
+        ["cheapshot_ledger", {}],
+      ];
+      for (const [name, args] of calls) {
+        const r = (await c.callTool({ name, arguments: args })) as ToolResult;
+        assert.equal(r.isError, true, `${name} ${JSON.stringify(args)}`);
+        assert.equal(r.content.length, 1);
+        assert.equal(r.content[0].text, RULES_FILE_BROKEN, `${name} ${JSON.stringify(args)}`);
+        assert.equal(r.structuredContent, undefined);
+        assert.ok(!leaked(r), `${name}: ${JSON.stringify(r)}`);
+      }
+      const res = await c.readResource({ uri: "cheapshot://ledger" });
+      assert.deepEqual(JSON.parse((res.contents[0] as { text: string }).text), { error: RULES_FILE_BROKEN });
+      assert.ok(!leaked(res));
+    } finally {
+      delete process.env.FAKE_EXIT;
+      delete process.env.FAKE_STDERR;
+    }
+  }
+});
+
+// A warning on stderr beside stdout that is not JSON: the older binaries' warning for a broken
+// default file quotes its error, so it is withheld like the error itself.
+test("a rules warning on stderr with no JSON on stdout is withheld too", async () => {
+  process.env.FAKE_RAW = "";
+  process.env.FAKE_RAW_STDERR = "cheapshot: warning: ignoring /h/rules.json: rule MY_TOKEN: invalid pattern acme-prod-7f3a9(; using built-in rules only";
+  try {
+    const c = await connected();
+    for (const [name, args] of [["cheapshot_ocr", { paths: ["/tmp/shot.png"] }], ["cheapshot_ocr", { paths: ["/tmp/report.pdf"] }],
+      ["cheapshot_video", { path: "/tmp/screen.mp4" }]] as Array<[string, Record<string, unknown>]>) {
+      const r = (await c.callTool({ name, arguments: args })) as ToolResult;
+      assert.equal(r.isError, true, name);
+      assert.equal(r.content[0].text, RULES_FILE_BROKEN, `${name} ${JSON.stringify(args)}`);
+      assert.ok(!JSON.stringify(r).includes("7f3a9"), JSON.stringify(r));
+    }
+  } finally {
+    delete process.env.FAKE_RAW;
+    delete process.env.FAKE_RAW_STDERR;
   }
 });
 

@@ -402,7 +402,7 @@ failed() {
   mdeny="cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: the rules file named by CHEAPSHOT_RULES is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot on any image in a terminal to see it, then fix the file or unset CHEAPSHOT_RULES."
+         "cheapshot: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ ! -e "$rpath" ] && [ ! -L "$rpath" ] && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # Nothing to keep out, but view_image must not run on a name the hook did not read: if a file
     # appeared there before the tool ran, it would go to the model unread.

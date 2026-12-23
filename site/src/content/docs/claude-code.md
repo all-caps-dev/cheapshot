@@ -714,8 +714,17 @@ itself: `$CHEAPSHOT_RULES` if set, else `rules.json` next to the ledger
 (`~/Library/Application Support/cheapshot/rules.json`, or `$CHEAPSHOT_HOME`).
 A file you name with `--rules` or `$CHEAPSHOT_RULES` that is missing or broken
 stops the run, and the hook denies the Read in every mode, since passing the
-pixels would skip the built-in redaction too. A broken default `rules.json` is
-skipped with a warning and the built-in rules still run.
+pixels would skip the built-in redaction too. A default `rules.json` that cannot
+be read or parsed stops the run the same way, with an error that names the file
+and the reason, so a file that does not load never drops your custom rules
+unseen. A wrong preset or rule name in it is only a warning, and so is an
+unknown key: a misspelt `rules` key still drops the rules under it, with a
+notice
+([what the default file allows](/redaction/#rules-file-version-2)).
+The hook's message quotes that error, and `cheapshot --list-rules` in a
+terminal prints it too. Use plugin 0.3.6 or later with a binary that does this:
+an older hook, when it cannot keep the binary's error, asks about sending a PDF
+as-is where this one denies.
 
 The Read hook passes `--all-rules` on every read, so a
 preset or switch in a [version 2 rules file](/redaction/#rules-file-version-2)

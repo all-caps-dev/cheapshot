@@ -96,7 +96,7 @@ public enum Output {
                             or (0.6.5 and later) a version 2 object that can also switch built-in
                             rules off: {version, preset, disabled, presets, rules}. Without it:
                             $CHEAPSHOT_RULES, else rules.json next to the ledger if present
-                            (a broken default file is skipped with a warning, all rules on)
+                            (a default file that cannot be read or parsed is an error too)
           --preset <name>   use this preset instead of the file's: everything (default),
                             secrets-only (keys, tokens and passwords only), or one the file defines.
                             Not with --raw, which runs no rule

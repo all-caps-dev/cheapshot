@@ -36,9 +36,10 @@ final class PipelineHelperEdgeTests: XCTestCase {
     }
 
     // Astra review of CHE-483: a default rules file whose names print the same once put in the
-    // placeholder shape (`my-rule`, `MY_RULE`) loaded before CHE-483. The default file only
-    // warns when it cannot load, so a refusal there dropped every custom mask, even under
-    // --all-rules. Both masks must still apply. The values are custom-only: no built-in takes them.
+    // placeholder shape (`my-rule`, `MY_RULE`) loaded before CHE-483. At that time the default
+    // file only warned when it could not load, so a refusal there dropped every custom mask, even
+    // under --all-rules. (A default file that cannot load is an error now, and such a file still
+    // loads.) Both masks must still apply. The values are custom-only: no built-in takes them.
     func testDefaultRulesFileWithNamesThatPrintAlikeKeepsEveryCustomMask() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
