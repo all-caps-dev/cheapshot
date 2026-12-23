@@ -230,8 +230,20 @@ right beside `Password:`. A box that is itself a field label
 the next field's label for its value. This reading comes last too, and only
 adds tokens to what is printed.
 
+A field's name often has no colon and stands apart from its value: straight
+above it on a sign-up form, or far to its left on a settings page. A box that is
+only such a name (`Wi-Fi password`, `Client secret`, `API token (optional)`,
+`Account number`) is read with the nearest box to its right and the nearest box
+under it, by the same key-word rules, and the value is hidden in the text and
+painted in a masked or redacted picture. With no colon the name says less than
+`password:` does, so the value must also look like a password, a key or a
+number of six or more digits. Ordinary text beside or under the name stays: `On`, `Never`,
+`Change...`, a date, a plan, a person's name, a help sentence. A password that
+reads like an ordinary word, or one in a sentence, may still show.
+
 Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows; the reading of boxes left out of a row has a short reach, in
+as two columns, not as rows, so there only the reading of field names above
+applies; the reading of boxes left out of a row has a short reach, in
 reading order and along the line, and reads a value OCR split into several boxes as it
 would on one line, so a form may still show a value or part of one (check what a form
 prints before you share it); in an image, or a whole PDF, where a custom rule
