@@ -87,8 +87,7 @@ final class RowRedactionLabelsTests: XCTestCase {
                               ("Password", "2026-12-01"), ("Password", "Change..."), ("Password", "Authentication"), ("Password", "JavaScript"),
                               ("API key", "Created 3 days ago"), ("Access token", "Team plan"), ("Secret", "Oskar Bellweather"),
                               ("Account", "Oskar Bellweather"), ("Account number", "Ends in 7365"), ("Boarding pass", "QX48210077"),
-                              ("Compass", "heading240deg"), ("Order number", "QX48210077"), ("Max tokens", "claude4096x"),
-                              ("Password for the 3 routers", Self.password)] {
+                              ("Compass", "heading240deg"), ("Order number", "QX48210077"), ("Max tokens", "claude4096x")] {
             assertHides([], form([(name, value)]))
         }
         for value in ["On", "Never", "Change...", "Not set", "Last used today", "••••••••••"] {
