@@ -312,27 +312,27 @@ final class MarkupDecodeTests: XCTestCase {
         return now() - start
     }
 
-    /// `run(n)` returns the seconds an input of `n` repeats takes. Four times the repeats must take
-    /// about four times as long, where a quadratic pass takes about sixteen (the CookieChain bound
-    /// of 8). A fixed limit in seconds failed on a busy Mac with nothing slow (3.15 to 3.46 s
-    /// against 3.0). The large input goes first, so one-time setup cannot make the small one look
-    /// slow and hide a quadratic pass. A miss is tried again, up to five times in 30 seconds, and
-    /// each size keeps its fastest.
-    private func assertLinear(_ what: String, repeats n: Int, limit: Double = 8, _ run: (Int) -> Double) {
+    /// `run(n)` returns the seconds an input of `n` repeats takes. Ten times the repeats must take
+    /// about ten times as long, where a quadratic pass takes about a hundred; the limit of 20 leaves
+    /// the room for noise that the CookieChain bound does. A fixed limit in seconds failed on a busy
+    /// Mac with nothing slow (3.15 to 3.46 s against 3.0). The large input goes first, so one-time
+    /// setup cannot make the small one look slow and hide a quadratic pass. A miss is tried again,
+    /// up to five times in 30 seconds, and each size keeps its fastest.
+    private func assertLinear(_ what: String, repeats n: Int, limit: Double = 20, _ run: (Int) -> Double) {
         var small = Double.infinity, large = Double.infinity, spent = 0.0
         for _ in 0..<5 where spent < 30 && !(large / max(small, 1e-6) < limit) {
-            let l = run(n), s = run(n / 4)
+            let l = run(n), s = run(n / 10)
             large = min(large, l)
             small = min(small, s)
             spent += l + s
         }
-        XCTAssertLessThan(large / max(small, 1e-6), limit, "\(what): \(n / 4) repeats took \(small) s, \(n) took \(large) s")
+        XCTAssertLessThan(large / max(small, 1e-6), limit, "\(what): \(n / 10) repeats took \(small) s, \(n) took \(large) s")
     }
 
     /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
     /// takes one scan, not one per opener.
     func testUnclosedCommentsReadInLinearTime() {
-        assertLinear("unclosed comments", repeats: 16_000) { n in
+        assertLinear("unclosed comments", repeats: 20_000) { n in
             let src = String(repeating: "<!--", count: n) + "AKIA"
             var out = ""
             let t = seconds { out = MarkupDecode.renderedText(src) }
@@ -342,7 +342,7 @@ final class MarkupDecodeTests: XCTestCase {
         // One closer recurs while the other sits only at the end: each lookup for the far one
         // must reuse the place it was found, not scan to the end again (Neon review).
         for (unit, last) in [("<!-- -->", "--!>"), ("<!-- --!>", "-->")] {
-            assertLinear(unit, repeats: 16_000) { n in
+            assertLinear(unit, repeats: 20_000) { n in
                 let src = String(repeating: unit, count: n) + last
                 var out = ""
                 let t = seconds { out = MarkupDecode.renderedText(src) }
@@ -358,7 +358,7 @@ final class MarkupDecodeTests: XCTestCase {
         // The last case ends in a quote left open, so the scan from every `<a ` reaches the end
         // inside quotes and must not look for a `>` again each time (Neon review).
         for (unit, end) in [("<a", ""), ("<a x=\">\"", ""), ("<a ", "x=\""), ("<a ", "x='")] {
-            assertLinear(unit + end, repeats: 16_000) { n in
+            assertLinear(unit + end, repeats: 20_000) { n in
                 let src = String(repeating: unit, count: n) + end
                 var out = ""
                 let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
@@ -371,7 +371,7 @@ final class MarkupDecodeTests: XCTestCase {
     /// `\u65{` with no `}`: each `{` is a fallback group only if it closes within 256
     /// characters, so no `{` needs a scan past that.
     func testRTFUnclosedFallbackGroupsReadInLinearTime() {
-        assertLinear("unclosed RTF groups", repeats: 16_000) { n in
+        assertLinear("unclosed RTF groups", repeats: 20_000) { n in
             let src = "{\\rtf1 " + String(repeating: "\\u65{", count: n)
             var out = ""
             let t = seconds { out = MarkupDecode.rtfText(src) }
@@ -604,12 +604,12 @@ final class MarkupDecodeTests: XCTestCase {
         for src in ["<p>inter&shy;nation&shy;al&shy;iza&shy;tion</p>", "<p>123&shy;45&shy;6789</p>"] {
             XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
         }
-        // Linear: 2,000 words with 4 soft hyphens each (10 readings apiece), and 16 words of
+        // Linear: 2,500 words with 4 soft hyphens each (10 readings apiece), and 20 words of
         // 2,000 characters with 3 (longer than any key, so not read again), then the key, which
         // is still read: no earlier word uses up a shared budget.
         let word = "ab&shy;cd&shy;ef&shy;gh&shy;ij "
         let long = String(repeating: "ab", count: 500) + "&shy;" + String(repeating: "cd", count: 500) + "&shy;x&shy;y "
-        for (unit, repeats) in [(word, 2_000), (long, 16)] {
+        for (unit, repeats) in [(word, 2_500), (long, 20)] {
             assertLinear("\(unit.prefix(16))", repeats: repeats) { n in
                 let filler = String(repeating: unit, count: n)
                 var out = ""
@@ -717,12 +717,12 @@ final class MarkupDecodeTests: XCTestCase {
     /// Fable review of the CHE-624 branch, F-2: the mixed twin's masks were laid on with every
     /// place of a stretch checked at every spot it shows, so one paragraph repeating a split key
     /// and a longer word holding it grew with the square of the repeats (4.8 s at 2,500, 13.6 s
-    /// at 5,000, debug). Four times the repeats must now take well under 5.5 times as long
-    /// (about 4 times now, over 7 before).
+    /// at 5,000, debug). Ten times the repeats must now take well under 14 times as long
+    /// (about 10 times now); this case has less room than the others, as it always had.
     func testMixedTwinOnARepeatedWordIsLinear() {
         let r = Redactor()
         let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
-        assertLinear("a repeated split key", repeats: 5_000, limit: 5.5) { n in
+        assertLinear("a repeated split key", repeats: 5_000, limit: 14) { n in
             let src = "<p>" + String(repeating: "\(a)&shy;\(b)&shy;X z\(k)Q ", count: n) + "</p>"
             var counts: [String: Int] = [:]
             let t = seconds { counts = r.redactMarkup(src, format: .markup).report.counts }
@@ -915,7 +915,7 @@ final class MarkupDecodeTests: XCTestCase {
     /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
     func testTextUnitsReadUnclosedOpenersInLinearTime() {
         for (unit, end, want) in [("<!--", "AKIA", ["AKIA"]), ("<a", "", [])] {
-            assertLinear("textUnits on \(unit)", repeats: 16_000) { n in
+            assertLinear("textUnits on \(unit)", repeats: 20_000) { n in
                 let src = String(repeating: unit, count: n) + end
                 var units: [MarkupDecode.TextUnit] = []
                 let t = seconds { units = MarkupDecode.textUnits(src) }
@@ -996,7 +996,7 @@ final class MarkupDecodeTests: XCTestCase {
             ("{\\rtf1 ", " ID{\\b AKIA}IOSF\(Self.body)", "}", .rtf),
         ]
         for (start, unit, end, format) in cases {
-            assertLinear("masked keys, \(unit.prefix(8)) in \(format)", repeats: 4_000) { n in
+            assertLinear("masked keys, \(unit.prefix(8)) in \(format)", repeats: 5_000) { n in
                 let src = start + String(repeating: unit, count: n) + end
                 var out = ""
                 let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
@@ -1358,7 +1358,7 @@ final class MarkupDecodeTests: XCTestCase {
              "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
         ]
         for (start, unit, end, format) in many {
-            assertLinear("rejected pairs in \(format)", repeats: 1_600) { n in
+            assertLinear("rejected pairs in \(format)", repeats: 2_000) { n in
                 let src = start + String(repeating: unit, count: n) + end
                 var out = ""
                 let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
