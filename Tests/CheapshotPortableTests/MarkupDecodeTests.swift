@@ -291,42 +291,64 @@ final class MarkupDecodeTests: XCTestCase {
 
     // MARK: - unclosed openers (CHE-289)
 
-    /// Seconds `body` takes. Each input below reads in a few milliseconds when every closer is
-    /// looked for once; main rescanned to the end of the file for every unclosed opener, which
-    /// on these inputs is billions of comparisons (tens of seconds in debug). The bound sits far
-    /// from both, so a noisy runner cannot flip it.
+    /// Seconds of CPU time `body` takes, so time spent waiting for a busy machine does not count.
+    /// Windows has no fine CPU clock here, so it gets a steady wall clock. A call that never comes
+    /// back stops the run after ten minutes, far past what any input below needs.
     private func seconds(_ body: () -> Void) -> Double {
-        let start = Date()
+        func now() -> Double {
+            #if os(Windows)
+            return Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+            #else
+            var t = timespec()
+            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)
+            return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
+            #endif
+        }
+        let hung = DispatchWorkItem { fatalError("MarkupDecodeTests: one timed call ran for ten minutes") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 600, execute: hung)
+        defer { hung.cancel() }
+        let start = now()
         body()
-        return Date().timeIntervalSince(start)
+        return now() - start
     }
-    private static let linearBound = 3.0
-    /// The split-view timing cases run the whole redactor on 2,000 to 5,000 pairs, and the Windows
-    /// runner took 3.1 s for one that macOS reads in about 1 s (PR #212). A quadratic pass takes
-    /// minutes at these sizes, so the Windows cap still catches one. Linux runs the same
-    /// swift-corelibs Foundation, so it gets the Windows cap. The iOS Simulator gets it too
-    /// (CHE-497): ios-core run 50336977090 took 3.05 to 3.83 s on three of these cases.
-    #if os(Windows) || os(Linux) || targetEnvironment(simulator)
-    private static let splitBound = 10.0
-    #else
-    private static let splitBound = linearBound
-    #endif
+
+    /// `run(n)` returns the seconds an input of `n` repeats takes. Four times the repeats must take
+    /// about four times as long, where a quadratic pass takes about sixteen (the CookieChain bound
+    /// of 8). A fixed limit in seconds failed on a busy Mac with nothing slow (3.15 to 3.46 s
+    /// against 3.0). The large input goes first, so one-time setup cannot make the small one look
+    /// slow and hide a quadratic pass. A miss is tried again, up to five times in 30 seconds, and
+    /// each size keeps its fastest.
+    private func assertLinear(_ what: String, repeats n: Int, limit: Double = 8, _ run: (Int) -> Double) {
+        var small = Double.infinity, large = Double.infinity, spent = 0.0
+        for _ in 0..<5 where spent < 30 && !(large / max(small, 1e-6) < limit) {
+            let l = run(n), s = run(n / 4)
+            large = min(large, l)
+            small = min(small, s)
+            spent += l + s
+        }
+        XCTAssertLessThan(large / max(small, 1e-6), limit, "\(what): \(n / 4) repeats took \(small) s, \(n) took \(large) s")
+    }
 
     /// Every `<!--` with no closer anywhere after it: only the opener goes, and finding that out
     /// takes one scan, not one per opener.
     func testUnclosedCommentsReadInLinearTime() {
-        let src = String(repeating: "<!--", count: 20_000) + "AKIA"
-        var out = ""
-        let t = seconds { out = MarkupDecode.renderedText(src) }
-        XCTAssertEqual(out, "AKIA")
-        XCTAssertLessThan(t, Self.linearBound, "unclosed comments took \(t) s")
+        assertLinear("unclosed comments", repeats: 16_000) { n in
+            let src = String(repeating: "<!--", count: n) + "AKIA"
+            var out = ""
+            let t = seconds { out = MarkupDecode.renderedText(src) }
+            XCTAssertEqual(out, "AKIA")
+            return t
+        }
         // One closer recurs while the other sits only at the end: each lookup for the far one
         // must reuse the place it was found, not scan to the end again (Neon review).
         for (unit, last) in [("<!-- -->", "--!>"), ("<!-- --!>", "-->")] {
-            let src = String(repeating: unit, count: 20_000) + last
-            let t = seconds { out = MarkupDecode.renderedText(src) }
-            XCTAssertEqual(out, last)
-            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+            assertLinear(unit, repeats: 16_000) { n in
+                let src = String(repeating: unit, count: n) + last
+                var out = ""
+                let t = seconds { out = MarkupDecode.renderedText(src) }
+                XCTAssertEqual(out, last)
+                return t
+            }
         }
     }
 
@@ -336,22 +358,26 @@ final class MarkupDecodeTests: XCTestCase {
         // The last case ends in a quote left open, so the scan from every `<a ` reaches the end
         // inside quotes and must not look for a `>` again each time (Neon review).
         for (unit, end) in [("<a", ""), ("<a x=\">\"", ""), ("<a ", "x=\""), ("<a ", "x='")] {
-            let src = String(repeating: unit, count: 20_000) + end
-            var out = ""
-            let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
-            XCTAssertEqual(out, src)
-            XCTAssertLessThan(t, Self.linearBound, "\(unit) repeated took \(t) s")
+            assertLinear(unit + end, repeats: 16_000) { n in
+                let src = String(repeating: unit, count: n) + end
+                var out = ""
+                let t = seconds { out = MarkupDecode.renderedText(src, separated: true) }
+                XCTAssertEqual(out, src)
+                return t
+            }
         }
     }
 
     /// `\u65{` with no `}`: each `{` is a fallback group only if it closes within 256
     /// characters, so no `{` needs a scan past that.
     func testRTFUnclosedFallbackGroupsReadInLinearTime() {
-        let src = "{\\rtf1 " + String(repeating: "\\u65{", count: 20_000)
-        var out = ""
-        let t = seconds { out = MarkupDecode.rtfText(src) }
-        XCTAssertEqual(out, String(repeating: "A", count: 20_000))
-        XCTAssertLessThan(t, Self.linearBound, "unclosed RTF groups took \(t) s")
+        assertLinear("unclosed RTF groups", repeats: 16_000) { n in
+            let src = "{\\rtf1 " + String(repeating: "\\u65{", count: n)
+            var out = ""
+            let t = seconds { out = MarkupDecode.rtfText(src) }
+            XCTAssertEqual(out, String(repeating: "A", count: n))
+            return t
+        }
     }
 
     /// Groups nested one in the other, each right after a `\uN`: `{\u65{\u65 ... {ab}}}`. Every
@@ -578,16 +604,19 @@ final class MarkupDecodeTests: XCTestCase {
         for src in ["<p>inter&shy;nation&shy;al&shy;iza&shy;tion</p>", "<p>123&shy;45&shy;6789</p>"] {
             XCTAssertEqual(r.redactMarkup(src, format: .markup).report.counts, [:], src)
         }
-        // Linear: 2,500 words with 4 soft hyphens each (10 readings apiece), and 20 words of
+        // Linear: 2,000 words with 4 soft hyphens each (10 readings apiece), and 16 words of
         // 2,000 characters with 3 (longer than any key, so not read again), then the key, which
         // is still read: no earlier word uses up a shared budget.
         let word = "ab&shy;cd&shy;ef&shy;gh&shy;ij "
         let long = String(repeating: "ab", count: 500) + "&shy;" + String(repeating: "cd", count: 500) + "&shy;x&shy;y "
-        for filler in [String(repeating: word, count: 2_500), String(repeating: long, count: 20)] {
-            var out = ""
-            let t = seconds { out = r.redactMarkup("<p>\(filler)\(head)&shy;\(tail)&shy;X</p>", format: .markup).text }
-            XCTAssertTrue(out.hasSuffix(" [AWS_KEY]X\n"), String(out.suffix(40)))
-            XCTAssertLessThan(t, Self.splitBound, "\(filler.prefix(16)) took \(t) s")
+        for (unit, repeats) in [(word, 2_000), (long, 16)] {
+            assertLinear("\(unit.prefix(16))", repeats: repeats) { n in
+                let filler = String(repeating: unit, count: n)
+                var out = ""
+                let t = seconds { out = r.redactMarkup("<p>\(filler)\(head)&shy;\(tail)&shy;X</p>", format: .markup).text }
+                XCTAssertTrue(out.hasSuffix(" [AWS_KEY]X\n"), String(out.suffix(40)))
+                return t
+            }
         }
     }
 
@@ -693,15 +722,13 @@ final class MarkupDecodeTests: XCTestCase {
     func testMixedTwinOnARepeatedWordIsLinear() {
         let r = Redactor()
         let k = Self.key, a = k.prefix(8), b = k.dropFirst(8)
-        func run(_ n: Int) -> Double {
+        assertLinear("a repeated split key", repeats: 5_000, limit: 5.5) { n in
             let src = "<p>" + String(repeating: "\(a)&shy;\(b)&shy;X z\(k)Q ", count: n) + "</p>"
             var counts: [String: Int] = [:]
             let t = seconds { counts = r.redactMarkup(src, format: .markup).report.counts }
             XCTAssertEqual(counts, ["AWS_KEY": n])
             return t
         }
-        let small = run(1_250), big = run(5_000)
-        XCTAssertLessThan(big / small, 5.5, "1,250 repeats took \(small) s, 5,000 took \(big) s")
     }
 
     /// CHE-624, Neon N1-4 on #228: the unjoined twins ran only when the source itself decoded a
@@ -887,15 +914,14 @@ final class MarkupDecodeTests: XCTestCase {
     /// CHE-289 holds for the split views' runs too: ``MarkupDecode/textUnits(_:)`` reads a file
     /// of unclosed comments or unclosed tags in one pass, as the rendered views do.
     func testTextUnitsReadUnclosedOpenersInLinearTime() {
-        let cases: [(String, [String])] = [
-            (String(repeating: "<!--", count: 20_000) + "AKIA", ["AKIA"]),
-            (String(repeating: "<a", count: 20_000), []),
-        ]
-        for (src, want) in cases {
-            var units: [MarkupDecode.TextUnit] = []
-            let t = seconds { units = MarkupDecode.textUnits(src) }
-            XCTAssertEqual(units.map(\.text), want)
-            XCTAssertLessThan(t, Self.linearBound, "textUnits took \(t) s")
+        for (unit, end, want) in [("<!--", "AKIA", ["AKIA"]), ("<a", "", [])] {
+            assertLinear("textUnits on \(unit)", repeats: 16_000) { n in
+                let src = String(repeating: unit, count: n) + end
+                var units: [MarkupDecode.TextUnit] = []
+                let t = seconds { units = MarkupDecode.textUnits(src) }
+                XCTAssertEqual(units.map(\.text), want)
+                return t
+            }
         }
     }
 
@@ -964,17 +990,19 @@ final class MarkupDecodeTests: XCTestCase {
     /// The split views read many keys the views before already masked in about the time those
     /// views take: each is looked for in the output once per pass, not one scan of the output per key.
     func testSplitViewsReadManyMaskedKeysInLinearTime() {
-        let n = 5_000
-        let cases: [(String, MarkupDecode.Format)] = [
-            ("{\\rtf1 " + String(repeating: " {\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
-            (String(repeating: "<p> AKIA<b></b>IOSF\(Self.body)</p>", count: n), .markup),
-            ("{\\rtf1 " + String(repeating: " ID{\\b AKIA}IOSF\(Self.body)", count: n) + "}", .rtf),
+        let cases: [(String, String, String, MarkupDecode.Format)] = [
+            ("{\\rtf1 ", " {\\b AKIA}IOSF\(Self.body)", "}", .rtf),
+            ("", "<p> AKIA<b></b>IOSF\(Self.body)</p>", "", .markup),
+            ("{\\rtf1 ", " ID{\\b AKIA}IOSF\(Self.body)", "}", .rtf),
         ]
-        for (src, format) in cases {
-            var out = ""
-            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
-            XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
-            XCTAssertLessThan(t, Self.splitBound, "\(n) masked keys in \(format) took \(t) s")
+        for (start, unit, end, format) in cases {
+            assertLinear("masked keys, \(unit.prefix(8)) in \(format)", repeats: 4_000) { n in
+                let src = start + String(repeating: unit, count: n) + end
+                var out = ""
+                let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+                XCTAssertFalse(out.contains(Self.body), "leaks in \(format)")
+                return t
+            }
         }
     }
 
@@ -1323,18 +1351,20 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertTrue(out.contains("[TOKEN]") && !out.contains("IOSF\(Self.body)more"), "unmasks the token: \(out)")
         // Each edit is checked on its own only after the whole result fails, and in about the time
         // the views take, with many pairs to reject.
-        let n = 2_000
-        let many: [(String, MarkupDecode.Format)] = [
-            ("{\\rtf1\\ansi " + String(repeating: "ghp_user{\\b AKIA}IOSF\(Self.body)\\par ", count: n)
-             + "ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
-            (String(repeating: "<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n", count: n)
-             + "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
+        let many: [(String, String, String, MarkupDecode.Format)] = [
+            ("{\\rtf1\\ansi ", "ghp_user{\\b AKIA}IOSF\(Self.body)\\par ",
+             "ID{\\b AKIA}IOSF\(Self.body)\\par}", .rtf),
+            ("", "<p>ghp_user<i>AKIA</i>IOSF\(Self.body)</p>\n",
+             "<p><span>ID</span>AKIA<b></b>IOSF\(Self.body)</p>", .markup),
         ]
-        for (src, format) in many {
-            var out = ""
-            let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
-            XCTAssertFalse(out.contains("IDAKIA"), "leaks in \(format)")
-            XCTAssertLessThan(t, Self.splitBound, "\(n) rejected pairs in \(format) took \(t) s")
+        for (start, unit, end, format) in many {
+            assertLinear("rejected pairs in \(format)", repeats: 1_600) { n in
+                let src = start + String(repeating: unit, count: n) + end
+                var out = ""
+                let t = seconds { out = Redactor().redactMarkup(src, format: format).text }
+                XCTAssertFalse(out.contains("IDAKIA"), "leaks in \(format)")
+                return t
+            }
         }
     }
 
