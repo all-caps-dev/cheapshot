@@ -44,9 +44,11 @@ floors_filter() {
 
 # Both Linux gates need the set of completed methods, including their named
 # sentinel. Serial XCTest summary counts remain the authority on other paths.
-# Sets executed to the unique pass count and parallel_cases for suite_count.
+# Sets executed to the unique pass count, and parallel_cases and parallel_log for suite_count.
 parallel_cases=
+parallel_log=
 read_parallel_log() {
+  parallel_log=$1
   parallel_cases=$(awk '
     # Linux SwiftPM --parallel --verbose emits one complete XCTest report per method.
     # Count a unique method only after the matching suite finishes with one non-skipped test.
@@ -82,6 +84,10 @@ read_parallel_log() {
     }
   ' "$1") || return 1
   executed=$(printf '%s\n' "$parallel_cases" | awk 'NF { n++ } END {print n+0}')
+  if [ "$executed" -eq 0 ] && grep -q "Test Case '.*' passed" "$1"; then
+    echo "FAIL: tests passed, but no parallel report could be read: has swift test --parallel --verbose changed its output?"
+    return 1
+  fi
   printf '%s\n' "$parallel_cases" | grep -Fxq "$2" || {
     echo "FAIL: no completed parallel report for $2"
     return 1
@@ -95,6 +101,8 @@ read_parallel_log() {
 suite_count() {
   # A successful parallel parse always contains at least the named method.
   if [ -n "$parallel_cases" ]; then
+    # Counts from one log say nothing about another, so a different log counts as no tests.
+    [ "$2" = "$parallel_log" ] || { echo "FAIL: $2 is not the parallel log that was read" >&2; echo 0; return; }
     printf '%s\n' "$parallel_cases" | awk -F '[.]' -v name="$1" '$1 == name { n++ } END {print n+0}'
     return
   fi

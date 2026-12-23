@@ -302,6 +302,14 @@ for group in redaction redact-portable; do
     fi
   done
 done
+# Counts from one parallel log must not answer for another, and an unreadable format says so.
+parallel_fixture redaction GoldenTests.testGoldenCases repeat
+got=$( . scripts/lib-test-floors.sh; read_parallel_log "$stub/log" GoldenTests.testGoldenCases
+  echo "$(suite_count GoldenTests "$stub/log") $(suite_count GoldenTests "$stub/other" 2>/dev/null)" )
+case $got in [1-9]*" 0") ;; *) echo "FAIL: parallel counts for the log read and another log: $got"; fail=1 ;; esac
+printf "Test Case 'GoldenTests.testGoldenCases' passed (0.001 seconds)\n" >"$stub/log"
+expect fail "parallel format not understood" "$r --parallel-log $stub/log" 1
+grep -q 'no parallel report could be read' "$stub/out" || { echo "FAIL: unread parallel format not named"; fail=1; }
 printf '#!/bin/sh\necho Darwin\n' >"$stub/uname"
 
 # A floor file must hold one whole number, so a typo cannot turn a floor into 0.
