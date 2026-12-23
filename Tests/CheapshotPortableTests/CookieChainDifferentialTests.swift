@@ -91,6 +91,13 @@ final class CookieChainDifferentialTests: XCTestCase {
                all: { CookieChainMainB86E4E0.ranges(in: $0) }, redactor: Redactor(rules: baseB86Rules))
     }
 
+    /// Swift: whether rules 10b, 13 or 14 change the output of `s`. af48ce4 has them and not rule 15; the
+    /// regex pass alone has none of them. The fuzz tests ask this of every tenth string, so a generator
+    /// change that stops making those shapes fails instead of passing on rule 15's strings alone.
+    private static func olderRulesFire(_ s: String, af48ce4: Redactor, regexOnly: Redactor) -> Bool {
+        af48ce4.redact(s).text != regexOnly.redact(s).text
+    }
+
     /// Swift: the first range of `inner` that no single range of `outer` holds whole, if any.
     private static func uncovered(_ inner: [NSRange], by outer: [NSRange]) -> NSRange? {
         inner.first { w in !outer.contains { $0.location <= w.location && NSMaxRange($0) >= NSMaxRange(w) } }
@@ -194,7 +201,7 @@ final class CookieChainDifferentialTests: XCTestCase {
         // Exactly one builtin is the Cookie rule with late hits, and the swap above reached it.
         XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
         XCTAssertEqual(Self.baseAFRules.filter(Self.isCookieRule).count, 1)
-        let live = Redactor(), oracles = [Self.newestOracle()]
+        let live = Redactor(), oracles = [Self.newestOracle()], regexOnly = Redactor(rules: Self.regexOnlyRules)
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -240,27 +247,30 @@ final class CookieChainDifferentialTests: XCTestCase {
         let frags = chainFrags + lateFrags + looseFrags + missedFrags + commaFrags + accepted + refused
 
         let count = Self.large ? 400_000 : 60_000
-        let shards = try Sharded.run { shard, of -> [Tally] in
+        let shards = try Sharded.run { shard, of -> (ts: [Tally], older: Int) in
             var state: UInt64 = 0xC00C_1E13_D1FF   // fixed seed
             func next(_ n: Int) -> Int {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 return Int(state % UInt64(n))
             }
-            var ts = oracles.map { _ in Tally() }
+            var ts = oracles.map { _ in Tally() }, older = 0
             cases: for i in 0..<count {
                 var s = ""
                 for _ in 0..<(2 + next(15)) { s += frags[next(frags.count)] }   // 2 to 16 fragments
                 guard i % of == shard else { continue }
                 if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+                if i % 10 == 0, Self.olderRulesFire(s, af48ce4: oracles[0].redactor, regexOnly: regexOnly) { older += 1 }
             }
-            return ts
+            return (ts, older)
         }
-        let ts = Self.total(shards)
+        let ts = Self.total(shards.map(\.ts)), older = shards.reduce(0) { $0 + $1.older }
         for (k, o) in oracles.enumerated() {
             print("cookie differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
             XCTAssertEqual(ts[k].losses, 0)
         }
         XCTAssertGreaterThanOrEqual(ts[0].outputsWidened, 700, "too few strings where rule 15 changed the output against af48ce4: the run proves nothing")
+        print("cookie differential: rules 10b, 13 or 14 changed \(older) of \(count / 10) sampled strings")
+        XCTAssertGreaterThanOrEqual(older, count / 200, "too few strings where rules 10b, 13 or 14 changed the output: the run proves nothing about them")
     }
 
     /// Rule 15's shapes (CHE-146 item 4b): cues, pair openings and JSON pieces (brackets,
@@ -354,7 +364,7 @@ final class CookieChainDifferentialTests: XCTestCase {
     func testNestedCueNeverLessThanMain() throws {
         XCTAssertEqual(Rule.builtin.filter(Self.isCookieRule).count, 1)
         XCTAssertEqual(Self.baseAFRules.filter(Self.isCookieRule).count, 1)
-        let live = Redactor(), oracles = [Self.newestOracle()]
+        let live = Redactor(), oracles = [Self.newestOracle()], regexOnly = Redactor(rules: Self.regexOnlyRules)
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let m = Self.m
 
@@ -373,13 +383,13 @@ final class CookieChainDifferentialTests: XCTestCase {
         let frags = cues + openings + pieces + accepted + refused
 
         let count = Self.large ? 400_000 : 60_000
-        let shards = try Sharded.run { shard, of -> [Tally] in
+        let shards = try Sharded.run { shard, of -> (ts: [Tally], older: Int) in
             var state: UInt64 = 0xC0_0C1E_175D   // fixed seed
             func next(_ n: Int) -> Int {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 return Int(state % UInt64(n))
             }
-            var ts = oracles.map { _ in Tally() }
+            var ts = oracles.map { _ in Tally() }, older = 0
             cases: for i in 0..<count {
                 var s = ""
                 for _ in 0..<(2 + next(15)) {   // 2 to 16 fragments
@@ -393,17 +403,20 @@ final class CookieChainDifferentialTests: XCTestCase {
                 }
                 guard i % of == shard else { continue }
                 if try !Self.checkAll(s, i, live: live, oracles: oracles, token: token, &ts) { break cases }
+                if i % 10 == 0, Self.olderRulesFire(s, af48ce4: oracles[0].redactor, regexOnly: regexOnly) { older += 1 }
             }
-            return ts
+            return (ts, older)
         }
-        let ts = Self.total(shards)
+        let ts = Self.total(shards.map(\.ts)), older = shards.reduce(0) { $0 + $1.older }
         for (k, o) in oracles.enumerated() {
             print("cookie nested-cue differential vs \(o.name): \(count) strings, \(ts[k].losses) losses, \(ts[k].rangesWidened) scanner ranges widened, \(ts[k].outputsWidened) redactor outputs widened")
             XCTAssertEqual(ts[k].losses, 0)
         }
         let t = ts[0]
         // No vacuous pass: the nested shapes must come up and the live rule must add to them.
-        XCTAssertGreaterThanOrEqual(t.outputsWidened, count / 200, "too few strings where the live rule changed the output: the run proves nothing")
+        XCTAssertGreaterThanOrEqual(t.outputsWidened, count / 200, "too few strings where rule 15 changed the output against af48ce4: the run proves nothing")
+        print("cookie nested-cue differential: rules 10b, 13 or 14 changed \(older) of \(count / 10) sampled strings")
+        XCTAssertGreaterThanOrEqual(older, count / 30, "too few strings where rules 10b, 13 or 14 changed the output: the run proves nothing about them")
     }
 
     /// The false-hit count: the live redactor and one with only the Cookie rule's regex pass, over
