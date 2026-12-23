@@ -69,13 +69,14 @@ const REFUSED_CODE = -32000
 type Json = Record<string, unknown>
 type Item = Json & { type?: unknown }
 
-type Counts = { imageTokens: number; textTokens: number; redactions: number }
+/** `unredacted`: a person ran `cheapshot redaction off`, so the text was sent as read. */
+type Counts = { imageTokens: number; textTokens: number; redactions: number; unredacted?: boolean }
 export type Read = Counts & { text: string; saved: number }
 
 /** Match paste-plugin/hooks/core.ts shortLine while keeping this proxy standalone. */
-function savingsLine(n: number, { imageTokens, textTokens, redactions }: Counts): string {
+function savingsLine(n: number, { imageTokens, textTokens, redactions, unredacted }: Counts): string {
   const many = n === 1 ? '' : `, ${n} imgs`
-  const secrets = redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
+  const secrets = unredacted ? 'redaction is OFF' : redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
   if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secrets}`
   const diff = imageTokens - textTokens
   const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
@@ -119,12 +120,14 @@ export const cheapshotOcr: Ocr = (file, signal) =>
       }
       if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
       let out: {
-        redacted?: unknown; image_tokens?: unknown; text_tokens?: unknown
+        redacted?: unknown; redaction_switch?: unknown; image_tokens?: unknown; text_tokens?: unknown
         results?: Array<{ text?: unknown; error?: unknown; redactions?: Record<string, unknown> }>
       }
       try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
       // Only text cheapshot says it redacted goes on (cheapshot 0.7.1 and newer say so).
-      if (out.redacted !== true) return reject(new Refused('cheapshot did not say it redacted the text'))
+      // The one exception is a person's own `cheapshot redaction off`, which it names.
+      const unredacted = out.redacted === false && out.redaction_switch === 'off'
+      if (out.redacted !== true && !unredacted) return reject(new Refused('cheapshot did not say it redacted the text'))
       const r = out.results?.[0]
       if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapshot returned no text for the image'))
       // Tokens saved, with cheapshot's own formula (Pipeline.savings): image tokens minus text
@@ -135,7 +138,7 @@ export const cheapshotOcr: Ocr = (file, signal) =>
       for (const count of Object.values(r.redactions ?? {})) {
         if (typeof count === 'number') redactions += count
       }
-      resolve({ text: r.text, saved: Math.max(0, img - txt), imageTokens: img, textTokens: txt, redactions })
+      resolve({ text: r.text, saved: Math.max(0, img - txt), imageTokens: img, textTokens: txt, redactions, ...(unredacted ? { unredacted } : {}) })
     })
   })
 
@@ -213,7 +216,7 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
   const out: Item[] = []
   let n = 0
   let saved = 0
-  const counts = { imageTokens: 0, textTokens: 0, redactions: 0 }
+  const counts: Counts = { imageTokens: 0, textTokens: 0, redactions: 0 }
   for (const item of input) {
     if (!isImage(item)) { out.push(item); continue }
     n += 1
@@ -231,10 +234,11 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
     counts.imageTokens += read.imageTokens
     counts.textTokens += read.textTokens
     counts.redactions += read.redactions
+    if (read.unredacted) counts.unredacted = true
     const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
-      text: `[image ${n}, read on device by cheapshot: OCR text, secrets redacted]\n${body}\n[end of image ${n}]`,
+      text: `[image ${n}, read on device by cheapshot: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
       text_elements: [],
     })
   }
@@ -388,7 +392,7 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       }
       toEngine(JSON.stringify(out), out)
       forwardedImages += countImages(out) // 0: checked just above and again in toEngine
-      if (converted > 0) log(`${method}: ${converted} image item(s) sent as redacted text; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
+      if (converted > 0) log(`${method}: ${converted} image item(s) sent as ${counts.unredacted ? 'text, redaction OFF' : 'redacted text'}; image items forwarded: ${forwardedImages}; tokens saved: ${saved}`)
     } catch (e) {
       const why = e instanceof Refused ? e.message : `unexpected error: ${(e as Error).message}`
       log(`${method}: rejected, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)

@@ -10,7 +10,7 @@ hero:
   tagline: When you paste an image into chat, the words are usually all your agent needs. Cheapshot turns screenshots, PDFs and screen recordings into text on your Mac so you stop paying for pixels on every turn, then redacts secrets before anything leaves your Mac.
   actions:
     - text: Get started
-      link: /cheapshot/install/
+      link: /install/
       icon: right-arrow
       attrs:
         class: hero-btn-start
@@ -28,7 +28,7 @@ import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 
 <div class="home-intro">
 
-Over the 60 days to 2026-12-21 in the maintainer's [ledger](/cheapshot/ledger/), Cheapshot saved **4,481,773 tokens across 4,159 runs** of screenshots and PDFs (83% on screenshots, 68% on PDFs). Video, counted separately, saved 96%. Because every pasted image is resent on every later turn, savings compound across a conversation. In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. Once the text is extracted on your Mac, Cheapshot [redacts secrets](/cheapshot/redaction/) before anything leaves it. The [introduction](/cheapshot/introduction/) explains the numbers and when text saves little.
+Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapshot saved **4,481,773 tokens across 4,159 runs** of screenshots and PDFs (83% on screenshots, 68% on PDFs). Video, counted separately, saved 96%. Because every pasted image is resent on every later turn, savings compound across a conversation. In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. Once the text is extracted on your Mac, Cheapshot [redacts secrets](/redaction/) before anything leaves it. The [introduction](/introduction/) explains the numbers and when text saves little.
 
 </div>
 
@@ -38,7 +38,7 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/cheapshot/ledger/),
     An image is sent again on every later turn. On a real screenshot, 1,018 image
     tokens became 37 text tokens.
 
-    The [ledger](/cheapshot/ledger/) counts each image once, so a long conversation
+    The [ledger](/ledger/) counts each image once, so a long conversation
     saves more than it shows. Over a 50 turn conversation:
     **50,900 tokens sent as pixels, 1,850 sent as words.**
   </Card>
@@ -47,7 +47,7 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/cheapshot/ledger/),
     Cheapshot replaces API keys, tokens, passwords and private hostnames with
     `[AWS_KEY]` style labels on your Mac, before any text leaves it.
 
-    [How redaction works](/cheapshot/redaction/).
+    [How redaction works](/redaction/).
   </Card>
   <Card title="Screenshots, PDFs and recordings" icon="seti:video">
     PNG, JPEG, HEIC, WebP, GIF, TIFF and other images macOS can open, plus PDF
@@ -56,7 +56,7 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/cheapshot/ledger/),
     transcript (17 scene frames) in 35 seconds on an M4 Pro Mac mini, **31,348 image tokens to
     1,133, 96% saved.**
 
-    [How video works](/cheapshot/video/).
+    [How video works](/video/).
   </Card>
 </CardGrid>
 </div>
@@ -64,5 +64,5 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/cheapshot/ledger/),
 <Aside type="caution" title="Redaction is best-effort, not a guarantee">
 OCR can garble a secret and the rules can miss it, so don't point Cheapshot at
 anything that must never leak.
-[What redaction does not promise](/cheapshot/redaction/#what-redaction-does-not-promise).
+[What redaction does not promise](/redaction/#what-redaction-does-not-promise).
 </Aside>

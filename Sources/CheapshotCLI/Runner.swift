@@ -21,18 +21,36 @@ public enum CLI {
         case .ledger(let json, let migrate, let days, let byMode, let bySession):
             return runLedger(json: json, migrate: migrate, days: days, byMode: byMode, bySession: bySession, io: io)
         case .allow(let path): return runAllow(path: path, io: io)
+        case .redaction(let action): return runRedaction(action, io: io)
         case .notePassthrough(let reason):
             // Keep this 0 (CHE-436): exit 2 from the note path must mean only a usage error, which
             // writes nothing. The Read hook's note() resends the note without --session on exit 2,
             // so a 2 after record() would count one pass-through twice.
             record(.passthrough(reason: reason), opts, io)
             return 0
+        default: break
+        }
+
+        // The one place that reads the lasting switch. A read then runs as with --raw: no rule, rules
+        // file, preset or --all-rules is looked at. The notice comes last on stderr, because the
+        // plugin hooks take the first line there as a failed read's own error.
+        if switchApplies(to: opts.command),
+           let since = RedactionSwitch.state(environment: io.environment, home: io.home).offSince {
+            opts.redact = false
+            opts.redactionOffSince = since
+        }
+        defer {
+            // prompt-pixels runs on every prompt and says it in its own JSON, only when it matters.
+            if let since = opts.redactionOffSince, !isPromptPixels(opts.command) { io.err(redactionOffNotice(since)) }
+        }
+
+        switch opts.command {
         // #pixels (PR 2). Neither loads the rules here: a redeem masks nothing, and
         // prompt-pixels loads them itself only when it has an image to mask, so a broken rules
         // file still gets its JSON answer (PromptPixels.swift).
         case .redeem(let path): return PromptPixels.redeem(path: path, opts, io: io)
         case .promptPixels(let cwd, let tool):
-            return PromptPixels.run(cwd: cwd, tool: tool, session: opts.session, io: io)
+            return PromptPixels.run(cwd: cwd, tool: tool, session: opts.session, switchedOff: opts.switchedOff, io: io)
         // #originals (CHE-903). The list loads every rule itself; the copy reads no rules.
         case .promptOriginals: return PromptOriginals.list(io: io)
         case .promptOriginalsCopy(let path, let sha, let out): return PromptOriginals.copy(path: path, sha256: sha, out: out, io: io)
@@ -53,7 +71,7 @@ public enum CLI {
         }
 
         switch opts.command {
-        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels,
+        case .help, .version, .ledger, .allow, .notePassthrough, .listRules, .redeem, .promptPixels, .redaction,
              .promptOriginals, .promptOriginalsCopy:
             preconditionFailure("handled above")
         case .mask(let path, let out): return runMask(opts, path: path, out: out, redactor: redactor ?? Redactor(), io: io)
@@ -63,8 +81,8 @@ public enum CLI {
         case .newest(let dir, let n): return runNewest(opts, dir: dir, count: n, redactor: redactor, io: io)
         case .cleanshot(let n): return runNewest(opts, dir: cleanshotDir(home: io.home), count: n, redactor: redactor, io: io)
         case .clipboard:
-            // Options refuses --raw with --clipboard, so a nil redactor here is a bug; fail closed.
-            guard let redactor = redactor else { io.err("cheapshot: --clipboard always redacts\n"); return 2 }
+            // Options refuses --raw with --clipboard, so only the switch may leave no redactor here.
+            guard redactor != nil || opts.switchedOff else { io.err("cheapshot: --clipboard always redacts\n"); return 2 }
             return runClipboard(opts, redactor: redactor, io: io)
         // A nil redactor means --raw, which redact's parser refuses; an empty one is refused (exit 2) in runRedact.
         case .redact(let r): return runRedact(opts, r, redactor: redactor ?? Redactor(rules: []), io: io)
@@ -78,13 +96,13 @@ public enum CLI {
         do { paths = try newest(in: dir, count: count) }
         catch {
             let message = "cannot read directory: \(error.localizedDescription)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
             io.err("cheapshot: cannot read directory \(dir): \(error.localizedDescription)\n")
             return 1
         }
         guard !paths.isEmpty else {
             let message = "no images or PDFs in \(dir)"
-            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+            if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
             io.err("cheapshot: \(message)\n")
             return 1
         }
@@ -155,12 +173,13 @@ public enum CLI {
                 if let lost = partial[$0.name] { row["partial"] = lost }
                 return row
             }
-            let object: [String: Any] = [
+            var object: [String: Any] = [
                 "version": cheapshotVersion, "preset": selection.preset,
                 "presets": RuleCatalog.presets.map(\.name),
                 "disabled": selection.disabled, "partial": partial, "rules": rules,
                 "custom": selection.customRules.map(\.name),
             ]
+            if opts.switchedOff { object["redaction_switch"] = "off" }
             return emit(object, io) ? 0 : 1
         }
         let width = RuleCatalog.names.map(\.count).max() ?? 0
@@ -250,10 +269,13 @@ public enum CLI {
     /// Every payload, not only raw ones, so a consumer can require `redacted: true` and read a
     /// payload without the key (a binary older than 0.7.1) as unknown rather than as redacted.
     /// Required, so no read path can leave it out by accident.
-    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil, redacted: Bool) -> [String: Any] {
+    /// `redaction_switch: "off"` is there only when `cheapshot redaction off` is why `redacted` is
+    /// false, so a caller that refuses unredacted text can tell the person's choice from anything else.
+    static func payload(_ results: [[String: Any]], imageTokens: Int, textTokens: Int, rules: RulesMark? = nil, redacted: Bool, switchedOff: Bool = false) -> [String: Any] {
         var p: [String: Any] = ["version": cheapshotVersion, "results": results, "image_tokens": imageTokens, "text_tokens": textTokens,
                                 "redacted": redacted]
         if let rules = rules { p["rules"] = rules.json }
+        if switchedOff { p["redaction_switch"] = "off" }
         return p
     }
 
@@ -788,11 +810,12 @@ public enum CLI {
     /// source itself. CHE-916: it was $TMPDIR/cheapshot-masked, which a sandboxed agent shell can
     /// write, so it could swap the copy around the ticket check. The folder keeps its name, which
     /// the Read hook matches on (`*/cheapshot-masked/*`).
-    static func defaultMaskURL(for path: String, _ io: CLIIO) -> URL {
+    /// `tag` is "unredacted" for a #pixels copy made while redaction is off, so its name never says masked.
+    static func defaultMaskURL(for path: String, tag: String = "masked", _ io: CLIIO) -> URL {
         Ledger.resolveURL(environment: io.environment, home: io.home)
             .deletingLastPathComponent()
             .appendingPathComponent("cheapshot-masked", isDirectory: true)
-            .appendingPathComponent(copyName(for: path, tag: "masked"))
+            .appendingPathComponent(copyName(for: path, tag: tag))
     }
 
     /// Mask runs sweep the default folder of copies older than this before writing a new one
@@ -837,6 +860,16 @@ public enum CLI {
     /// The first half of `mask`, shared with `prompt-pixels`: the file checks, the decode and the
     /// mask itself. Writes nothing, so a caller decides where the copy goes and what it unlocks.
     static func computeMask(path: String, redactor: Redactor, minConfidence: Float) -> Result<MaskResult, MaskFailure> {
+        loadForMask(path: path).flatMap { image in
+            do { return .success(try maskForFile(image, redactor, minConfidence)) }
+            catch let f as Masker.Failure {
+                return .failure(MaskFailure(message: "\(f)", visionDegraded: f.visionDegraded, checkTimedOut: f.checkTimedOut))
+            } catch { return .failure(MaskFailure(message: "\(error)")) }
+        }
+    }
+
+    /// The file checks and the decode of `computeMask`, without the mask.
+    static func loadForMask(path: String) -> Result<CGImage, MaskFailure> {
         guard FileManager.default.fileExists(atPath: path) else { return .failure(MaskFailure(message: "no such file \(path)")) }
         // A link is typed by what it points at (CHE-253's rule, shared with the read path), so
         // `shot.png -> doc.pdf` is a PDF; the path's own `.pdf` name is refused too.
@@ -844,18 +877,14 @@ public enum CLI {
         guard (path as NSString).pathExtension.lowercased() != "pdf", Pipeline.kind(ofPath: path) != .pdf else {
             return .failure(notPDF)
         }
-        do {
-            // The read path's decode (CHE-65), so mask reads the pixels a plain read would. A PDF
-            // with no `.pdf` name anywhere (renamed, hardlinked, or a link to an extensionless
-            // file) is refused by its bytes, from the image source the decode uses (CHE-802).
-            switch ImageLoader.decodeFileRefusingPDF(path: path) {
-            case .pdf: return .failure(notPDF)
-            case .unreadable: return .failure(MaskFailure(message: "cannot read image \(path)"))
-            case .image(let image, _): return .success(try maskForFile(image, redactor, minConfidence))
-            }
-        } catch let f as Masker.Failure {
-            return .failure(MaskFailure(message: "\(f)", visionDegraded: f.visionDegraded, checkTimedOut: f.checkTimedOut))
-        } catch { return .failure(MaskFailure(message: "\(error)")) }
+        // The read path's decode (CHE-65), so mask reads the pixels a plain read would. A PDF
+        // with no `.pdf` name anywhere (renamed, hardlinked, or a link to an extensionless
+        // file) is refused by its bytes, from the image source the decode uses (CHE-802).
+        switch ImageLoader.decodeFileRefusingPDF(path: path) {
+        case .pdf: return .failure(notPDF)
+        case .unreadable: return .failure(MaskFailure(message: "cannot read image \(path)"))
+        case .image(let image, _): return .success(image)
+        }
     }
 
     /// The second half of `mask`, shared with `prompt-pixels`: writes the PNG `encode` returns to
@@ -977,7 +1006,7 @@ public enum CLI {
             // A read error (closed stdin, a directory on stdin) fails the same way as bad bytes.
             let data = try? readData()
             guard let s = data.flatMap(Pipeline.decodeText) else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
                 io.err(data == nil ? "cheapshot: cannot read stdin\n"
                                    : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
@@ -987,7 +1016,7 @@ public enum CLI {
             // An embedder's String reader gets the same NUL refusal as the byte reader (CHE-480).
             let s = io.readStdin()
             guard !s.unicodeScalars.contains("\u{0}") else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
                 io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
@@ -997,7 +1026,7 @@ public enum CLI {
             // CHE-480).
             let data = FileManager.default.contents(atPath: path)
             guard let s = data.flatMap(Pipeline.decodeText) else {
-                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+                if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
                 io.err(data == nil ? "cheapshot: cannot read \(path)\n"
                                    : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
@@ -1034,7 +1063,7 @@ public enum CLI {
             var entry: [String: Any] = ["file": path, "text": text, "redactions": report.counts,
                                         "image_tokens": it, "text_tokens": tt]
             if let costError { entry["cost_error"] = costError }
-            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
+            guard emit(payload([entry], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) else { return 1 }
         } else {
             io.out(text + "\n")
         }
@@ -1138,7 +1167,7 @@ public enum CLI {
 
         let totalImage = pdfs.imageTokens + images.imageTokens
         let totalText = pdfs.textTokens + images.textTokens + textTokens
-        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark, redacted: opts.redact), io) { return 1 }
+        if opts.json, !emit(payload(results, imageTokens: totalImage, textTokens: totalText, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) { return 1 }
         let ok = paths.count - failed
         // One line per kind present, so a PDF run never reports itself as measured image savings.
         for entry in Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: opts.redact) { record(entry, opts, io) }
@@ -1218,8 +1247,8 @@ public enum CLI {
     /// screenshot-like image (likely a cold start), or a masked copy OCR could not prove safe.
     /// Once the clipboard has been written the run exits 0: an exit code never claims the
     /// clipboard is untouched when it is not.
-    static func runClipboard(_ opts: Options, redactor: Redactor, io: CLIIO) -> Int32 {
-        let redaction = Pipeline.Redaction.redact(redactor)
+    static func runClipboard(_ opts: Options, redactor: Redactor?, io: CLIIO) -> Int32 {
+        let redaction = CLI.redaction(redactor)
         /// False once a `--json` error envelope could not be emitted (CHE-733: no ledger line then).
         var failureEmitted = true
         func fail(_ message: String, code: Int32 = 1, entry: [String: Any]? = nil) -> Int32 {
@@ -1227,7 +1256,7 @@ public enum CLI {
                 var r = entry ?? ["file": "clipboard"]
                 r["error"] = message
                 let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
-                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io)
+                failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io)
             }
             io.err("cheapshot: \(message)\n")
             return code
@@ -1335,7 +1364,7 @@ public enum CLI {
         // A read happened, so it is recorded the way a file read records it, blank or not. The
         // lines are written only once the run's output is out: a --json emit that fails (CHE-733)
         // must not leave a ledger line for a read no caller saw.
-        let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: true)
+        let ledgerLines = Pipeline.ledgerEntries(pdfs: pdfs, images: images, redacted: opts.redact)
         func writeLedger() { for e in ledgerLines { record(e, opts, io) } }
         /// A failure after the read: the read is still recorded, as before CHE-733. Only a
         /// --json error envelope that cannot be emitted leaves no line.
@@ -1356,7 +1385,12 @@ public enum CLI {
         var entryOut = entry
         if opts.clipboardOut {
             let payload: ClipboardPayload
-            if let source = maskSource {
+            if let source = maskSource, opts.switchedOff {
+                // Redaction switched off: nothing is painted; the copy only loses its metadata.
+                do { payload = .png(try Masker.unmaskedPNG(try source())) }
+                catch { return failAfterRead("could not make the copy; clipboard left untouched") }
+                entryOut["clipboard_out"] = "image"
+            } else if let source = maskSource, let redactor {
                 // The same masker `cheapshot mask` uses: every redacted or low-confidence line
                 // painted black, re-read until clean, and a blank screenshot refused (#29). Every
                 // failure leaves the clipboard alone; only an unproven copy exits 3 (see below).
@@ -1390,7 +1424,8 @@ public enum CLI {
                 catch { return failAfterRead("could not encode the masked copy; clipboard left untouched") }
                 entryOut["clipboard_out"] = "image"
             } else {
-                // Only redacted text: `text` came out of the redactor (C1: never the raw read).
+                // Only redacted text: `text` came out of the redactor (C1: never the raw read),
+                // unless the person switched redaction off.
                 payload = .text(text)
                 entryOut["clipboard_out"] = "text"
             }
@@ -1399,7 +1434,7 @@ public enum CLI {
             // can fail is left for after the write. A result that cannot be built stops here.
             var json: String? = nil
             if opts.json {
-                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact)) }
+                do { json = try Output.json(CLI.payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff)) }
                 // failAfterRead, like every other failure after the read: the read is recorded only
                 // when the error envelope reached the caller (today that envelope fails too).
                 catch { return failAfterRead("could not build the --json result (\(error)); clipboard left untouched") }
@@ -1411,7 +1446,9 @@ public enum CLI {
             guard clip.replace(with: payload) else {
                 return failAfterRead("could not write the clipboard; it is now empty and the original is gone (copy it again)")
             }
-            let what = entryOut["clipboard_out"] as? String == "image" ? "the masked image" : "the redacted text"
+            let isImage = entryOut["clipboard_out"] as? String == "image"
+            let what = opts.switchedOff ? (isImage ? "the image, nothing hidden" : "the text, not redacted")
+                                        : (isImage ? "the masked image" : "the redacted text")
             io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
             // Printing a built string cannot fail, so the exit is 0 from here on, and the ledger
             // line goes down only once the output is out (CHE-733).
@@ -1420,7 +1457,7 @@ public enum CLI {
             return 0
         }
         if opts.json {
-            guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
+            guard emit(payload([entryOut], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) else { return 1 }
             writeLedger()
         } else {
             io.out(text + "\n")
@@ -1442,7 +1479,7 @@ public enum CLI {
     static func runVideo(_ opts: Options, path: String, redactor: Redactor?, io: CLIIO,
                          transcriber: (Options, Redactor?) -> VideoTranscriber = ffmpegTranscriber) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
             io.err("cheapshot: no such video \(path)\n")
             return 1
         }
@@ -1450,12 +1487,12 @@ public enum CLI {
         let t: VideoTranscript
         do { t = try await transcriber.transcribe(URL(fileURLWithPath: path), maxFrames: opts.maxFrames) }
         catch {
-            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
             io.err("cheapshot: \(error)\n")
             return 1
         }
         guard t.frameCount > 0 else {
-            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact), io) }
+            if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
             io.err("cheapshot: no frames extracted\n")
             return 1
         }
@@ -1469,7 +1506,7 @@ public enum CLI {
                                  "segments": segs, "frames": t.frameCount, "failed_frames": t.failedFrames,
                                  "redactions": t.redactions.counts,
                                  "image_tokens": t.imageTokens, "text_tokens": tt]],
-                               imageTokens: t.imageTokens, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact), io) else { return 1 }
+                               imageTokens: t.imageTokens, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) else { return 1 }
         } else {
             io.out(body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
         }

@@ -74,6 +74,12 @@ public enum Masker {
         return (try pngData(image), image.width, image.height, decoded.frames)
     }
 
+    /// `image` as the PNG `pngData` writes, with nothing painted and no metadata: what `#pixels` and
+    /// `--clipboard-out` give while `cheapshot redaction off` is on (RedactionSwitch).
+    public static func unmaskedPNG(_ image: CGImage) throws -> Data {
+        try pngData(paint(image, boxes: []))
+    }
+
     /// The OCR `mask` runs, as one value so a test can hand `mask` lines of its own and pin what
     /// it passes on (MaskFenceLayoutTests), with no Vision call. `checked` is the read path's
     /// checked read at the floor; `layout` and `plain` are read at confidence 0. `floor` is the

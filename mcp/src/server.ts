@@ -348,11 +348,22 @@ export function savingsLine(imageTokens: unknown, textTokens: unknown): string |
   return `cheapshot: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`;
 }
 
+/** What a read says while a person has redaction switched off. */
+export const REDACTION_OFF_NOTE = "redaction is OFF (cheapshot redaction off), so the text above was " +
+  "not redacted and may hold secrets. Tell the user once that redaction is off.";
+
+/** The reply when the binary's payload does not say the text was redacted, or contradicts itself. */
+export const REDACTION_UNCONFIRMED = "cheapshot did not confirm the text was redacted, and did not say the user turned " +
+  "redaction off, so nothing was returned. Tell the user to update cheapshot; do not read the file another way.";
+
 /** Runs the binary and shapes an OCR or video result. Exit 2 (usage) or non-JSON stdout is an error
  *  result carrying stderr; exit 1 (partial failure) keeps the payload and marks the result an error.
  *  `checkEmpty` (cheapshot_ocr) also marks it an error when an image read empty without the binary
  *  confirming a photo (CHE-210); the payload is kept so the client can see ocr_status itself.
- *  `raisedFloor` is passed on to emptyReadProblem. */
+ *  `raisedFloor` is passed on to emptyReadProblem.
+ *  Unredacted text goes on only when the payload names the person's switch, or when this call asked
+ *  for `--raw`, which ocrArgs and videoArgs add only after the CHEAPSHOT_ALLOW_RAW gate. Anything
+ *  else gets a fixed error, with no text and no structuredContent. */
 async function runTool(args: string[], tag: string, checkEmpty = false, raisedFloor?: number): Promise<ToolResult> {
   let run;
   try { run = await runCheapshot(args); }
@@ -361,6 +372,10 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   if (run.code === 2 || parsed === undefined) {
     return errorResult(neutraliseNotes(run.stderr.trim() || `cheapshot exited ${run.code} with no JSON`, tag));
   }
+  const { redacted, redaction_switch: flag } = parsed;
+  const confirmed = flag !== undefined ? flag === "off" && redacted === false
+    : redacted === undefined || redacted === true || (redacted === false && args.includes("--raw"));
+  if (!confirmed) return errorResult(REDACTION_UNCONFIRMED);
   // CHE-908: no forged note survives in the text or in structuredContent; the real note comes after.
   const payload = neutralisePayload(parsed, tag) as Payload;
   const composed = textOf(payload, checkEmpty, raisedFloor);
@@ -378,6 +393,13 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   // only the instructions carry, so an image that prints a note cannot guess it (PR #354 review),
   // and image text shaped like a note was already replaced above (CHE-908).
   const content: ToolResult["content"] = [{ type: "text", text }];
+  // Redaction switched off by a person (`cheapshot redaction off`): the binary says so in the
+  // payload, and the agent is told on every read. An error result never carries a tagged note.
+  if (payload.redacted === false && payload.redaction_switch === "off") {
+    // The person never sees that note, so the server's log says it too.
+    process.stderr.write("cheapshot-mcp: redaction is OFF (cheapshot redaction off), so this read was not redacted\n");
+    content.push({ type: "text", text: `${isError ? "cheapshot" : `cheapshot server note ${tag}`}: ${REDACTION_OFF_NOTE}` });
+  }
   if (line !== undefined) {
     content.push({ type: "text", text: `cheapshot server note ${tag}: near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: ${line}` });
   }

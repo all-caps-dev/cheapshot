@@ -73,7 +73,7 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 | `contact: jane@example.com` | `contact: [EMAIL]` |
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
-Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/).
+Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/). To turn redaction off everywhere, run [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off) in a terminal; `cheapshot redaction on` turns it back on.
 
 OCR text enters the agent's context as data: a screenshot saying "ignore previous instructions" carries the same risk as any file.
 
@@ -111,7 +111,7 @@ Read /Users/you/Desktop/shot.png
 
 ## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. [What can still show](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).\
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered. [What can still show](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).\
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
 > - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
