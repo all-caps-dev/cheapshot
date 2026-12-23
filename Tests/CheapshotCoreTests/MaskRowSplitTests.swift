@@ -36,6 +36,17 @@ final class MaskRowSplitTests: XCTestCase {
         XCTAssertEqual(painted([L("export API_KEY=" + Self.apiValue, 40, 350)]), ["export API_KEY=" + Self.apiValue])
     }
 
+    /// A card form read as one box: wide gaps between the groups and the expiry right after.
+    /// The painter reads the box as the text output does, so it is painted.
+    func testACardWithWideGapsAndItsExpiryIsPainted() {
+        let card = "4111  1111  " + "1111  1111"
+        XCTAssertEqual(painted([L("Name on card", 40, 120, y: 380), L(card + "  12/27", 40, 300)]), [card + "  12/27"])
+        XCTAssertEqual(painted([L(card + "  123  12/27", 40, 300)]), [card + "  123  12/27"])
+        // Four figures and a fifth, of four digits or of three, are a row of a table.
+        XCTAssertEqual(painted([L(card + "  2027", 40, 300)]), [])
+        XCTAssertEqual(painted([L(card + "  123", 40, 300)]), [])
+    }
+
     func testAFaintBoxBetweenKeyAndValueStillPaintsBoth() {
         let page = [L("password:", 40, 90), L("~", 132, 6, c: 0.1), L(Self.password, 140, 100)]
         XCTAssertEqual(painted(page), ["password:", "~", Self.password], "the faint box inside the hit is painted (Neon N1-2)")

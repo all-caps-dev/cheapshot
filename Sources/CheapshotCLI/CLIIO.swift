@@ -43,12 +43,17 @@ public struct CLIIO {
     /// raise either). nil means "use `err`". `err` itself is unchanged.
     public var tryErr: ((String) -> Bool)?
 
+    /// One line typed at the terminal, for `cheapshot redaction off`. nil at end of input, and by
+    /// default, so a test or embedder has to answer on purpose.
+    public var readLine: () -> String?
+
     public init(out: @escaping (String) -> Void, err: @escaping (String) -> Void,
                 readStdin: @escaping () -> String, environment: [String: String], home: String,
                 isInteractive: Bool = false, clipboard: ClipboardSource? = nil,
                 readStdinData: (() throws -> Data)? = nil,
                 tryOut: ((String) -> Bool)? = nil, tryErr: ((String) -> Bool)? = nil,
-                readStdinPrefix: ((Int) throws -> Data)? = nil) {
+                readStdinPrefix: ((Int) throws -> Data)? = nil,
+                readLine: @escaping () -> String? = { nil }) {
         self.out = out; self.err = err; self.readStdin = readStdin; self.environment = environment; self.home = home
         self.readStdinData = readStdinData
         self.readStdinPrefix = readStdinPrefix
@@ -56,6 +61,7 @@ public struct CLIIO {
         self.clipboard = clipboard
         self.tryOut = tryOut
         self.tryErr = tryErr
+        self.readLine = readLine
     }
 
     /// Writes to stdout through `tryOut` when there is one, else through `out`. False means the
@@ -114,7 +120,8 @@ public struct CLIIO {
                       data.append(chunk)
                   }
                   return data
-              })
+              },
+              readLine: { Swift.readLine() })
     }
 
     /// The general pasteboard on macOS, nil elsewhere. Building the wrapper reads nothing:

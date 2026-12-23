@@ -30,7 +30,10 @@ public struct Options: Equatable {
         /// Image bytes or one copied file from the general pasteboard, always redacted (NOV-155).
         case clipboard
         case redact(RedactOptions)       // redacted copies written to disk (CHE-75)
+        case redaction(RedactionAction)  // the lasting switch (RedactionSwitch)
     }
+
+    public enum RedactionAction: Equatable { case status, on, off }
 
     public var command: Command
     public var redact = true, json = false, stats = false, noLedger = false
@@ -48,6 +51,10 @@ public struct Options: Equatable {
     /// --no-text-files clears it: a text name in the file lane goes to the image decoder, as it
     /// did before CS-13. The MCP server passes it so a tool call reads images and PDFs only.
     public var textFiles = true
+    /// Set by the runner, never by the parser: when `cheapshot redaction off` turned redaction off.
+    /// Non-nil only on a run that follows the switch; `redact` is then false.
+    public var redactionOffSince: Date? = nil
+    var switchedOff: Bool { redactionOffSince != nil }
     /// Set by the runner once the rules are loaded, never by the parser: which built-ins are off
     /// this run. Nil on a run with every built-in on, which is every default run.
     public var rulesMark: RulesMark? = nil
@@ -355,6 +362,14 @@ public struct Options: Equatable {
             guard !args[1].hasPrefix("-") else { throw UsageError(message: "unknown option \(args[1])") }
             return Options(command: .allow(path: args[1]))
         }
+        if args.first == "redaction" {
+            switch Array(args.dropFirst()) {
+            case []: return Options(command: .redaction(.status))
+            case ["on"]: return Options(command: .redaction(.on))
+            case ["off"]: return Options(command: .redaction(.off))
+            default: throw UsageError(message: "redaction takes on, off or nothing: \(args.dropFirst().joined(separator: " "))")
+            }
+        }
         if args.first == "mask" { return try parseMask(Array(args.dropFirst())) }
         if args.first == "prompt-pixels" { return try parsePromptPixels(Array(args.dropFirst())) }
         if args.first == "prompt-originals" { return try parsePromptOriginals(Array(args.dropFirst())) }
@@ -513,7 +528,7 @@ public struct Options: Equatable {
             if !positional.isEmpty {
                 throw UsageError(message: "files cannot be combined with --clipboard: \(positional.joined(separator: " "))")
             }
-            if !o.redact { throw UsageError(message: "--clipboard always redacts; --raw is not allowed with it") }
+            if !o.redact { throw UsageError(message: "--raw is not allowed with --clipboard") }
             if o.pages != nil { throw UsageError(message: "--pages cannot be combined with --clipboard") }
             if migrate || days != nil || byMode || bySession { throw UsageError(message: "--migrate, --days, --by-mode and --by-session need --ledger") }
             if o.frameTimes != nil { throw UsageError(message: "--frames-at needs --video") }

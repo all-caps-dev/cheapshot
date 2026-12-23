@@ -209,6 +209,15 @@ of step 3.
 </TabItem>
 </Tabs>
 
+## Ask your agent
+
+If your coding agent can run shell commands, it can install cheapshot for you.
+Paste this prompt. It shows the plan before changing anything.
+
+```text wrap
+Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```
+
 ## Try it
 
 ### Read a file by path
@@ -253,7 +262,7 @@ Claude saw the image itself. Check these:
 4. You quit and reopened the desktop app after installing the tools.
 
 After a Read, you can show Claude the picture. Send
-[`#pixels`](/cheapshot/claude-code/#masked-images) as your next message. Claude
+[`#pixels`](/claude-code/#masked-images) as your next message. Claude
 gets a copy with the secrets covered. After several screenshots, the terminal's savings
 line names the two newest and counts the rest, such as
 `#pixels to show the agent shot.png, a.png +2`.
@@ -284,13 +293,13 @@ from your message. Press **Ctrl+O** in the terminal to see what Claude got.
 The desktop **Code** tab can't expand the message.
 
 :::note
-Typing `#pixels` in the same prompt as a [pasted image](/cheapshot/claude-code/#pasted-images)
+Typing `#pixels` in the same prompt as a [pasted image](/claude-code/#pasted-images)
 sends a masked copy of it (cheapshot-paste 0.1.3 or later; older versions sent
 the original unmasked). For a file on disk, [give Claude the file
 path](#read-a-file-by-path) and send `#pixels` on its own after the Read.
 :::
 
-Using T3 Code? See [T3 Code with Claude](/cheapshot/t3-code/#attached-images).
+Using T3 Code? See [T3 Code with Claude](/t3-code/#attached-images).
 
 ## Supported apps
 
@@ -324,7 +333,7 @@ Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
 
 ### Codex and ChatGPT
 
-Every row needs the [Codex image guard](/cheapshot/codex-image-guard/). Tested with
+Every row needs the [Codex image guard](/codex-image-guard/). Tested with
 Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
 
 | App | Paste | Drag | `#pixels` |
@@ -333,7 +342,7 @@ Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
 | ChatGPT app, started through [codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md) | ✅ Text | ✅ Text | ✅ Blocked |
 | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
 | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
-| Orca native chat, with the [MCP server](/cheapshot/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
+| Orca native chat, with the [MCP server](/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
 | Orca terminal | ✅ Text | ✅ Text | Untested |
 | Herdr app, local pane | ✅ Blocked | Untested | Untested |
 
@@ -343,7 +352,7 @@ Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
   cheapshot stops it. The guard marks every model as text-only, and Codex got the
   words by calling the `cheapshot_ocr` tool. Codex's token counts gave no sign that
   the image reached the model. That is not a capture of what was sent. Keep the
-  guard's [model list](/cheapshot/codex-image-guard/) current.
+  guard's [model list](/codex-image-guard/) current.
 - Orca with codex-proxy as its Codex command is untested.
 - In T3 Code, the message still goes through without the image. In a paste and a
   drag tested on 2026-12-20, the model saw only the file names. Send text first in
@@ -404,18 +413,9 @@ Updates to other tools can switch protection off. After one, do this:
   The old launcher stops working when Homebrew upgrades Node. The fix (#397) is
   in v0.7.3 and on `main`, not in v0.7.2.
 - **Codex CLI:** [make the image guard's model list
-  again](/cheapshot/codex-image-guard/#install) and restart the Codex daemon.
+  again](/codex-image-guard/#install) and restart the Codex daemon.
 - **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a
   screenshot of a made-up key before you paste anything private.
-
-## Ask your agent
-
-If your coding agent can run shell commands, it can install cheapshot for you.
-Paste this prompt. It shows the plan before changing anything.
-
-```text wrap
-Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
-```
 
 ## Build from source
 

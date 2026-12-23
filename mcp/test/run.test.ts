@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { runCheapshot, forgetRejectedFlags, binaryIdentity, REJECTION_TTL_MS } from "../src/run.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// dist/test/run.test.js -> ../../test/fake-bin/cheapshot (tests run from dist/).
-const fakeBin = path.resolve(here, "..", "..", "test", "fake-bin", "cheapshot");
+// The plugin tests' fake binary, from mcp/dist/test/run.test.js (tests run from dist/).
+const fakeBin = path.resolve(here, "..", "..", "..", "plugin", "tests", "fake-bin", "cheapshot");
 
 beforeEach(() => {
   process.env.CHEAPSHOT_BIN = fakeBin;

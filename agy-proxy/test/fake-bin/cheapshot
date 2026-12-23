@@ -5,6 +5,7 @@
 # [AWS_KEY]. It tells the test's two synthetic images apart by content: the staged file that starts
 # with a PNG signature reads as "second image" (50 image tokens, 20 text tokens), any other as
 # "first image" (100 and 10).
+# FAKE_CHEAPSHOT_REDACTED=<json>: what goes in place of "redacted":true, for the off switch.
 # FAKE_CHEAPSHOT_EXIT=<n>: print an error on stderr and exit n instead, like a failed read.
 if [ "${FAKE_CHEAPSHOT_EXIT:-0}" != 0 ]; then
   echo "cheapshot: fake failure" >&2
@@ -13,4 +14,4 @@ fi
 echo "$*" >> "$FAKE_CHEAPSHOT_ARGV"
 for last; do :; done
 if LC_ALL=C grep -q PNG "$last"; then name=second img=50 txt=20; else name=first img=100 txt=10; fi
-printf '{"version":"0.7.1","redacted":true,"image_tokens":%s,"text_tokens":%s,"results":[{"text":"%s image\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}]}\n' "$img" "$txt" "$name"
+printf '{"version":"0.7.1",%s,"image_tokens":%s,"text_tokens":%s,"results":[{"text":"%s image\\nkey [AWS_KEY]","redactions":{"AWS_KEY":1}}]}\n' "${FAKE_CHEAPSHOT_REDACTED:-"\"redacted\":true"}" "$img" "$txt" "$name"

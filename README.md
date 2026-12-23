@@ -11,6 +11,33 @@ Images, PDFs, and screenshots dropped into an AI chat can cost thousands of imag
 
 As of late December 2026, Claude Code is fully supported, including the Code tab of the Claude desktop app. Codex (OpenAI) and Antigravity (Gemini) have experimental support, and some of their apps are not protected. See the [full support matrix](#support) for Claude, Codex, Antigravity, T3 Code, Orca and Herdr.
 
+> Redaction runs on your Mac, before any text leaves it, but it is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Check what you share.
+
+## Install Quickstart for Claude Code and Claude Desktop
+
+New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
+
+```bash
+brew install all-caps-dev/tap/cheapshot
+claude plugin marketplace add all-caps-dev/cheapshot
+claude plugin install cheapshot@all-caps-dev
+claude plugin install cheapshot-paste@all-caps-dev --scope user
+```
+
+Then start a new session.
+
+macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
+
+## Install with an agent
+
+The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
+
+```text
+Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```
+
+## Reading images through cheapshot costs over 80% less on average
+
 | 60 days | Runs | Files | Image tokens | Text tokens | Tokens saved | Saved | Average per file | Redactions |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: |
 | Screenshots | 4,048 | 4,281 | 5,003,835 | 836,230 | 4,167,605 | 83% | 1,169 → 195 | 4,142 |
@@ -18,10 +45,6 @@ As of late December 2026, Claude Code is fully supported, including the Code tab
 | **Both** | **4,159** | **4,393** | **5,462,472** | **980,699** | **4,481,773** | **82%** | **1,243 → 223** | **4,580** |
 
 Estimates at Claude's image rates, for the 60 days to 2026-12-21.
-
-> Redaction runs on your Mac, before any text leaves it, but it is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Check what you share.
-
-## Reading images through cheapshot costs over 80% less on average
 
 I dropped four high-resolution screenshots into a Claude session. The cost came out to 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 91% less:
 
@@ -34,11 +57,17 @@ I dropped four high-resolution screenshots into a Claude session. The cost came 
 | 20 | 181,440 | 14,660 | 166,780 |
 | 30 | 272,160 | 21,990 | 250,170 |
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cost-repeats-dark.png"><img src="docs/images/cost-repeats-light.png" width="800" alt="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction, at turns 1, 5, 10, 15, 20 and 30. Both lines rise from near zero. By turn 30, the images total 272,160 tokens and the text an estimated 21,990. The chart counts tokens read, not dollars. Cached reads can cost less."></picture><br>
+<sub>Tokens read, not dollars. One worked example: four high-resolution screenshots, until compaction. The text tokens are estimated.</sub>
+
 An image can cost up to 4,784 tokens on Claude 4.7 and later ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)). These image tokens stay in the conversation, take up room in the context window, and are sent again on every later turn. Text tokens are estimated at four characters per token.
 
 A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)). A 1920×1080 screenshot is 2,691 tokens, and the text in the maintainer's screenshots averages 197, which saves 93%. Text is not always cheaper: a small image full of words can cost more as text, and Gemini and OpenAI count images differently. See [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
 **Many models can't read images, period.** Cheapshot turns screenshots, PDFs and recordings into text they can read. Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction (on by default), then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
+<sub>On your Mac: the reading and the redaction, which is on by default. The text then goes to your agent.</sub>
 
 ## Redaction
 
@@ -50,7 +79,7 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 | `contact: jane@example.com` | `contact: [EMAIL]` |
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
-Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/).
+Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/). To turn redaction off everywhere, run [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off) in a terminal; `cheapshot redaction on` turns it back on.
 
 OCR text enters the agent's context as data: a screenshot saying "ignore previous instructions" carries the same risk as any file.
 
@@ -74,29 +103,6 @@ OCR text enters the agent's context as data: a screenshot saying "ignore previou
 | Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
 | Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
 
-## Install with an agent
-
-The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
-
-```text
-Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
-```
-
-## Install Quickstart for Claude Code and Claude Desktop
-
-New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
-
-```bash
-brew install all-caps-dev/tap/cheapshot
-claude plugin marketplace add all-caps-dev/cheapshot
-claude plugin install cheapshot@all-caps-dev
-claude plugin install cheapshot-paste@all-caps-dev --scope user
-```
-
-Then start a new session.
-
-macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
-
 ## Use
 
 1. Paste or drag a screenshot into your prompt in Claude Code, or in the Code tab of the Claude desktop app.
@@ -111,7 +117,7 @@ Read /Users/you/Desktop/shot.png
 
 ## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. [What can still show](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).\
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered. [What can still show](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).\
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
 > - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.

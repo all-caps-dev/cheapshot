@@ -336,14 +336,16 @@ final class PipelineTests: XCTestCase {
         XCTAssertThrowsError(try Pipeline.redactor(rules: .init(url: missing, named: true)) { warnings.append($0) })
         XCTAssertTrue(warnings.isEmpty)
 
-        // The default file broken: warn and keep the built-in rules.
+        // The default file broken: an error as well, one that names the file and the reason.
+        // It used to warn and hand back the built-in rules alone, which dropped every custom
+        // rule in the file with nothing shown where an agent reads.
         let broken = tmp.appendingPathComponent("rules.json")
         try "not json".write(to: broken, atomically: true, encoding: .utf8)
-        let fallback = try Pipeline.redactor(rules: .init(url: broken, named: false)) { warnings.append($0) }
-        XCTAssertEqual(fallback.rules.count, Rule.builtin.count)
-        XCTAssertEqual(warnings.count, 1)
-        XCTAssertTrue(warnings[0].hasPrefix("ignoring \(broken.path): "), warnings[0])
-        XCTAssertTrue(warnings[0].hasSuffix("; using built-in rules only"), warnings[0])
+        XCTAssertThrowsError(try Pipeline.redactor(rules: .init(url: broken, named: false)) { warnings.append($0) }) {
+            let message = ($0 as? RuleFile.LoadError)?.message ?? "not a LoadError: \($0)"
+            XCTAssertTrue(message.hasPrefix("rules file \(broken.path) must be a JSON array of "), message)
+        }
+        XCTAssertTrue(warnings.isEmpty, "\(warnings)")
 
         // Bot review on #41: this entry point ignores a v2 file's switches, so it never hands
         // back a weakened redactor without a mark.

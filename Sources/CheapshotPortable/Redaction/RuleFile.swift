@@ -15,6 +15,27 @@ public enum RuleFile {
     public struct LoadError: Error, Equatable, CustomStringConvertible {
         public let message: String
         public var description: String { message }
+
+        /// This error with the file's path in its message, for the default rules file. A named
+        /// file's error needs no path: the caller typed it. The default one is found by
+        /// convention (`rules.json` next to the ledger), so the message says which file to fix.
+        ///
+        /// The message keeps the opening the hooks look for (`rules file` or
+        /// `cannot read rules file`). `cannot read rules file <path>: ...` names the file
+        /// already and is unchanged. A message that opens `rules file ` gets the path after
+        /// those two words (`rules file <path> must be a JSON array ...`). Every other message
+        /// (`rules file: ...`, a rule's name, a duplicate, a bad pattern) goes after
+        /// `rules file <path>: `. A message that names this file already is unchanged, so naming
+        /// it twice never doubles the path.
+        public func naming(file path: String) -> LoadError {
+            if message.hasPrefix("cannot read rules file ") { return self }
+            let lead = "rules file "
+            if message.hasPrefix(lead + path + " ") || message.hasPrefix(lead + path + ": ") { return self }
+            if message.hasPrefix(lead) { return LoadError(message: lead + path + " " + String(message.dropFirst(lead.count))) }
+            let colon = "rules file: "
+            let rest = message.hasPrefix(colon) ? String(message.dropFirst(colon.count)) : message
+            return LoadError(message: lead + path + ": " + rest)
+        }
     }
 
     /// The highest file version this build understands.
@@ -66,7 +87,7 @@ public enum RuleFile {
     ///
     /// | Case                         | strict (a named file) | not strict (the default file) |
     /// |------------------------------|-----------------------|-------------------------------|
-    /// | not JSON, wrong shape, a bad custom rule | throws    | throws; the caller warns and runs every built-in |
+    /// | not JSON, wrong shape, a bad custom rule | throws    | throws; the caller throws it on with the file's path (``LoadError/naming(file:)``) |
     /// | `version` above 2            | throws                | throws, same                  |
     /// | unknown `preset`             | throws                | warns, preset is `everything` |
     /// | unknown name in `disabled` (or in a user preset) | throws | warns, that name is ignored |
@@ -171,8 +192,8 @@ public enum RuleFile {
         // which can keep fewer rules on than the file asked for: `secrets-only` defined as
         // "everything but IPV4" would run only the credentials group. Fall to `everything`
         // instead, the way an unknown preset does, so the run is never weaker than the file meant.
-        // Refusing the file would be no better: the default file then runs without its custom
-        // rules. Only the default file gets here; a named file threw at the definition. The
+        // Refusing the file would be no better: every read would stop over a preset's name.
+        // Only the default file gets here; a named file threw at the definition. The
         // default preset is left alone: falling back from it changes nothing.
         // A --preset naming one of these names gets the same fallback in RuleSelection.resolve,
         // through ``RuleFileContents/shadowedPresets`` (CHE-492, review of PR #309).
@@ -237,8 +258,8 @@ public enum RuleFile {
         // The accepted name is then put in the placeholder shape (`[A-Z0-9_]`, upper case, `-` as
         // `_`, CHE-483). Two names can now print the same (`my-rule` and `MY_RULE`), or print
         // like a built-in (`aws-key` as `AWS_KEY`), and their counts would merge. Such files
-        // loaded before CHE-483, and the default file only warns when it cannot load, so a
-        // refusal would drop every custom mask (Astra review). Each rule gets its own name
+        // loaded before CHE-483, so a refusal would break a file that worked: a default file
+        // that cannot load stops every read (Astra review). Each rule gets its own name
         // instead: a name already in the shape keeps it, and any other that the shape would
         // collide with gets the first free `_2`, `_3`. A name that upper-cases to a built-in's
         // (`EMAIL`, `email`) keeps sharing it, as it always has (the file always upper-cased) (#38 pins that a custom `EMAIL` survives

@@ -1,8 +1,7 @@
 // Swift. The read pipeline: image, PDF or text in; redacted text, redaction counts, token counts
 // and ledger lines out. The CLI and the native app both call this, so the same input and the
 // same rules give the same answer in both (native app plan, step 2: moved here unchanged from
-// Sources/CheapshotCLI/Runner.swift at 1c0876a, v0.6.0; PipelineParityTests in the CLI tests prove the
-// CLI's output did not change).
+// Sources/CheapshotCLI/Runner.swift at 1c0876a, v0.6.0).
 //
 // Nothing here prints, exits or decides an output format. Callers do that: the CLI turns these
 // results into its text or --json output, the app into a window.
@@ -19,19 +18,27 @@ public enum Pipeline {
     public struct RulesSource: Equatable {
         public let url: URL
         /// True for a file passed explicitly (--rules) or through $CHEAPSHOT_RULES. A named file
-        /// that is missing or broken is an error; the default file is not (see ``redactor(rules:warn:)``).
+        /// is read strictly: a missing file, an unknown preset or rule name is an error. The
+        /// default file only warns on an unknown preset, rule name or key; one that cannot be
+        /// read or parsed is an error too (see ``ruleSelection(rules:presetOverride:policy:warn:)``).
         public let named: Bool
         public init(url: URL, named: Bool) { self.url = url; self.named = named }
     }
 
     /// First match wins: `explicitPath`, then $CHEAPSHOT_RULES, then rules.json next to the
     /// ledger when that file exists. nil means built-in rules only.
+    ///
+    /// A `rules.json` that is a link to nothing (a rules file kept in a folder that was moved)
+    /// counts as there: reading it then fails, and the error names it, where `fileExists`
+    /// alone follows the link, says no, and the run went on without the custom rules.
     public static func rulesSource(explicitPath: String?, environment: [String: String], home: String) -> RulesSource? {
         if let p = explicitPath { return RulesSource(url: URL(fileURLWithPath: p), named: true) }
         if let p = environment["CHEAPSHOT_RULES"], !p.isEmpty { return RulesSource(url: URL(fileURLWithPath: p), named: true) }
         let fallback = Ledger.resolveURL(environment: environment, home: home)
             .deletingLastPathComponent().appendingPathComponent("rules.json")
-        return FileManager.default.fileExists(atPath: fallback.path) ? RulesSource(url: fallback, named: false) : nil
+        let fm = FileManager.default
+        let there = fm.fileExists(atPath: fallback.path) || (try? fm.destinationOfSymbolicLink(atPath: fallback.path)) != nil
+        return there ? RulesSource(url: fallback, named: false) : nil
     }
 
     /// Every built-in rule, plus the custom rules in `rules` placed first so they win. The file's
@@ -40,9 +47,8 @@ public enum Pipeline {
     /// A caller that honours switches uses ``ruleSelection(rules:presetOverride:policy:warn:)``
     /// and shows the marks itself.
     ///
-    /// A named file that cannot be read or parsed throws. The default file failing does not: it
-    /// calls `warn` and keeps the built-in rules, because failing every run would let the Read
-    /// hook pass raw pixels through (a typo, or the app writing the file at that moment).
+    /// A file that cannot be read or parsed throws, named or default
+    /// (``ruleSelection(rules:presetOverride:policy:warn:)`` says why the default file does too).
     public static func redactor(rules: RulesSource?, warn: (String) -> Void) throws -> Redactor {
         Redactor(selection: try ruleSelection(rules: rules, policy: .allRules, warn: warn))
     }
@@ -53,9 +59,18 @@ public enum Pipeline {
     ///
     /// Failure direction is always toward more redaction. A named file is read strictly: a
     /// missing or broken file, a version above 2, an unknown preset or rule name all throw. The
-    /// default file is read leniently: one that cannot be read or parsed calls `warn` and runs
-    /// every built-in rule; an unknown preset or rule name inside it warns and is ignored. An
-    /// unknown `presetOverride` throws either way.
+    /// default file is read leniently in one way only: an unknown preset, rule name or top-level
+    /// key inside it warns and is ignored. A default file that cannot be read or parsed (not
+    /// JSON, a malformed object, a bad custom rule, a version this build does not know) throws
+    /// too, as ``RuleFile/LoadError`` with a message that names the file and the reason
+    /// (``RuleFile/LoadError/naming(file:)``). It used to warn and run the built-in rules alone, which
+    /// dropped every custom rule of the user's with nothing shown where an agent reads: the Read
+    /// hook and the MCP server keep stderr to themselves. Every caller that hands text or pixels
+    /// to a model refuses on this error (both hooks deny on a line that starts
+    /// `cheapshot: rules file` or `cheapshot: cannot read rules file`, the proxies and the paste
+    /// plugin hold the request back, the MCP server fails the call), so the failure is a
+    /// refusal that says what to fix, not a pass. A run that does not redact (`--raw`) never
+    /// gets here. An unknown `presetOverride` throws either way.
     public static func ruleSelection(rules: RulesSource?, presetOverride: String? = nil,
                                      policy: RuleTogglePolicy = .honour,
                                      warn: (String) -> Void) throws -> RuleSelection {
@@ -66,8 +81,8 @@ public enum Pipeline {
             } else {
                 do {
                     contents = try RuleFile.loadContents(rules.url, strict: false) { warn("\(rules.url.path): \($0)") }
-                } catch {
-                    warn("ignoring \(rules.url.path): \(error); using built-in rules only")
+                } catch let error as RuleFile.LoadError {
+                    throw error.naming(file: rules.url.path)
                 }
                 // CHE-492: --preset names a built-in preset this default file also defined. The
                 // file's version was dropped above; resolve runs everything rather than the
@@ -378,7 +393,19 @@ public enum Pipeline {
     /// redact, count.
     /// Throws ``ReadError/unreadableImage`` when the file cannot be decoded, ``ReadError/notAFile``
     /// when it is a FIFO or socket, and passes OCR errors through unchanged.
+    ///
+    /// The first frame only, as before: a caller that goes on to use the first frame's pixels
+    /// (the clipboard read, which masks them) gets the read of those pixels.
     public static func readImage(path: String, redaction: Redaction, minConfidence: Float) throws -> ImageRead {
+        try readImage(path: path, redaction: redaction, minConfidence: minConfidence, laterFrames: false)
+    }
+
+    /// ``readImage(path:redaction:minConfidence:)`` with a say over the later frames. With
+    /// `laterFrames`, when the first frame reads blank, the file's later frames are read too
+    /// (``readFrames(first:source:pixelSize:redaction:minConfidence:)``). The file read
+    /// (``read(path:redaction:minConfidence:pages:forceOCR:textFiles:)``) asks for it.
+    public static func readImage(path: String, redaction: Redaction, minConfidence: Float,
+                                 laterFrames: Bool) throws -> ImageRead {
         // The decoder opens the path itself, so the FIFO check happens on our own non-blocking
         // open first: a text-named FIFO under --no-text-files reaches here and the decoder used to
         // hang on it (CHE-355). ImageIO then reads the checked descriptor, so for a file ImageIO
@@ -397,16 +424,22 @@ public enum Pipeline {
         // with an image the path loader decoded, and the path is reopened only on that fallback.
         let image: CGImage
         let size: (width: Int, height: Int)?
+        var frames: CGImageSource? = nil
         if let src, let decoded = ImageLoader.decode(src) {
             image = decoded
             size = ImageLoader.orientedSize(src) ?? (decoded.width, decoded.height)
+            frames = src
         } else if let loaded = ImageLoader.load(path: path) {
             image = loaded
             size = ImageLoader.pixelSize(path: path)
+            // The source still says how many frames the file holds: a blank picture from the
+            // path loader is not the answer for a file with more of them (Astra review).
+            frames = src
         } else {
             throw ReadError.unreadableImage
         }
-        return try readImage(image, pixelSize: size, redaction: redaction, minConfidence: minConfidence)
+        return try readFrames(first: image, source: laterFrames ? frames : nil, pixelSize: size,
+                              redaction: redaction, minConfidence: minConfidence)
     }
 
     /// Reads an image held in memory (a paste or a drop), so its pixels never touch disk.
@@ -415,13 +448,71 @@ public enum Pipeline {
         return try readImage(image, pixelSize: ImageLoader.pixelSize(data: data), redaction: redaction, minConfidence: minConfidence)
     }
 
+    /// The most frames of one file read one after the other (``readFrames(first:source:pixelSize:redaction:minConfidence:)``).
+    static let frameLimit = 16
+
+    /// The read of a file's first frame, or, when that frame reads blank and the file holds
+    /// more (an animated GIF, a multi-page TIFF), of its first later frame with text on it.
+    ///
+    /// A blank read tells a caller the picture holds no text, and the Read hook lets some
+    /// blank images through to the model as pixels. A file whose first frame is blank and
+    /// whose second shows a key read blank before, since only the first frame was ever read.
+    /// So a blank first frame is not the answer for the file until every frame has read
+    /// blank. The frames share the one budget of the read, so a file that takes too long
+    /// fails as out of time, as any slow read does. A file with more than ``frameLimit``
+    /// frames, or with a frame that cannot be decoded, cannot be called blank and fails with
+    /// an error instead: the read stays quick, and a caller never takes it for a blank image.
+    ///
+    /// The frame returned is read like any image, with its own size and token cost, so the
+    /// boxes of its lines lie inside the size the read reports (Opus review). A first frame
+    /// with text on it is the read, as before: the later frames are then not read, and no
+    /// caller shows them.
+    ///
+    /// When every frame reads blank the result is the first frame's read, with `retried`,
+    /// `screenshotLike` and `thin` true when any frame's were: a caller that lets a plain
+    /// blank photo through must not take a later frame that looked like a failed read of a
+    /// screenshot for one (Opus review).
+    static func readFrames(first: CGImage, source: CGImageSource?, pixelSize: (width: Int, height: Int)?,
+                           redaction: Redaction, minConfidence: Float) throws -> ImageRead {
+        let budget = ReadBudget()
+        let read = try readImage(first, pixelSize: pixelSize, redaction: redaction, minConfidence: minConfidence, budget: budget)
+        guard read.status == .empty, let source else { return read }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return read }
+        guard count <= frameLimit else {
+            throw OCR.Failure(message: "the first of \(count) frames reads blank and the others were not read "
+                              + "(at most \(frameLimit) are), so this is not reported as a blank image")
+        }
+        var blank = read
+        for frame in 1 ..< count {
+            guard let image = ImageLoader.decode(source, frame: frame) else {
+                throw OCR.Failure(message: "frame \(frame + 1) of \(count) cannot be decoded and the frames before it read blank, "
+                                  + "so this is not reported as a blank image")
+            }
+            let next = try readImage(image, pixelSize: nil, redaction: redaction, minConfidence: minConfidence, budget: budget)
+            if next.status != .empty { return next }
+            blank.retried = blank.retried || next.retried
+            blank.screenshotLike = blank.screenshotLike || next.screenshotLike
+            blank.thin = blank.thin || next.thin
+        }
+        return blank
+    }
+
     /// Reads decoded pixels. `pixelSize` is the size to bill tokens for; it defaults to the
     /// image's own size, and differs only for a file whose reader reports another size (an SVG).
     public static func readImage(_ image: CGImage, pixelSize: (width: Int, height: Int)? = nil,
                                  redaction: Redaction, minConfidence: Float) throws -> ImageRead {
+        try readImage(image, pixelSize: pixelSize, redaction: redaction, minConfidence: minConfidence, budget: ReadBudget())
+    }
+
+    /// ``readImage(_:pixelSize:redaction:minConfidence:)`` under a budget the caller holds, so
+    /// the frames of one file are one read.
+    static func readImage(_ image: CGImage, pixelSize: (width: Int, height: Int)?,
+                          redaction: Redaction, minConfidence: Float, budget: ReadBudget) throws -> ImageRead {
         // One read, one budget: the checked banded read and, on a banded image, the guard's
         // unbanded layout read below.
-        let budget = ReadBudget()
+        // Each frame of a file gets its own, so an answer never outlives the pixels it is about.
+        budget.ahead = ReadAhead(image: image, guarded: redaction.isRedacting, pool: VisionPool.shared)
         let checked = try OCR.recognizeLayoutChecked(image: image, minConfidence: minConfidence, banded: true, budget: budget)
         var rendered = checked.lines
         var mainEmitted: [RenderedLine]? = nil
@@ -901,7 +992,7 @@ public enum Pipeline {
         if kind == .text && !textFiles { kind = nil }
         switch kind {
         case .image:
-            return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence))
+            return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence, laterFrames: true))
         case .pdf:
             return .pdf(try readPDF(url: URL(fileURLWithPath: path), pages: pages,
                                     minConfidence: minConfidence, forceOCR: forceOCR, redaction: redaction))
@@ -912,7 +1003,7 @@ public enum Pipeline {
             // cannot open them either.
             do { return .text(try readTextFile(path: path, redaction: redaction)) }
             catch ReadError.unreadableText {
-                do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+                do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence, laterFrames: true)) }
                 catch ReadError.unreadableImage { throw ReadError.unreadableText }
             }
         case nil:
@@ -920,7 +1011,7 @@ public enum Pipeline {
             // by the bytes, so an image saved with no extension (or one the system has no type
             // for) still reads. Anything the decoder cannot open is unknown: it is never read as
             // text just because nothing else fit.
-            do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence)) }
+            do { return .image(try readImage(path: path, redaction: redaction, minConfidence: minConfidence, laterFrames: true)) }
             catch ReadError.unreadableImage { throw ReadError.unknownType }
         }
     }

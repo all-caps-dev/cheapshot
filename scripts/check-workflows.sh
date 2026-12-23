@@ -69,6 +69,23 @@ grep -q 'actions/deploy-pages@v5' $p || { echo "pages.yml must use deploy-pages@
 grep -q "path: ./site" $p || { echo "pages.yml must point withastro/action at ./site"; exit 1; }
 grep -q "'site/\*\*'" $p || { echo "pages.yml must include site/** in its paths"; exit 1; }
 grep -q 'check-site.sh' $p || { echo "pages.yml must gate the deploy on scripts/check-site.sh"; exit 1; }
+# A pull request that touches the site runs the check and never builds for or deploys to Pages, and
+# deploying runs share one concurrency group that lets a deploy finish.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  on = y["on"] || y[true] # YAML 1.1 reads the bare key `on` as true
+  bad = []
+  bad << "pull_request paths must equal the push paths" unless on.dig("push", "paths") && on.dig("pull_request", "paths") == on.dig("push", "paths")
+  bad << "the check job must run on pull requests" if y.dig("jobs", "check").key?("if")
+  %w[build deploy].each do |j|
+    bad << "#{j} must skip pull requests" unless y.dig("jobs", j, "if") == "github.event_name != \x27pull_request\x27"
+  end
+  pr = "github.event_name == \x27pull_request\x27"
+  bad << "deploys must share one concurrency group" unless y.dig("concurrency", "group") == "pages-${{ #{pr} && github.ref || \x27deploy\x27 }}"
+  bad << "a running deploy must not be cancelled" unless y.dig("concurrency", "cancel-in-progress") == "${{ #{pr} }}"
+  bad << "pull requests must not get Pages write rights" unless y["permissions"] == { "contents" => "read" } && !y.dig("jobs", "check").key?("permissions")
+  abort("pages.yml: " + bad.join("; ")) unless bad.empty?
+' $p
 grep -q 'scripts/check-formula.sh' .github/workflows/ci.yml || { echo "ci.yml lacks scripts/check-formula.sh"; exit 1; }
 for s in check-license check-workflows check-readme check-codex-doc check-plugin check-codex-plugin check-mcp check-mask check-antigravity-plugin check-plugin-pin-bump test-check-plugin-pin-bump; do
   grep -q "scripts/$s.sh" .github/workflows/ci.yml || { echo "ci.yml lacks scripts/$s.sh"; exit 1; }
@@ -177,11 +194,14 @@ ruby -ryaml -e '
   bad = []
   gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
   jobs = (y["jobs"] || {}).select { |k, _| k.start_with?("test-slow") }
+  limit = y.dig("jobs", "checks", "timeout-minutes")
+  bad << "checks: slow jobs wait here, require a timeout of 1 to 15 minutes" unless limit.is_a?(Integer) && limit.between?(1, 15)
   bad << "test-slow-*: no such jobs" if jobs.empty?
   suites = []
   jobs.each do |name, j|
     bad << "#{name}: must not be a matrix (a skipped matrix job reports under the unexpanded name)" if j.key?("strategy")
-    bad << "#{name}: must need the changes job" unless j["needs"] == "changes"
+    expected = %w[test-slow-banding test-slow-redact].include?(name) ? %w[changes checks] : "changes"
+    bad << "#{name}: expected needs #{expected.inspect}" unless j["needs"] == expected
     bad << "#{name}: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
     bad << "#{name}: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
     t = j["timeout-minutes"]
@@ -287,10 +307,61 @@ ruby -ryaml -e '
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
-# The mask end-to-end check (scripts/check-mask.sh) runs in test-mask-e2e only, always on GitHub's
-# macos-latest: its headless Chrome crashes on the mini's self-hosted runners, which have no GUI
-# session. It gates like test-core (same docs-only if:, no continue-on-error) and builds the binary
-# it checks in the same job.
+# A push to main may skip the macOS test jobs only through scripts/ci-same-tree.sh, which looks
+# for a green pull request run of the same tree. The step that runs it must be limited to pushes to
+# main (so a tag, manual or scheduled trigger added to ci.yml later still runs in full), must name
+# in JOBS exactly the jobs that carry the docs-only gate (each must have succeeded in the pull
+# request run, since code=false skips them all), and the job may hold read permissions only. Both
+# steps that write code= are compared whole, and the step's env by its keys, so a second
+# `echo code=false`, a test clock or a longer age limit cannot slip in beside the script.
+ruby -ryaml -e '
+  y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
+  bad = []
+  gate = "${{ !cancelled() && (needs.changes.result != \x27success\x27 || needs.changes.outputs.code != \x27false\x27) }}"
+  on = y["on"] || y[true]
+  bad << "triggers must be exactly push and pull_request (a tag, manual or scheduled run belongs in a workflow that always runs in full)" unless on.is_a?(Hash) && on.keys.map(&:to_s).sort == %w[pull_request push]
+  bad << "push must be limited to branches: [main]" unless on.is_a?(Hash) && on.dig("push", "branches") == ["main"] && !on["push"].key?("tags")
+  ch = y.dig("jobs", "changes") || {}
+  bad << "changes: permissions must be exactly contents, actions and pull-requests, all read" unless ch["permissions"] == { "contents" => "read", "actions" => "read", "pull-requests" => "read" }
+  bad << "changes: outputs.code must be ${{ steps.same-tree.outputs.code || steps.classify.outputs.code }}" unless ch.dig("outputs", "code") == "${{ steps.same-tree.outputs.code || steps.classify.outputs.code }}"
+  bad << "changes: outputs.reused_run must be ${{ steps.same-tree.outputs.reused_run }}" unless ch.dig("outputs", "reused_run") == "${{ steps.same-tree.outputs.reused_run }}"
+  st = (ch["steps"] || []).select { |s| s["run"].to_s.include?("ci-same-tree.sh") }
+  if st.size == 1
+    s = st[0]
+    bad << "changes: the ci-same-tree.sh step needs id: same-tree" unless s["id"] == "same-tree"
+    bad << "changes: the ci-same-tree.sh step must run only on a push to main" unless s["if"] == "${{ github.event_name == \x27push\x27 && github.ref == \x27refs/heads/main\x27 }}"
+    bad << "changes: the ci-same-tree.sh step must not continue on error" if s.key?("continue-on-error")
+    want_run = "scripts/ci-same-tree.sh | tee -a \"$GITHUB_OUTPUT\"\nrun=$(sed -n \x27s/^reused_run=//p\x27 \"$GITHUB_OUTPUT\" | tail -n 1)\nif [ -n \"$run\" ]; then\n  echo \"::notice title=macOS tests not repeated::A green pull request run tested this exact tree: $run\"\n  echo \"The macOS test jobs were skipped: a green pull request run already tested this exact tree. Run relied on: $run\" >> \"$GITHUB_STEP_SUMMARY\"\nfi\n"
+    bad << "changes: the ci-same-tree.sh step must run exactly the script, then the notice and summary lines" unless s["run"].to_s == want_run
+    bad << "changes: the ci-same-tree.sh step env must be exactly GH_TOKEN, BEFORE and JOBS" unless (s["env"] || {}).keys.sort == %w[BEFORE GH_TOKEN JOBS]
+    bad << "changes: the ci-same-tree.sh step needs env BEFORE: ${{ github.event.before }}" unless s.dig("env", "BEFORE") == "${{ github.event.before }}"
+    bad << "changes: the ci-same-tree.sh step needs env GH_TOKEN: ${{ github.token }}" unless s.dig("env", "GH_TOKEN") == "${{ github.token }}"
+    gated = (y["jobs"] || {}).select { |_, j| j["if"] == gate }.keys
+    named = s.dig("env", "JOBS").to_s.split
+    bad << "changes: JOBS (#{named.sort.join(", ")}) must name exactly the jobs with the docs-only gate (#{gated.sort.join(", ")})" unless named.sort == gated.sort && named.uniq.size == named.size
+  else
+    bad << "changes: needs exactly one step that runs scripts/ci-same-tree.sh"
+  end
+  # The script reads these from the environment; only the step above may set any, and it sets none.
+  knobs = %w[MAX_AGE_DAYS CI_SAME_TREE_NOW CI_SAME_TREE_WAIT JOBS BEFORE GITHUB_RUN_ATTEMPT]
+  bad << "workflow env must not set #{knobs.join(", ")}" unless ((y["env"] || {}).keys & knobs).empty?
+  bad << "changes: job env must not set #{knobs.join(", ")}" unless ((ch["env"] || {}).keys & knobs).empty?
+  bad << "changes: must not set defaults, a container or services" if %w[defaults container services].any? { |k| ch.key?(k) }
+  # The script compares the pushed commit with its parent, so the checkout needs both.
+  co = (ch["steps"] || []).select { |x| x["uses"].to_s.start_with?("actions/checkout@") }
+  bad << "changes: needs one checkout with fetch-depth: 2" unless co.size == 1 && co[0].dig("with", "fetch-depth") == 2
+  # No other step may write code=false for a push: ci-changes.sh runs on pull requests only.
+  want_cl = "if [ \"$EVENT\" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then\n  git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD | tee /dev/stderr | scripts/ci-changes.sh >> \"$GITHUB_OUTPUT\"\nelse\n  echo code=true >> \"$GITHUB_OUTPUT\"\nfi\n"
+  cl = (ch["steps"] || []).select { |x| x["id"] == "classify" }
+  bad << "changes: the classify step must run exactly ci-changes.sh on a pull request, else echo code=true" unless cl.size == 1 && cl[0]["run"].to_s == want_cl && cl[0]["env"] == { "EVENT" => "${{ github.event_name }}" } && !cl[0].key?("if")
+  bad << "changes: only the checkout, classify and same-tree steps (a further step could write an output)" unless (ch["steps"] || []).size == 3
+  bad << "scripts/ci-same-tree.sh must be executable" unless File.executable?("scripts/ci-same-tree.sh")
+  abort("ci.yml: " + bad.join("; ")) unless bad.empty?
+' .github/workflows/ci.yml
+# The mask end-to-end check (scripts/check-mask.sh) runs in test-mask-e2e only, on the runner choice
+# of test-core, under the Vision lock, on the page test-mask-render draws on ubuntu-latest: headless
+# Chrome crashes on the mini's self-hosted runners, which have no GUI session. Both gate like
+# test-core (same docs-only if:, no continue-on-error), and test-mask-e2e builds the binary it checks.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -303,8 +374,8 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test-mask-e2e: job missing"
   else
-    bad << "test-mask-e2e: must run on macos-latest (headless Chrome needs a GUI session)" unless j["runs-on"] == "macos-latest"
-    bad << "test-mask-e2e: must need the changes job" unless j["needs"] == "changes"
+    bad << "test-mask-e2e: must use the runs-on of test-core" unless j["runs-on"] && j["runs-on"] == y.dig("jobs", "test-core", "runs-on")
+    bad << "test-mask-e2e: must need exactly changes and test-mask-render" unless j["needs"] == %w[changes test-mask-render]
     bad << "test-mask-e2e: job-level if: must be the docs-only gate of test-core" unless j["if"] == gate
     bad << "test-mask-e2e: job-level continue-on-error" if j.key?("continue-on-error") && j["continue-on-error"] != false
     bad << "test-mask-e2e: must not be a matrix" if j.key?("strategy")
@@ -312,19 +383,42 @@ ruby -ryaml -e '
     bad << "test-mask-e2e: needs timeout-minutes, a whole number from 1 to 60" unless t.is_a?(Integer) && t >= 1 && t <= 60
     st = j["steps"] || []
     bi = st.index { |s| s["run"].to_s.strip == "make build" }
+    di = st.index { |s| s["uses"].to_s.start_with?("actions/download-artifact@") && s["with"] == { "name" => "mask-page", "path" => "${{ runner.temp }}/mask-page" } }
     # Exactly the script, as the floors rule above asks: extra shell around it could hide a failure.
-    mi = st.index { |s| s["run"].to_s.strip == "scripts/check-mask.sh ./cheapshot" }
-    bad << "test-mask-e2e: needs a make build step, then a step that runs exactly scripts/check-mask.sh ./cheapshot" unless bi && mi && bi < mi
-    [bi, mi].compact.each do |i|
-      bad << "test-mask-e2e: the build and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
+    # With an image path, check-mask.sh never starts Chrome.
+    cmd = "scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot \"$RUNNER_TEMP/mask-page/page.png\""
+    mi = st.index { |s| s["run"].to_s.strip == cmd }
+    bad << "test-mask-e2e: needs a make build step and a download of mask-page, then a step that runs exactly #{cmd}" unless bi && di && mi && [bi, di].max < mi
+    vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"
+    bad << "test-mask-e2e: the mask step needs env CHEAPSHOT_VISION_LOCK: #{vl} (CHE-730)" unless mi && st[mi].dig("env", "CHEAPSHOT_VISION_LOCK") == vl
+    st.select { |s| s["run"].to_s.include?("brew install") }.each do |s|
+      bad << "test-mask-e2e: brew install may run only on a hosted runner" unless s["if"] == "${{ runner.environment == \x27github-hosted\x27 }}"
     end
+    [bi, di, mi].compact.each do |i|
+      bad << "test-mask-e2e: the build, download and mask steps must gate (no continue-on-error, no if:)" if st[i].key?("if") || (st[i].key?("continue-on-error") && st[i]["continue-on-error"] != false)
+    end
+  end
+  r = y.dig("jobs", "test-mask-render")
+  if r.nil?
+    bad << "test-mask-render: job missing"
+  else
+    bad << "test-mask-render: must run on ubuntu-latest" unless r["runs-on"] == "ubuntu-latest"
+    bad << "test-mask-render: must need the changes job" unless r["needs"] == "changes"
+    bad << "test-mask-render: job-level if: must be the docs-only gate of test-core" unless r["if"] == gate
+    st = r["steps"] || []
+    ri = st.index { |s| s["run"].to_s.strip == "scripts/render-mask-page.sh page.png" }
+    ui = st.index { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") && s.dig("with", "name") == "mask-page" && s.dig("with", "path") == "page.png" }
+    bad << "test-mask-render: needs a step that runs exactly scripts/render-mask-page.sh page.png, then an upload of page.png as mask-page" unless ri && ui && ri < ui
+    bad << "test-mask-render: must gate (no continue-on-error, no step if:)" if r.key?("continue-on-error") || st.any? { |s| s.key?("if") || s.key?("continue-on-error") }
   end
   abort("ci.yml: " + bad.join("; ")) unless bad.empty?
 ' .github/workflows/ci.yml
 # CHE-226: `test` is the one check for every macOS test job. It needs changes, test-core,
-# test-portable, test-mask-e2e and each test-slow job, runs on always() so a failed or cancelled job makes it fail rather than skip (a
+# test-portable, test-mask-render, test-mask-e2e and each test-slow job, runs on always() so a
+# failed or cancelled job makes it fail rather than skip (a
 # skipped job reports Success), and passes only through scripts/ci-test-gate.sh, which counts a
-# skip only on a docs-only pull request.
+# skip only where `changes` printed code=false: a docs-only pull request, or a push to main whose
+# tree a green pull request run already tested.
 ruby -ryaml -e '
   y = begin; YAML.load_file(ARGV[0], aliases: true); rescue ArgumentError; YAML.load_file(ARGV[0]); end
   bad = []
@@ -332,7 +426,7 @@ ruby -ryaml -e '
   if j.nil?
     bad << "test: job missing"
   else
-    want = ["changes", "test-core", "test-portable", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
+    want = ["changes", "test-core", "test-portable", "test-mask-render", "test-mask-e2e"] + (y["jobs"] || {}).keys.select { |k| k.start_with?("test-slow") }
     needs = j["needs"].is_a?(Array) ? j["needs"] : [j["needs"]].compact
     bad << "test: needs must be exactly #{want.sort.join(", ")}" unless needs.sort == want.sort
     bad << "test: job-level if: must be ${{ always() }}" unless j["if"] == "${{ always() }}"
@@ -599,10 +693,11 @@ sh scripts/test-check-windows-pins.sh
 sh scripts/test-t3-install-helper.sh
 sh scripts/test-ci-changes.sh
 sh scripts/test-ci-test-gate.sh
+sh scripts/test-ci-same-tree.sh
 sh scripts/test-check-test-floors.sh
 sh scripts/test-check-vision-disk.sh
 sh scripts/test-run-slow-suite.sh
-sh scripts/test-paste-guard.sh
+sh scripts/test-lib-parallel.sh
 # Arm tests for the check and helper scripts (CHE-886 to CHE-892).
 sh scripts/test-render-formula.sh
 sh scripts/test-check-readme.sh

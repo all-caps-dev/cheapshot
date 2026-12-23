@@ -20,7 +20,8 @@
 // 100 102 55 50 from the shared CGNAT space (100.64.0.0/10, RFC 6598), and shapes that are no
 // one's address (1 2 3 4, a netmask, a viewBox).
 //
-// Runtime: about 85 s on an idle mini for the suite, up to 130 s under load (measured 2026-12-16: about 28, 23 and 34 s for the
+// Runtime before the loops ran on up to four cores (Sharded.swift): about 85 s on an idle mini for the
+// suite, up to 130 s under load (measured 2026-12-16: about 28, 23 and 34 s for the
 // three differentials; testNothingHidesLessThanFrozenFd9db6a redacts 113,602 lines twice). It
 // stays in scripts/test-floors/redaction/ with the other portable suites (RedactorTests takes
 // about 28 s there); scripts/test-floors/slow/ is for the multi-minute suites that each get a
@@ -326,27 +327,40 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         XCTAssertFalse(try Self.hidesAtLeast("[IPV4][IPV6]", "[IPV6]", token: token))
     }
 
+    /// Swift: every line of `corpus` through both redactors, over several cores (Sharded.swift).
+    /// A loss is a line whose live output shows text the old rules hid.
+    private static func compare(_ corpus: [String], live: Redactor, old: Redactor, named name: String, token: NSRegularExpression)
+        throws -> (lines: Int, skipped: Int, sentinelSkipped: Int, widened: Int, losses: Int) {
+        let shards = try Sharded.run { shard, of in
+            var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
+            for i in stride(from: shard, to: corpus.count, by: of) {
+                let s = corpus[i]
+                if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
+                    skipped += 1; continue
+                }
+                // The judge cannot read a line that holds its sentinel: hidesAtLeast would throw.
+                if holdsSentinel(s) { sentinelSkipped += 1; continue }
+                lines += 1
+                let a = old.redact(s).text, b = live.redact(s).text
+                if a != b { widened += 1 }
+                if try !hidesAtLeast(b, a, token: token) {
+                    losses += 1
+                    if losses <= 10 {
+                        Sharded.report { XCTFail("the live output shows text \(name) hid\n in:   \(s.debugDescription)\n old:  \(a.debugDescription)\n live: \(b.debugDescription)") }
+                    }
+                }
+            }
+            return [lines, skipped, sentinelSkipped, widened, losses]
+        }
+        let n = (0..<5).map { k in shards.reduce(0) { $0 + $1[k] } }
+        return (n[0], n[1], n[2], n[3], n[4])
+    }
+
     func testNothingHidesLessThanMain() throws {
         let live = Redactor(), main = Redactor(rules: Self.mainRules)
         let token = try NSRegularExpression(pattern: #"\[[A-Z0-9_]+\]"#)
         let generated = Self.generatedLines() + Self.seededLines(5000), golden = try Self.goldenLines()
-        var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
-        for s in golden + generated {
-            if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
-                skipped += 1; continue
-            }
-            // The judge cannot read a line that holds its sentinel: hidesAtLeast would throw.
-            if Self.holdsSentinel(s) { sentinelSkipped += 1; continue }
-            lines += 1
-            let a = main.redact(s).text, b = live.redact(s).text
-            if a != b { widened += 1 }
-            if try !Self.hidesAtLeast(b, a, token: token) {
-                losses += 1
-                if losses <= 10 {
-                    XCTFail("the live output shows text main hid\n in:   \(s.debugDescription)\n main: \(a.debugDescription)\n live: \(b.debugDescription)")
-                }
-            }
-        }
+        let (lines, skipped, sentinelSkipped, widened, losses) = try Self.compare(golden + generated, live: live, old: main, named: "main", token: token)
         print("spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(sentinelSkipped) skipped for the sentinel, \(widened) widened, \(losses) losses")
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
@@ -445,22 +459,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         // A final wider pass keeps the frozen open reading's last number masked in a run.
         XCTAssertEqual(live.redact("10\u{2009}11\u{00A0}22\u{00A0}33\u{00A0}44").text, "10\u{2009}[IPV4]")
         let generated = Self.generatedLines() + Self.seededLines(5000), golden = try Self.goldenLines()
-        var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
-        for s in golden + generated {
-            if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
-                skipped += 1; continue
-            }
-            if Self.holdsSentinel(s) { sentinelSkipped += 1; continue }
-            lines += 1
-            let a = frozen.redact(s).text, b = live.redact(s).text
-            if a != b { widened += 1 }
-            if try !Self.hidesAtLeast(b, a, token: token) {
-                losses += 1
-                if losses <= 10 {
-                    XCTFail("the live output shows text frozen 656093e hid\n in:     \(s.debugDescription)\n frozen: \(a.debugDescription)\n live:   \(b.debugDescription)")
-                }
-            }
-        }
+        let (lines, skipped, sentinelSkipped, widened, losses) = try Self.compare(golden + generated, live: live, old: frozen, named: "frozen 656093e", token: token)
         print("frozen 656093e spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(sentinelSkipped) skipped for the sentinel, \(widened) widened, \(losses) losses")
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 10_000, "the corpus went missing")
@@ -591,22 +590,7 @@ final class SpacedQuadDifferentialTests: XCTestCase {
         let generated = Self.generatedLines() + Self.che856Lines() + Self.che880Lines()
             + Self.seededLines(5000, extra: extra, seed: 0x856)
         let golden = try Self.goldenLines()
-        var lines = 0, skipped = 0, sentinelSkipped = 0, widened = 0, losses = 0
-        for s in golden + generated {
-            if token.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil {
-                skipped += 1; continue
-            }
-            if Self.holdsSentinel(s) { sentinelSkipped += 1; continue }
-            lines += 1
-            let a = frozen.redact(s).text, b = live.redact(s).text
-            if a != b { widened += 1 }
-            if try !Self.hidesAtLeast(b, a, token: token) {
-                losses += 1
-                if losses <= 10 {
-                    XCTFail("the live output shows text frozen fd9db6a hid\n in:     \(s.debugDescription)\n frozen: \(a.debugDescription)\n live:   \(b.debugDescription)")
-                }
-            }
-        }
+        let (lines, skipped, sentinelSkipped, widened, losses) = try Self.compare(golden + generated, live: live, old: frozen, named: "frozen fd9db6a", token: token)
         print("frozen fd9db6a spaced quad differential: \(lines) lines (\(golden.count) golden, \(generated.count) generated), \(skipped) skipped for a token shape, \(sentinelSkipped) skipped for the sentinel, \(widened) widened, \(losses) losses")
         XCTAssertEqual(losses, 0)
         XCTAssertGreaterThan(lines, 50_000, "the corpus went missing")
