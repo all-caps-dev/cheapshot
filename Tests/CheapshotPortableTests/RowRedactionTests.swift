@@ -169,14 +169,17 @@ final class RowRedactionTests: XCTestCase {
         XCTAssertEqual(out.report.counts, ["SECRET": 1])
     }
 
-    /// Two columns, keys at x 40 and values at x 400: never neighbours in reading order, so
-    /// nothing is joined across the gap.
-    func testColumnsNotJoined() {
+    /// Two columns, keys at x 40 and values at x 400: never neighbours in reading order, so the
+    /// row pass joins nothing across the gap. The reading of field names after it
+    /// (RowRedaction+Labels.swift) hides each value, in the printed text only.
+    func testColumnsAreReadByTheFieldNamesNotTheRowPass() {
         let c = [L("password:", 40, 100, 90), L("token:", 40, 120, 60), L("secret:", 40, 140, 70),
                  L(Self.password, 400, 100, 100), L(Self.tokenValue, 400, 120, 110), L(Self.secretValue, 400, 140, 110)]
-        let got = rows(c), want = main(c)
-        XCTAssertEqual(got.text, want.text)
-        XCTAssertEqual(got.report, want.report)
+        let got = RowRedaction.readings(Layout.render(c), with: Redactor()), want = main(c)
+        XCTAssertEqual(got.plain.text, want.text)
+        XCTAssertEqual(got.plain.report, want.report)
+        for value in [Self.password, Self.tokenValue, Self.secretValue] { XCTAssertFalse(got.crossed.text.contains(value)) }
+        XCTAssertEqual(got.crossed.report.counts, ["SECRET": 3])
     }
 
     /// A fenced line and an unfenced box on its row have the ``` slot between them. The crossing

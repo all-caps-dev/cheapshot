@@ -36,7 +36,9 @@ import CoreGraphics
 //    that are neither beside it nor half under it, which pass 2 never read.
 // 5. Stacked pass (`stack`, RowRedaction+Stacked.swift): the boxes pass 1 left out of a row they
 //    sit beside (a value under a caption, beside a tall label) are read as one line with the
-//    row boxes beside them. Printed text only, like passes 3 and 4.
+//    row boxes beside them. Then a field name with no value on its line (`Wi-Fi password`) is
+//    read with the box far to its right or straight under it (`fields`, RowRedaction+Labels.swift).
+//    Printed text only, like passes 3 and 4.
 //
 // Joined text is read only with the key-word rules (`keyedRules`, Fable F2): a hit needs a word
 // like `password` or `Bearer` in front of it, so a row of table cells (`398` | `612` | `3004`)
@@ -170,7 +172,7 @@ public enum RowRedaction {
         add(spill(&lines, raw: raw, boxes: boxes, partly: alt.partly, names: names, counted: &counted).counts, to: &after)
         add(extend(&lines, raw: raw, spans: alt.spans, names: names, counted: &counted).counts, to: &after)
         // Last: boxes a row left out, read with the row boxes beside them (RowRedaction+Stacked.swift).
-        add(stack(&lines, boxes: boxes, keyed: &keyed, names: names).counts, to: &after)
+        add(stack(&lines, boxes: boxes, fences: fences, keyed: &keyed, names: names).counts, to: &after)
         return (report, after, plain)
     }
 

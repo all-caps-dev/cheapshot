@@ -108,7 +108,7 @@ public struct Rule: Sendable {
     /// in YAML and `primary key: id` are far more common than a secret under that name.
     /// Sources: OWASP Logging Cheat Sheet "Data to exclude", gitleaks generic-api-key keywords,
     /// detect-secrets KeywordDetector denylist (URLs in the redaction research report).
-    private static let secretKeywords =
+    static let secretKeywords =
         #"(?:pass(?:word|wd|phrase|code)?|pwd|secrets?|tokens?|credentials?|"#
         + #"(?:api|access|secret|private|account|client|master|signing|encryption|auth|app)[_\-.]?key|apikey|"#
         + #"(?:auth(?:orization)?|oauth)[_\-.]?code|"#
