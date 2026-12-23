@@ -15,6 +15,7 @@ A stdio pass-through in front of `codex app-server`. Codex clients that start th
 | A failed read | The whole request is answered with a JSON-RPC error (code `-32000`) and nothing is forwarded. A remote image URL or an uploaded file id is refused the same way, since there are no local bytes to read, and so is a `turn/start` whose `toolOutput` holds an `input_image` item. |
 | `#pixels` with an image | A request whose `params.input` holds an image item and a text item with the `#pixels` marker (a whole word, any case) is refused the same way, before any read: Codex gets images only as redacted text, never as pixels. Without an image the marker is ordinary text. |
 | After a converted request | The client gets one `hook/completed` notification for the thread (no turn id), whose single warning entry is a counts-only line such as `cheapshot -99% (1500→12 tok), 1 secret redacted`. It holds no OCR text, file names or redaction labels, and it is never sent to the engine. The Codex TUI shows it as a Hook row; T3 does not show it yet. |
+| Redaction turned off | After a person runs [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), images still go only as text, but nothing in it is redacted. The text's header and the client's line both say so. Any other output without `"redacted": true` is still refused. |
 
 Every other message passes through unchanged and in order. A run without the `app-server` subcommand runs the real binary directly; options may come before it (`codex -c key=value app-server ...`).
 

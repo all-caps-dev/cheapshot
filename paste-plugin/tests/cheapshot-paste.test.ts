@@ -14,14 +14,14 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On, PromptSubmitInput, PromptSubmitResult, ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 import {
-  ASK_FIRST_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
+  ASK_FIRST_NOTE, ASK_FIRST_OFF_NOTE, buildText, createHandler, CUTOFF_MS, DETACH_SCRIPT, detachedArgv, emptyNotice, EX_TEMPFAIL, heldBack,
   PHOTO_MIN_SIDE, LOCK_NAME, LOCK_WAIT_S, LOCKF, CAPTURED_START, CAPTURED_END, stripCapturedWindow, heldWords, attachmentShapedCount,
   notSentNotice, notSentText, stripAttachmentPaths, PENDING_EXIT, PENDING_MARK, pendingNotice, PERL, readingStatus, RUN_CAP_S,
   SETSID_EXEC, WRAPPER_TIMEOUT_MS, KEEP_SCRIPT, keepArgv, maskedText, maskingStatus,
   alignmentOf, blocksOf, columnsOf, decodeHead, imageSize, LAYOUT_MAX_BLOCKS, layoutBlock, MODE_FILE,
   attachmentLines, DEFAULT_LEVEL, FAIL_CLOSED_LEVEL, LEVEL_FILE, levelName, parseLevel, runAs,
   stripAllowMarker, hasAllowMarker, hasPixelsMarker, attachmentTrouble, isMarkerOrigin, UNREADABLE_DROP, UNREADABLE_NOTICE, T3_ATTACHMENTS, UNLOCK_FILE, UNLOCK_WINDOW_MS, withheldLine, withheldNotice,
-  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
+  resetBinaryCache, resetFirstNote, noTextLine, COMMAND_HELD, NO_LEDGER_ARGS, neutralise, labelOf, resetWarmClock, FIRST_PASTE_NOTE, OFF_FIRST_NOTE, savedLine, savingsLine, REPEAT_LINE_REQUEST, VIA_ARGS, EX_USAGE,
   shortLine, visiblePaste, SHORT_FIRST_NOTE, parseNotice, NOTICE_FILE, NOTICE_SEEN_DIR, stripPixelsMarker, warmIfStale, WARM_EVERY_MS, warmUp, WARM_UP_TIMEOUT_MS, FIRST_WAIT_MS, GETTING_READY,
 } from '../hooks/core'
 import type { Deps } from '../hooks/core'
@@ -105,8 +105,8 @@ type HostOpts = {
   realpath?: Record<string, string>
   /** The one-time setup: absent, the fake host cannot tell, so a paste skips the check. */
   setup?: { ready: boolean }
-  /** `cheapshot prompt-pixels`: 'fail' exits 1; absent, every image named on stdin is masked. */
-  pixels?: 'fail'
+  /** `cheapshot prompt-pixels`: 'fail' exits 1, 'off' is redaction switched off; absent, every image named on stdin is masked. */
+  pixels?: 'fail' | 'off'
 }
 
 /** Where a fake `cheapshot mask` would write. Nothing should run it: level 01 makes no masked copy. */
@@ -147,7 +147,7 @@ function fakeRun(log: string[][], cheapshot: FakeCheapshot, host: HostOpts = {})
     if (cmd === BIN && argv[1] === 'prompt-pixels') {
       if (host.pixels === 'fail') return ok('', 1)
       const paths = [...(init?.stdin ?? '').matchAll(/is saved at: ([^\]]*)\]/g)].map(m => m[1]!)
-      return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '' }))
+      return ok(JSON.stringify({ mode: 'masked', images: paths.map(p => ({ source: p, masked: maskedOf(p), status: 'masked' })), context: '', notice: '', ...(host.pixels === 'off' ? { redaction_switch: 'off' } : {}) }))
     }
     const last = String(argv.at(-1))
     if (host.setup) {
@@ -2380,6 +2380,18 @@ describe('notice', () => {
     expect(second.drop!.length).toBeLessThanOrEqual(60)
   })
 
+  test('redaction switched off: the first-paste note does not promise redaction', async () => {
+    const h = at(undefined)
+    const run = h.deps.run
+    h.deps.run = async (argv, init) => {
+      const ran = await run(argv, init)
+      if (!ran.stdout.includes('"redacted"')) return ran
+      return { ...ran, stdout: JSON.stringify({ ...JSON.parse(ran.stdout), redacted: false, redaction_switch: 'off' }) }
+    }
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe(`${shortLine(1, 12, 1365, 'off')}. ${OFF_FIRST_NOTE} (level 00)`)
+  })
+
   test('a new session shows the note again', async () => {
     const seen = new Set([`/Users/test/${NOTICE_SEEN_DIR}/sess-1`])
     const h = at('short', seen, 'sess-2')
@@ -2607,6 +2619,50 @@ describe('review fixes', () => {
     const t = harness(argv => ok(JSON.stringify({ ...JSON.parse(cheapshotJson(filesOf(argv))), redacted: true })))
     const r2 = await createHandler(t.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
     expect(r2.drop).toContain('cheapshot read 1 image as text')
+  })
+
+  test('redaction switched off: the text goes on, and every line says nothing was redacted', async () => {
+    const json = (argv: readonly string[]) => JSON.stringify({ ...JSON.parse(cheapshotJson(filesOf(argv))), redacted: false, redaction_switch: 'off' })
+    const h = harness(argv => ok(json(argv)))
+    const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('redaction is OFF')
+    expect(r.drop).not.toContain('redacted')
+    const sent = h.submits[0]?.text ?? ''
+    expect(sent).toContain('OCR text, redaction is OFF]')
+    expect(visiblePaste(sent)).toContain('redaction is OFF')
+    // The closing note does not promise black boxes.
+    expect(buildText('', [{ label: 'Image #1', text: 't', textTokens: 1, imageTokens: 9, redactions: 'off' }], 1)).toContain(ASK_FIRST_OFF_NOTE)
+    // Only the top-level pair counts: a result that carries the internal field is still redacted.
+    const p = harness(argv => {
+      const j = JSON.parse(cheapshotJson(filesOf(argv))) as { results: object[] }
+      return ok(JSON.stringify({ ...j, redacted: true, results: j.results.map(x => ({ ...x, unredacted: true })) }))
+    })
+    const r2 = await createHandler(p.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r2.drop).not.toContain('redaction is OFF')
+  })
+
+  test('redaction switched off: said with notices off, and on an empty read', async () => {
+    const off = (json: string, extra: object = {}) => {
+      const j = JSON.parse(json) as { results: object[] }
+      return ok(JSON.stringify({ ...j, redacted: false, redaction_switch: 'off', results: j.results.map(x => ({ ...x, ...extra })) }))
+    }
+    const quiet = harness(argv => off(cheapshotJson(filesOf(argv))))
+    quiet.deps.noticeEnv = async () => 'off'
+    const r = await createHandler(quiet.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toBe('cheapshot: redaction is OFF')
+    expect(visiblePaste(quiet.submits[0]?.text ?? '')).toContain('cheapshot: redaction is OFF')
+    const empty = harness(argv => off(cheapshotJson(filesOf(argv)), { text: '', ocr_status: 'empty', lines: [] }))
+    const r2 = await createHandler(empty.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(r2.drop).toContain(`${noTextLine(1)}, redaction is OFF`)
+  })
+
+  test('#pixels with redaction switched off: the copy is not called masked', async () => {
+    const h = harness(() => ok(), { text: 'ok' }, { mode: 'none', pixels: 'off' })
+    const r = await createHandler(h.deps)(submitted({ text: 'look #pixels', attachments: [IMAGE] }), bottom().next)
+    expect(r.drop).toContain('redaction is OFF, nothing hidden')
+    expect(r.drop).not.toContain('masked')
+    expect(h.submits[0]?.text).toContain('nothing in it is hidden')
+    expect(h.submits[0]?.text).not.toContain('masked copy of')
   })
 
   test('cheapshot output with no redacted key (a binary older than 0.7.1): held back, never sent', async () => {

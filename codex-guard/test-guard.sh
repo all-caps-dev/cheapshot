@@ -29,6 +29,23 @@ submit "$model" "Read $d/test\ image.png" | jq -e --arg fake "$fake" '
         (.additionalContext | contains("[AWS_KEY]")))' >/dev/null
 echo "ok: $(jq '.models | length' "$d/models.json") text-only models and redacted image context"
 
+# Happy: a person switched redaction off, so the text goes on as read and both sides are told. Any
+# other unredacted answer still blocks. A stand-in binary, so no real switch is touched.
+for sw in ',"redaction_switch":"off"' ''; do
+    printf '#!/bin/sh\necho '\''{"redacted":false%s,"results":[{"text":"key %s","ocr_status":"ok","retried":false}]}'\''\n' "$sw" "$fake" > "$d/fake-cheapshot"
+    chmod +x "$d/fake-cheapshot"
+    binary="$d/fake-cheapshot"
+    if [ -n "$sw" ]; then
+        submit "$model" "Read $d/test\ image.png" | jq -e --arg fake "$fake" '
+            (.systemMessage | contains("redaction is OFF")) and
+            (.hookSpecificOutput.additionalContext | contains($fake) and contains("NOT redacted"))' >/dev/null
+    else
+        submit "$model" "Read $d/test\ image.png" | jq -e '.decision == "block"' >/dev/null
+    fi
+done
+binary=$(command -v cheapshot)
+echo "ok: redaction switched off is passed on and named; other unredacted output blocked"
+
 # Failure: #pixels asks for pixels Codex never gets, so an image prompt with it is refused.
 submit "$model" "Look at $d/test\ image.png #pixels" | jq -e '
     .decision == "block" and (.reason | contains("#pixels is not supported"))' >/dev/null

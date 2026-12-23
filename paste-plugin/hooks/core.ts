@@ -188,8 +188,11 @@ export function keepArgv(dir: string): string[] {
 /** A refused #pixels resubmit: the marker is not put back in the box, so the toast says to retype it. */
 const PIXELS_AGAIN = 'paste the image again and type #pixels'
 
-/** One masked copy for #pixels: the image's label and the copy's path. */
-export type MaskedCopy = { label: string; masked: string }
+/**
+ * One masked copy for #pixels: the image's label and the copy's path. `unpainted`: the person
+ * turned redaction off, so nothing in the copy is hidden.
+ */
+export type MaskedCopy = { label: string; masked: string; unpainted?: boolean }
 
 /**
  * What the model gets for #pixels: the typed text (marker and T3 image lines removed), then
@@ -199,8 +202,10 @@ export type MaskedCopy = { label: string; masked: string }
 export function maskedText(typed: string, copies: readonly MaskedCopy[]): string {
   const lines = copies.map(
     c =>
-      `[cheapshot: masked copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
-      'Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.]',
+      `[cheapshot: ${c.unpainted ? '' : 'masked '}copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
+      (c.unpainted
+        ? 'Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.]'
+        : 'Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.]'),
   )
   return [stripAttachmentPaths(stripPixelsMarker(typed), true), ...lines].filter(t => t !== '').join('\n\n')
 }
@@ -314,6 +319,8 @@ type CheapshotResult = {
   text_tokens?: number
   image_tokens?: number
   redactions?: Record<string, number>
+  /** Set here, not by cheapshot: `cheapshot redaction off` left this text as read. */
+  unredacted?: boolean
   /** cheapshot 0.6.0+: "empty" when no line was recognised. */
   ocr_status?: 'ok' | 'empty'
   /** cheapshot 0.6.0+: true when cheapshot ran a second, in-process OCR pass. */
@@ -333,12 +340,15 @@ export const PHOTO_MIN_SIDE = 200
 /** One image to read: the engine's handle (`id`), or T3's own file for a path-only line (`path`). */
 type Source = { filename?: string; id?: string; path?: string }
 
+/** How many secrets were redacted, or 'off' when a person ran `cheapshot redaction off`. */
+export type Redactions = number | 'off'
+
 export type OcrImage = {
   label: string
   text: string
   textTokens: number
   imageTokens: number
-  redactions: number
+  redactions: Redactions
   /** Still empty after the retry, and not sent as pixels: the model gets a notice. */
   empty?: boolean
   /** cheapshot passed the cutoff and runs on in the background: pendingNotice, no pixels. */
@@ -359,7 +369,10 @@ export function pendingNotice(label: string): string {
 class PassThrough extends Error {}
 
 /** The image read fine and has no text (a photo): it goes as pixels. */
-class NoText extends Error {}
+class NoText extends Error {
+  /** `off`: the read was made with redaction switched off, so the toast says so. */
+  constructor(message: string, readonly off = false) { super(message) }
+}
 
 /** The block the model gets for an image that read as empty twice and was not sent. */
 export function emptyNotice(label: string): string {
@@ -402,7 +415,7 @@ export const REPEAT_LINE_REQUEST = 'Put this line near the end of your reply to 
  * a hook: <this>" and cuts the line short, so the tokens saved and the redaction count come first.
  * The "Prompt dropped by a hook:" prefix is the engine's and cannot be changed from a mod.
  */
-export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
+export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: Redactions): string {
   const secrets = secretsLong(redactions)
   const what = `cheapshot read ${n} image${n === 1 ? '' : 's'} as text`
   if (imageTokens <= 0) return `${textTokens} tokens of text, ${secrets}. ${what}`
@@ -427,12 +440,22 @@ export function parseNotice(text: string | undefined): NoticeMode | undefined {
   return t === 'short' || t === 'full' || t === 'off' ? t : undefined
 }
 
+/** In place of a count when nothing was redacted because the person turned redaction off. */
+const REDACTION_OFF = 'redaction is OFF'
+
 /** The redaction phrase of the saved line and the OCR block header: never says redacted at 0. */
-export function secretsLong(redactions: number): string {
+export function secretsLong(redactions: Redactions): string {
+  if (redactions === 'off') return REDACTION_OFF
   return redactions === 0 ? 'no secrets found' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
 }
 
-function secretsShort(redactions: number): string {
+/** One 'off' makes the whole paste 'off'. */
+function sumRedactions(all: readonly Redactions[]): Redactions {
+  return all.reduce<Redactions>((a, r) => (a === 'off' || r === 'off' ? 'off' : a + r), 0)
+}
+
+function secretsShort(redactions: Redactions): string {
+  if (redactions === 'off') return REDACTION_OFF
   return redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
 }
 
@@ -441,7 +464,7 @@ function secretsShort(redactions: number): string {
  * T3 Code's cut after "Prompt dropped by a hook: " (the engine's prefix).
  * Counts only.
  */
-export function shortLine(n: number, textTokens: number, imageTokens: number, redactions: number): string {
+export function shortLine(n: number, textTokens: number, imageTokens: number, redactions: Redactions): string {
   const many = n === 1 ? '' : `, ${n} imgs`
   if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secretsShort(redactions)}`
   const diff = imageTokens - textTokens
@@ -1306,7 +1329,7 @@ export function createHandler(deps: Deps) {
       throw new PassThrough(`cheapshot exited ${ran.exitCode}${why}`)
     }
 
-    let parsed: { results?: CheapshotResult[]; redacted?: unknown }
+    let parsed: { results?: CheapshotResult[]; redacted?: unknown; redaction_switch?: unknown }
     try {
       parsed = JSON.parse(ran.stdout) as typeof parsed
     } catch {
@@ -1315,8 +1338,11 @@ export function createHandler(deps: Deps) {
     // cheapshot 0.7.1+ says whether it redacted. Only true is sent: false, and a payload
     // without the key (an older binary, so unknown), fail closed.
     if (parsed.redacted === undefined) throw new PassThrough(REDACTION_UNKNOWN)
-    if (parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
-    return parsed.results ?? []
+    // The one exception is a person's own `cheapshot redaction off`, which it names.
+    const off = parsed.redacted === false && parsed.redaction_switch === 'off'
+    if (!off && parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
+    // Set on every result, so a field of that name inside one never counts.
+    return (parsed.results ?? []).map(r => ({ ...r, unredacted: off }))
   }
 
   /**
@@ -1443,7 +1469,7 @@ export function createHandler(deps: Deps) {
         (sizes[i]?.width ?? 0) >= PHOTO_MIN_SIDE &&
         (sizes[i]?.height ?? 0) >= PHOTO_MIN_SIDE
       if (level === 0 && stillEmpty.length === images.length && stillEmpty.every(isPhoto)) {
-        throw new NoText(`no text found in ${label(stillEmpty[0]!)}`)
+        throw new NoText(`no text found in ${label(stillEmpty[0]!)}`, stillEmpty.some(i => byImage[i]!.unredacted))
       }
       const emptyAfter = new Set(stillEmpty)
 
@@ -1457,7 +1483,7 @@ export function createHandler(deps: Deps) {
           ...(emptyAfter.has(i) ? { empty: true } : {}),
           textTokens: r.text_tokens ?? 0,
           imageTokens: r.image_tokens ?? 0,
-          redactions: Object.values(r.redactions ?? {}).reduce((a, b) => a + b, 0),
+          redactions: r.unredacted ? 'off' : Object.values(r.redactions ?? {}).reduce((a, b) => a + b, 0),
         }
       })
 
@@ -1512,7 +1538,7 @@ export function createHandler(deps: Deps) {
           throw new PassThrough(`cheapshot prompt-pixels did not finish (${short(err)})`)
         })
       if (ran.exitCode !== 0) throw new PassThrough(`cheapshot prompt-pixels exited ${ran.exitCode}`)
-      let out: { images?: { masked?: unknown; status?: unknown }[] }
+      let out: { redaction_switch?: unknown; images?: { masked?: unknown; status?: unknown }[] }
       try {
         out = JSON.parse(ran.stdout) as typeof out
       } catch {
@@ -1524,7 +1550,7 @@ export function createHandler(deps: Deps) {
         if (got.length !== files.length || r?.status !== 'masked' || typeof r.masked !== 'string' || r.masked === '') {
           throw new PassThrough(`no masked copy of ${labelOf(images[i]!, i, level)}`)
         }
-        return { label: labelOf(images[i]!, i, level), masked: r.masked }
+        return { label: labelOf(images[i]!, i, level), masked: r.masked, ...(out.redaction_switch === 'off' ? { unpainted: true } : {}) }
       })
       // Keep the pasted originals for the ticket. A folder that cannot be scheduled for removal
       // is removed now: its tickets then fail, so nothing is sent.
@@ -1733,7 +1759,8 @@ export function createHandler(deps: Deps) {
           r => (r.drop !== undefined ? rescue(r.drop, PIXELS_AGAIN) : undefined),
           err => rescue(short(err), PIXELS_AGAIN),
         )
-        const line = `cheapshot: #pixels, sending a masked copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (secrets painted black)`
+        const unpainted = copies.some(c => c.unpainted)
+        const line = `cheapshot: #pixels, sending a ${unpainted ? '' : 'masked '}copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (${unpainted ? 'redaction is OFF, nothing hidden' : 'secrets painted black'})`
         toast(line)
         return { drop: line }
       }
@@ -1773,7 +1800,7 @@ export function createHandler(deps: Deps) {
       // nothing to read. Every other failure holds the prompt back (privacy first).
       status(undefined)
       if (err instanceof NoText && !pixelsFailed) {
-        toast(`cheapshot: ${err.message}; sending the image itself`)
+        toast(`cheapshot: ${err.message}; sending the image itself${err.off ? `, ${REDACTION_OFF}` : ''}`)
         return next(e)
       }
       return hold(err instanceof PassThrough ? err.message : short(err))
@@ -1817,10 +1844,18 @@ export function createHandler(deps: Deps) {
      * first-paste note once per session.
      */
     const announce = (full: string, short: string): PromptSubmitResult => {
-      // Off: nothing toasted; the drop needs a reason, so the bare name.
-      if (mode === 'off') return { drop: 'cheapshot' }
-      const head = mode === 'full' ? full : short
-      const note = mode === 'full' ? FIRST_PASTE_NOTE : SHORT_FIRST_NOTE
+      const off = read.some(r => r.redactions === 'off')
+      // Off: nothing toasted; the drop needs a reason, so the bare name. Redaction being
+      // switched off is said even then.
+      if (mode === 'off') {
+        if (!off) return { drop: 'cheapshot' }
+        const line = `cheapshot: ${REDACTION_OFF}`
+        toast(line)
+        return { drop: line }
+      }
+      const said = mode === 'full' ? full : short
+      const head = off && !said.includes(REDACTION_OFF) ? `${said}, ${REDACTION_OFF}` : said
+      const note = off ? OFF_FIRST_NOTE : mode === 'full' ? FIRST_PASTE_NOTE : SHORT_FIRST_NOTE
       const line = due ? `${head}. ${note} (level ${levelName(setting)})` : head
       toast(line)
       // An SDK host such as T3 shows no toasts but shows the drop reason as a
@@ -1843,7 +1878,7 @@ export function createHandler(deps: Deps) {
     if (withText.length === 0) return announce(noTextLine(n), noTextLine(n))
 
     const k = withText.length
-    const redactions = read.reduce((a, r) => a + r.redactions, 0)
+    const redactions = sumRedactions(read.map(r => r.redactions))
     return announce(savedLine(k, textTokens, imageTokens, redactions), shortLine(k, textTokens, imageTokens, redactions))
   }
 }
@@ -1943,8 +1978,8 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   return [stripAttachmentPaths(typed, true), ...blocks, ...(note ? [note] : [])].filter(s => s !== '').join('\n\n')
 }
 
-/** An OCR block header buildText wrote; group 1 is the redaction count when there was one. */
-const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted)\]$/gm
+/** An OCR block header buildText wrote; group 1 is the redaction count, group 2 is set when redaction was off. */
+const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted|(redaction is OFF))\]$/gm
 
 /** A pendingNotice or emptyNotice block: an image of the paste that was NOT sent. */
 const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by cheapshot|cheapshot found no readable text)/gm
@@ -1962,7 +1997,8 @@ const REPEAT_FIGURES = new RegExp(
  * neutralise escapes headers in the OCR itself, so every header after it is
  * the mod's. Image #1 can be empty even when a later image has text. The line
  * is read back from the stored text, so a resumed session shows it too; with
- * no savings line in the text (notice off) only the typed words show. Images of
+ * no savings line in the text (notice off) only the typed words show, plus a line
+ * when redaction was switched off. Images of
  * the paste that were NOT sent (cold or empty) are counted on the line, since
  * their notices are hidden too.
  */
@@ -1977,9 +2013,11 @@ export function visiblePaste(text: string): string {
   const notSent = [...rest.matchAll(NOT_SENT_HEADER)].length
   const num = (s: string) => Number(s.replace(/,/g, ''))
   const tail = notSent > 0 ? `${notSent} image${notSent === 1 ? '' : 's'} NOT sent` : ''
+  const redactions = sumRedactions(headers.map(m => (m[2] ? 'off' : Number(m[1] ?? 0))))
+  const plain = [redactions === 'off' ? REDACTION_OFF : '', tail].filter(s => s !== '').join(', ')
   const line = figures
-    ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), headers.reduce((a, m) => a + Number(m[1] ?? 0), 0)) + (tail && `, ${tail}`)
-    : tail && `cheapshot: ${tail}`
+    ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), redactions) + (tail && `, ${tail}`)
+    : plain && `cheapshot: ${plain}`
   return [text.slice(0, start), line].filter(s => s !== '').join('\n\n') || '[Image read as text by cheapshot]'
 }
 
@@ -2000,7 +2038,8 @@ export function neutralise(text: string): string {
 /** The one note buildText ends with, by level, or undefined for none. */
 export function closingNote(images: readonly OcrImage[], level: Level): string | undefined {
   if (level === 0) return undefined
-  return images.some(img => !img.pending) ? ASK_FIRST_NOTE : undefined
+  if (!images.some(img => !img.pending)) return undefined
+  return images.some(img => img.redactions === 'off') ? ASK_FIRST_OFF_NOTE : ASK_FIRST_NOTE
 }
 
 /**
@@ -2012,6 +2051,9 @@ export const FIRST_PASTE_NOTE =
 
 /** The short mode's first-paste note. Same facts, fewer words. */
 export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends a masked copy'
+
+/** Either mode's first-paste note while `cheapshot redaction off` is on. */
+export const OFF_FIRST_NOTE = 'pastes go as text, nothing hidden; to redact again: cheapshot redaction on'
 
 // Fallback when there is no session id. With one, NOTICE_SEEN_DIR decides;
 // seenSessions only saves a file check on later pastes in this module load.
@@ -2047,6 +2089,10 @@ export function readingStatus(n: number): string {
  */
 export const ASK_FIRST_NOTE =
   '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
+
+/** ASK_FIRST_NOTE while `cheapshot redaction off` is on: a #pixels copy has nothing painted. */
+export const ASK_FIRST_OFF_NOTE =
+  '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with nothing hidden, since redaction is off. Do not request or open the image file yourself.]'
 
 /**
  * `Image #N (filename)`, or `Image #N` alone from level 02 up, where no file name is shown

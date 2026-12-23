@@ -23,17 +23,17 @@ Video is counted separately: 96%, or 306,430 tokens across 50 runs.
 
 Over 30, 60 and 90 days, screenshots saved 86%, 83% and 84%. The screenshot
 numbers are a minimum: most were counted under an [older
-rule](/cheapshot/ledger/#what-the-numbers-cant-tell-you) that undercounts large
+rule](/ledger/#what-the-numbers-cant-tell-you) that undercounts large
 images, and the ledger counts each image once, but an image in a conversation is
 sent again on every later turn, so the text saves that share again each time
 ([Savings grow with every turn](#savings-grow-with-every-turn)). The PDF figures
 were recorded before cheapshot counted PDF pages by Anthropic's rule for PDFs
-([how it counts now](/cheapshot/use/#output)), so newer runs can differ. All of
+([how it counts now](/use/#output)), so newer runs can differ. All of
 these figures use Claude's image rates.
 
 <Aside type="tip" title="Cheapshot works best with knowledge work, code, and screenshots full of text">
 Instead of sending thousands of pixels per sentence, it sends the text with
-secrets redacted. [Redaction](/cheapshot/redaction/) explains what gets
+secrets redacted. [Redaction](/redaction/) explains what gets
 redacted and what it can miss.
 </Aside>
 
@@ -42,24 +42,24 @@ normally. An image that still reads blank after a retry is denied instead,
 since OCR likely failed.
 
 When an image has text and the picture matters too, type
-[`#pixels`](/cheapshot/claude-code/#masked-images) after Claude reads it to
+[`#pixels`](/claude-code/#masked-images) after Claude reads it to
 send a masked copy. For the original, run
-[`cheapshot allow`](/cheapshot/claude-code/#the-escape-hatch) in a terminal. A
+[`cheapshot allow`](/claude-code/#the-escape-hatch) in a terminal. A
 model with no vision still can't see the picture.
 
-It works as a [plugin](/cheapshot/claude-code/) in local sessions in the
+It works as a [plugin](/claude-code/) in local sessions in the
 Claude desktop app's **Code** tab, in Claude Code in the terminal and VS Code, in
-[T3 Code](/cheapshot/t3-code/), and in Orca and Herdr. The install adds a second
-plugin, [`cheapshot-paste`](/cheapshot/claude-code/#pasted-images), for
+[T3 Code](/t3-code/), and in Orca and Herdr. The install adds a second
+plugin, [`cheapshot-paste`](/claude-code/#pasted-images), for
 screenshots you paste or drag into a prompt.
 
 Cheapshot also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi through the
-[MCP server](/cheapshot/mcp/). For pastes in Codex, ChatGPT and Antigravity, see
-[supported apps](/cheapshot/install/#supported-apps), which also lists what isn't
+[MCP server](/mcp/). For pastes in Codex, ChatGPT and Antigravity, see
+[supported apps](/install/#supported-apps), which also lists what isn't
 protected and what is untested.
 
-**Start here:** [Install cheapshot](/cheapshot/install/), step by step, for the
-desktop app or the terminal. For terminal commands, see [Use](/cheapshot/use/).
+**Start here:** [Install cheapshot](/install/), step by step, for the
+desktop app or the terminal. For terminal commands, see [Use](/use/).
 
 ## Savings grow with every turn
 
@@ -136,7 +136,7 @@ a long chat hits the context window sooner, compacts sooner, and loses earlier
 work sooner. Compaction is what finally drops the old images. The words are a
 few lines of text that cost almost nothing to carry.
 
-The [ledger](/cheapshot/ledger/) counts each image once, when Cheapshot reads
+The [ledger](/ledger/) counts each image once, when Cheapshot reads
 it. It does not count resends, so a long conversation saves more than
 `cheapshot --ledger` shows.
 
@@ -214,7 +214,7 @@ The saving is `1 - text tokens / image tokens`.
   `gpt-6.3-astra` is a different model that the table does not list, so these
   figures may not apply to it.
 
-PDFs follow other rules: see [how cheapshot counts them](/cheapshot/use/#output).
+PDFs follow other rules: see [how cheapshot counts them](/use/#output).
 
 ## Models that can't read images
 

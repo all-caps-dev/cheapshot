@@ -108,6 +108,22 @@ final class ClipboardOutTests: XCTestCase {
         XCTAssertFalse(r.out.contains(fakeKey) || r.err.contains(fakeKey))
     }
 
+    /// `cheapshot redaction off`: the text and the picture come back as they are, and stderr says so.
+    func testRedactionSwitchedOffHidesNothing() async throws {
+        _ = try RedactionSwitch.turnOff(environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path)
+        let clip = FakeClipboard(image: try png(lines: secretLines))
+        let r = await run(["--clipboard", "--clipboard-out", "--json"], clipboard: clip)
+        XCTAssertEqual(r.code, 0, r.err)
+        // Vision reads the key's 7 as a Z here, so match the part before it.
+        let seen = "AKIAIOSFODNN"
+        XCTAssertTrue(r.out.contains(seen), r.out)
+        XCTAssertEqual(try json(r.out)["redacted"] as? Bool, false)
+        XCTAssertTrue(r.err.contains("the image, nothing hidden") && r.err.contains("redaction is OFF"), r.err)
+        guard case .png(let data)? = clip.writes.first else { return XCTFail("expected one PNG write") }
+        XCTAssertTrue(Set(try chunkTypes(data)).isSubset(of: allowedChunks))
+        XCTAssertTrue(try Pipeline.readImage(data: data, redaction: .raw, minConfidence: 0).text.contains(seen))
+    }
+
     func testCopiedImageFileGoesBackAsOneMaskedPNG() async throws {
         let file = tmp.appendingPathComponent("shot.png")
         try png(lines: secretLines).write(to: file)

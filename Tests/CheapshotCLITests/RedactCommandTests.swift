@@ -267,6 +267,16 @@ final class RedactCommandTests: XCTestCase {
         XCTAssertEqual(try sha(jpg.url), before.1, "the JPEG original changed")
     }
 
+    /// `cheapshot redaction off` turns reads off, not this command: the secret is still painted.
+    func testStillHidesWithRedactionSwitchedOff() async throws {
+        _ = try RedactionSwitch.turnOff(environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path)
+        let fx = try textFixture("k.png")
+        let r = await run(["redact", "--beside", fx.url.path])
+        XCTAssertEqual(r.code, 0, r.err)
+        let p = try pixels(tmp.appendingPathComponent("k-redacted.png"))
+        XCTAssertLessThanOrEqual(p.worst(in: try XCTUnwrap(fx.ink[Self.token])).brightest, Verify.blackCeiling(for: .png))
+    }
+
     func testBesideWritesNextToEachOriginal() async throws {
         let a = try photo("a.png", in: tmp.appendingPathComponent("one"))
         let b = try photo("b.jpeg", in: tmp.appendingPathComponent("two"), type: .jpeg)

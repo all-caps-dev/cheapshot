@@ -23,7 +23,7 @@ tokens, 96% saved.
 
 ## Watch it run
 
-![Terminal recording of cheapshot --video on a 40 second screen capture of a Tailscale policy note. The transcript scrolls with every IP address replaced by an IPV4 token and the owner's email by an EMAIL token, then the stats line reports 5 scene frames, 9,220 image tokens to 6,151 text tokens, 33% saved.](/cheapshot/tailnet-demo.gif)
+![Terminal recording of cheapshot --video on a 40 second screen capture of a Tailscale policy note. The transcript scrolls with every IP address replaced by an IPV4 token and the owner's email by an EMAIL token, then the stats line reports 5 scene frames, 9,220 image tokens to 6,151 text tokens, 33% saved.](/tailnet-demo.gif)
 
 A 40 second CleanShot capture at 2560x1440 of an editor showing a tailnet
 policy note: a 49 node inventory with addresses, the owner's email, and the

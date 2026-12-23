@@ -3755,5 +3755,34 @@ nb_shape output > "$T/plot.ipynb"
 o=$(input "$T/plot.ipynb" | CHEAPSHOT_PASSTHROUGH=1 run_hook 2>/dev/null)
 [ -z "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" ] && pass "notebook: CHEAPSHOT_PASSTHROUGH=1 passes it" || fail "notebook with CHEAPSHOT_PASSTHROUGH=1: $o"
 [ ! -s "$FAKE_LOG" ] && pass "notebook: CHEAPSHOT_PASSTHROUGH=1 writes no ledger line" || fail "notebook with CHEAPSHOT_PASSTHROUGH=1 ran the binary: $(cat "$FAKE_LOG")"
+# Redaction switched off by a person (`cheapshot redaction off`): the text goes on as read, and the
+# model's line and the user's line both say so.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[{"n":1,"text":"k","bbox":[0,0,1,1],"confidence":1}]}],"image_tokens":1018,"text_tokens":9}' run_hook 2>/dev/null)
+denied "redaction off"
+why=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+case "$why" in "key plain-value"*"Redaction is OFF (cheapshot redaction off), so this text is not redacted"*) pass "redaction off: the model is told";; *) fail "redaction off, model line: $o";; esac
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"Redaction is OFF, nothing was hidden"*) pass "redaction off: the user is told";; *) fail "redaction off, user line: $o";; esac
+# The reply must say redacted: true, or name the switch. Not redacted without it, or the two
+# contradicting each other, is denied with none of the text.
+for raw in '{"version":"0.7.4","redacted":false,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}' '{"version":"0.7.4","redacted":true,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}'; do
+  fresh
+  o=$(input /tmp/shot.png | FAKE_RAW=$raw run_hook 2>/dev/null)
+  denied "redaction not confirmed"
+  case "$o" in *plain-value*) fail "redaction not confirmed: the text got through: $o";; *"did not confirm the text was redacted"*) pass "redaction not confirmed: denied with no text";; *) fail "redaction not confirmed: $o";; esac
+done
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.7.4","redacted":true,"results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[]}],"image_tokens":1018,"text_tokens":9}' run_hook 2>/dev/null)
+case "$o" in *"redaction off"*|*"Redaction is OFF"*) fail "redaction on: called off: $o";; *plain-value*) pass "redaction on: the text goes on as redacted";; *) fail "redaction on: $o";; esac
+# An empty read is denied as before, and the user still hears that redaction is off.
+fresh
+o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"","redactions":{},"ocr_status":"empty","retried":true,"lines":[]}],"image_tokens":1018,"text_tokens":0}' run_hook 2>/dev/null)
+denied "redaction off, empty read"
+case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"Redaction is OFF."*) pass "redaction off, empty read: the user is told";; *) fail "redaction off, empty read: $o";; esac
+# A #pixels copy made while it was off is not called masked.
+out_copy
+o=$(input "$oc" "" s1 | FAKE_UNPAINTED=1 blank)
+got_copy && pass "redaction off: the #pixels copy still opens once" || fail "redaction off, #pixels copy: $o"
+case "$o" in *"one masked"*) fail "redaction off: the copy is called masked: $o";; *"nothing hidden (redaction is OFF)"*) pass "redaction off: the copy is not called masked";; *) fail "redaction off, #pixels message: $o";; esac
 echo "$fails failure(s)"
 [ "$fails" = 0 ]

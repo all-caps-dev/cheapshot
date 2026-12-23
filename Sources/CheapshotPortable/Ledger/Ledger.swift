@@ -11,7 +11,7 @@ public struct LedgerEntry: Codable, Equatable {
     public var textTokens: Int
     public var saved: Int
     public var redactions: Int
-    /// true when redaction was off for this run (--raw). Absent (nil) on a redacted run, so old
+    /// true when redaction was off for this run (--raw, or `cheapshot redaction off`). Absent (nil) on a redacted run, so old
     /// lines and new redacted lines look the same on disk (#290 item 4).
     public var raw: Bool?
     /// Set only on a "passthrough" line: why the Read hook let pixels reach the model. One of
@@ -425,7 +425,7 @@ public struct Ledger {
                              percentReal: realImg > 0 ? Int(Double(saved - alongside) / Double(realImg) * 100) : 0,
                              // #pixels: counted from the pass-through lines, never from `all`, so
                              // a masked view adds nothing to runs, tokens or either savings figure.
-                             maskedImages: window.filter { $0.passthroughReason == "masked" }.count)
+                             maskedImages: window.filter { $0.passthroughReason == "masked" && $0.raw != true }.count)
     }
 
     /// CHE-271: real savings and their rate over a set of lines, prompt_hook lines (text added

@@ -5,8 +5,9 @@ description: The built-in rule table, custom rules, the stdin text mode, and wha
 
 Redaction is on by default. Every run replaces each hit with the rule's name in
 brackets, so `AKIAIOSFODNN7EXAMPLE` becomes `[AWS_KEY]` and the shape of the
-line survives. `--raw` turns redaction off and prints the OCR text as
-recognized.
+line survives. `--raw` turns redaction off for one run and prints the OCR text as
+recognized. To turn it off for every run, see
+[Turn redaction off](#turn-redaction-off).
 
 The rules are ordered most specific first, so a key is never eaten by a looser
 rule. Several run a check on the match (a checksum, a decode, a digit count) and drop it when the check
@@ -227,7 +228,7 @@ read lists a CRLF page's lines one by one, as for any page.
 
 The Claude Code hook and the MCP server never pass `--rules`, so the binary
 reads `$CHEAPSHOT_RULES`, else `rules.json` next to the ledger; see
-[Custom rules in Claude Code](/cheapshot/claude-code/#custom-rules).
+[Custom rules in Claude Code](/claude-code/#custom-rules).
 
 ## Rules file version 2
 
@@ -257,7 +258,7 @@ The old array reads exactly as before, and with no file every built-in rule
 runs. `cheapshot --list-rules` shows each built-in rule's group and whether it
 is on under the current file; `--preset <name>` overrides the file's preset
 for one run, and `--all-rules` ignores every preset and switch. See
-[Use](/cheapshot/use/#redaction).
+[Use](/use/#redaction).
 
 A run with any built-in rule off says so three ways: one stderr line
 (`cheapshot: 9 built-in rules are off (preset secrets-only)`), a `rules` key in
@@ -307,6 +308,42 @@ are stripped to `[IMAGE]` before redaction so megabytes of base64 never crowd
 out real text or trigger false-positive `[TOKEN]` hits; `--raw` keeps the input
 verbatim.
 
+## Turn redaction off
+
+One switch turns redaction off for every read, and it stays off until you turn it
+back on:
+
+```bash
+cheapshot redaction off   # asks you to type a word to confirm
+cheapshot redaction       # shows whether it is on or off
+cheapshot redaction on
+```
+
+While it is off:
+
+- It beats your rules file, `CHEAPSHOT_RULES`, `--preset` and `--all-rules`.
+- It covers the command line, the plugins, the MCP server, `--clipboard`, pasted
+  images and `#pixels`. Passwords and keys in an image reach the agent as plain text.
+- `#pixels` and `--clipboard-out` give the picture with nothing painted over. The
+  Read hook still opens one `#pixels` copy, once, for five minutes, and the copy still
+  carries no metadata. A copy made while redaction was off is refused once it is back on. A plain Read still gets text, not the picture.
+- Every read says so: a line on stderr, `"redacted": false` with
+  `"redaction_switch": "off"` in `--json`, and `"raw":true` on its
+  [ledger](/ledger/) line when it writes one.
+- `cheapshot mask` and `cheapshot redact` still hide secrets, because hiding is all
+  they do.
+
+If the saved state is missing, damaged or not in the form this command writes, redaction is on.
+
+With `CHEAPSHOT_HOME` set, the switch covers only what uses that folder, and the command
+names it.
+
+:::caution
+`redaction off` runs only in a foreground terminal and asks for a typed word, so an
+agent does not turn it off by accident. That is a speed bump, not a guarantee: an
+agent that runs commands as your user can get around it.
+:::
+
 ## What redaction does not promise
 
 OCR garbles long random strings. A zero comes back as `Ø`, a lowercase L as an
@@ -353,16 +390,16 @@ are the ones with account numbers on them.
 
 In Claude Code, type `#pixels` after Claude reads an image by path. Claude gets masked
 copies of up to four images it just read, newest first. Add a file path to choose
-a certain image. [Masked images](/cheapshot/claude-code/#masked-images) on the
+a certain image. [Masked images](/claude-code/#masked-images) on the
 Claude Code page has the steps.
 
-The separate [`cheapshot-paste` plugin](/cheapshot/claude-code/#pasted-images)
+The separate [`cheapshot-paste` plugin](/claude-code/#pasted-images)
 sends redacted text by default. Typing `#pixels` in the same prompt as a
 pasted image sends a masked copy of it (cheapshot-paste 0.1.3 or later; older
 versions sent the original unmasked). The guarantees below apply only to the
 `cheapshot` plugin's Read hook.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -378,7 +415,7 @@ versions sent the original unmasked). The guarantees below apply only to the
 
 The ticket binds both paths and hashes for five minutes. A prompt event
 can come from a peer or schedule. A ticket counts only with the seal cheapshot
-puts on it ([the seal](/cheapshot/claude-code/#the-seal)). A shell running as
+puts on it ([the seal](/claude-code/#the-seal)). A shell running as
 you outside a sandbox is not stopped by tickets. Keep the tickets folder outside the sandbox's
 writable paths. A redemption still records a `masked` ledger entry.
 These limits apply to the keyword. Ordinary photo and PDF handling is separate.

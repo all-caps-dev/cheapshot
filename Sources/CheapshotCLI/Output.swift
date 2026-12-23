@@ -22,11 +22,13 @@ public enum Output {
           cheapshot --text <file|-> --cost-of <image|pdf>  and write one ledger line pricing the
                                            file the text came from
           cheapshot --clipboard            read the one file copied in Finder, else the image on the clipboard,
-                                           always redacted. Never reads clipboard text: use
+                                           redacted (--raw is refused; see cheapshot redaction
+                                           off). Never reads clipboard text: use
                                            pbpaste | cheapshot --text - for that. macOS only
           cheapshot --clipboard --clipboard-out  then put the result back as the clipboard's only
                                            item: a masked PNG for an image, redacted text for a
-                                           copied PDF. Untouched on any failure or if the clipboard
+                                           copied PDF (nothing is hidden while redaction is off).
+                                           Untouched on any failure or if the clipboard
                                            changed during the read
           cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]
           cheapshot --list-rules [--json] [--rules <file>] [--preset <name>]
@@ -45,6 +47,14 @@ public enum Output {
                                            the confidence floor, a rule across the ``` lines the text
                                            output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
+          cheapshot redaction [on|off]     off turns redaction off for every read (command line, plugins,
+                                           MCP server, clipboard, paste, #pixels) until on, whatever the
+                                           rules file, --preset or --all-rules says; mask and redact
+                                           still hide. off needs a foreground terminal and a typed
+                                           confirmation: a speed bump, not a sandbox, since an agent
+                                           running as you can get around it. Alone, it shows the state.
+                                           While off, reads say so on stderr, in --json ("redacted":
+                                           false, "redaction_switch": "off") and in the ledger
           cheapshot warm                   load Vision's models by reading a built-in image, for the
                                            Claude Code plugin's warm-up hook. Takes no arguments,
                                            prints nothing, writes no ledger line; exit 3 if it fails
@@ -52,7 +62,8 @@ public enum Output {
                                            plugin's #pixels prompt hook: reads the prompt on stdin,
                                            masks each image it names after #pixels (at most 4, 40
                                            seconds in all) and prints one JSON line. Each masked copy
-                                           gets a one-time ticket; nothing is allowed raw.
+                                           gets a one-time ticket. With redaction on, nothing is
+                                           allowed raw; with it off, the copies hide nothing.
                                            CHEAPSHOT_NO_PIXELS=1 turns #pixels off
           cheapshot prompt-originals --list | --copy <path> --sha256 <hex> --out <file>  plumbing
                                            for the plugin's #originals hooks: --list reads
@@ -70,7 +81,8 @@ public enum Output {
                                            a ticket too
 
         OPTIONS
-          --raw             do not redact (redaction is ON by default)
+          --raw             do not redact this run (redaction is ON by default). To turn it off for
+                            every run, see cheapshot redaction off
           --json            emit JSON
           --stats           print token savings to stderr. Image tokens count at Claude 4.7+ limits;
                             $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier.

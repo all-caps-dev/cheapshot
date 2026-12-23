@@ -112,6 +112,21 @@ test('images leave as redacted text, in order, and no image item is forwarded', 
   assert.match(log, /session\/prompt: 2 image item\(s\) sent as redacted text; image items forwarded: 0; tokens saved: 120\n/)
 })
 
+test('with redaction switched off the text goes on and every line says so; any other unredacted read is refused', async t => {
+  const off = start({ FAKE_CHEAPSHOT_REDACTED: '"redacted":false,"redaction_switch":"off"' })
+  t.after(off.stop)
+  await off.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
+  const sent = off.agyLines().find(m => m.method === 'session/prompt')
+  assert.match(sent.params.prompt[1].text, /^\[image 1, .*OCR text, NOT redacted: redaction is OFF\]\n/)
+  assert.equal(off.notifications[0]!.params.update.title, 'cheapshot -80% (150→30 tok, 2 imgs), redaction is OFF')
+  assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
+
+  const raw = start({ FAKE_CHEAPSHOT_REDACTED: '"redacted":false' })
+  t.after(raw.stop)
+  assert.ok((await raw.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })).error)
+  assert.deepEqual(raw.agyLines().filter(m => m.method === 'session/prompt'), [])
+})
+
 test('when a read fails the whole prompt is rejected and nothing is forwarded', async t => {
   const p = start({ FAKE_CHEAPSHOT_EXIT: '1' })
   t.after(p.stop)
