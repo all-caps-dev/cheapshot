@@ -28,6 +28,10 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
 
 ### Fixed
 
+- An image named with `@` in a Claude Code prompt, such as `@shot.png`, no longer goes to Claude as the picture (Claude Code plugin 0.3.8; the binary is unchanged). Claude Code puts an `@` file into the message without a Read, so the Read hook never saw it.
+  - The plugin now keeps an image, a PDF or a notebook named with `@` out of the message and tells Claude to open it with Read, so Claude gets the redacted text, as for a plain path. If cheapshot is missing, the Read is refused and Claude gets neither the picture nor the text.
+  - `#pixels` in the same prompt makes a masked copy of an image named with `@`. Before, the original went out.
+  - It needs Claude Code 2.1.290 or later. Update the plugin and start a new session.
 - `CARD`: a card number written with wide gaps between its groups is now hidden when its expiry date comes right after it, with or without the security code between them, as a card form reads in a screenshot when it is read as one line (`4111  1111  1111  1111  12/27`) (binary). The text read, `cheapshot mask` and `cheapshot redact` all hide it. A table of numbers stays as it was unless a row is four figures and then a month and a year, and the four happen to pass the card checksum. A card number with other numbers around it in a screenshot may still show, so check a screenshot before you share it.
 - A PDF is no longer sent as it is when the `cheapshot` program is missing (Claude Code plugin 0.3.7, cheapshot-paste 0.1.6; the binary is unchanged). With the Claude Code plugin installed and the program not there (not installed yet, or for a moment during a Homebrew upgrade), a Read of a PDF went to Claude unredacted, with a message shown once a session; images were already refused.
   - The Read hook now refuses a PDF too, in every mode, also when `jq` is missing with it. The message gives the install command, how to turn the plugin off, and `CHEAPSHOT_PASSTHROUGH=1`. Other files are read as usual.

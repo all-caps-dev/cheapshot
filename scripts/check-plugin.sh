@@ -34,6 +34,10 @@ case "$cmd" in
   *'${CLAUDE_PLUGIN_ROOT}'*/hooks/cheapshot-read.sh) ;;
   *) echo "hook command must go through \${CLAUDE_PLUGIN_ROOT}/hooks/cheapshot-read.sh, got $cmd"; exit 1 ;;
 esac
+# A picture named with @ in a prompt never reaches the Read hook: this module sends it there. Its
+# tests (plugin/tests/mention.test.ts) need `claude plugin test plugin`, which CI does not have.
+jq -e '.modules == ["./mention.ts"]' plugin/hooks/hooks.json >/dev/null || { echo "plugin hooks.json must name ./mention.ts"; exit 1; }
+test -f plugin/hooks/mention.ts || { echo "plugin/hooks/mention.ts missing"; exit 1; }
 test -x plugin/hooks/cheapshot-read.sh || { echo "hook is not executable"; exit 1; }
 test -x plugin/tests/fake-bin/cheapshot || { echo "fake binary is not executable"; exit 1; }
 # The warm-up hook (SessionStart and UserPromptSubmit) and the image it reads ship with the plugin.

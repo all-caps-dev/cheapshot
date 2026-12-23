@@ -334,6 +334,20 @@ denied like an image. The notebook is checked and then read in place, so one
 that changes between the check and the Read, such as an editor's autosave, is
 not checked again.
 
+### Files named with `@`
+
+Claude Code puts a file you name with `@`, such as `@shot.png`, into your
+message itself, without a Read, so the Read hook does not see it. The plugin
+keeps an image, a PDF or a notebook named that way out of the message and tells
+Claude to open it with Read. The Read hook then does what it does for a plain
+path, with the same switches. Other files are added as before, and a folder adds
+only its list of names.
+
+This needs Claude Code 2.1.290 or later and hooks modules turned on. Without
+them an image named with `@` goes to Claude as it is, so give its path without
+the `@`. From Claude Code 2.1.299, `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your
+shell or user settings also stops it: Claude Code then adds no `@` file itself.
+
 ### When the `#pixels` hint shows
 
 The keyword hint requires a valid session marker, enabled masking and a

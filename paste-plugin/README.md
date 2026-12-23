@@ -230,7 +230,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
   - A saved path is not inside T3's attachments folder once resolved with `realpath` (a `..`, `.` or empty segment, or a folder that links elsewhere, counts as outside). Such a path is never read.
 
   The plugin does not guess a path, and no `is saved at:` line is sent on.
-- **`@image.png` mentions are not covered.** An image pulled in by an `@` mention is expanded by the engine, not pasted, and is likely not seen by this hook (not confirmed). Paste the image instead, or use level 02 or 04 with care.
+- **`@image.png` mentions are the `cheapshot` plugin's job, not this one's.** An image named with `@` is not a paste, so this hook does not see it, at any level. With the `cheapshot` plugin beside this one, Claude gets its text, as for a plain path (Claude Code 2.1.290 or newer). Without that plugin the picture goes to Claude as it is.
 - **cheapshot must say it redacted.** The prompt goes on only when cheapshot's JSON has `redacted: true`. A `redacted` field that is anything else, or a payload without it (a binary older than 0.7.1), holds the prompt back. The one exception is your own [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), which the JSON names: the text then goes on unredacted, `#pixels` sends a copy with nothing painted over, and the header, the result line and the first-paste note say redaction is OFF.
 
 ## Trade-offs
