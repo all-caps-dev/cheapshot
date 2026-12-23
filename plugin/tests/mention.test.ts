@@ -19,7 +19,7 @@ const named = (path: string) => ({ mention: path, path })
 
 test('a picture named with @ is not attached; the model is told to Read it', async ($, on) => {
   const attached = engine(on)
-  for (const path of ['/p/my shot.png', '/p/SHOT.JPG', '/p/page.pdf']) {
+  for (const path of ['/p/my shot.png', '/p/SHOT.JPG', '/p/page.pdf', '/p/photo.dng', '/p/shot.jxl']) {
     expect(await $.prompt.mention(named(path))).toEqual({ type: null, context: [note(path)] })
   }
   expect(note('/p/my shot.png')).toContain('Read tool: `/p/my shot.png`')

@@ -11,8 +11,15 @@
 
 import type { Register } from 'claude-code'
 
-/** Names Read shows as a picture or as a page, and macOS's other picture names. */
-const PICTURE = /\.(png|jpe?g|jpe|gif|webp|heic|heif|hif|avif|tiff?|bmp|pdf|ipynb)$/i
+/** Every name cheapshot-read.sh checks. scripts/check-plugin.sh fails when the two lists differ. */
+const NAMES = `
+  ipynb pdf
+  png jpg jpeg jpe webp gif heic heif heics hif avif jxl jp2 j2k jpf jpx j2c
+  heifs avci mpo tif tiff bmp ico icns psd tga exr pbm pgm ppm hdr sgi pict qtif
+  dib dds ktx ktx2 astc atx pvr dcm dicom pfm pct pic
+  dng cr2 cr3 crw nef nrw arw orf ori rw2 raf pef srw sr2 srf 3fr erf mrw dcr mos iiq rwl fff dxo nefx axr raw
+`
+const PICTURE = new RegExp(`\\.(${NAMES.trim().replace(/\s+/g, '|')})$`, 'i')
 /** A name with no extension, a dotfile included: Claude Code looks at the bytes. */
 const NO_EXTENSION = /(^|\/)\.?[^./]+$/
 /** What file(1) prints for any other kind, or for a name with no file (`@someone`). */
@@ -30,7 +37,7 @@ export const register: Register = on => {
   on('prompt.mention', async ($, e, next) => {
     let picture = PICTURE.test(e.path)
     if (!picture && NO_EXTENSION.test(e.path)) {
-      const type = await $.process.run(['/usr/bin/file', '-bL', '--mime-type', e.path])
+      const type = await $.process.run(['/usr/bin/file', '-bL', '--mime-type', '--', e.path])
       picture = type.exitCode !== 0 || !NOT_A_PICTURE.test(type.stdout)
     }
     if (!picture || (await $.env.get('CHEAPSHOT_PASSTHROUGH')) === '1') return next(e)
