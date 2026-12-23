@@ -58,6 +58,8 @@ public struct PixelsTicket: Codable, Equatable {
     public let expires: Double
     public let session: String?
     public var rulesIgnoredKeys: Int? = nil
+    /// true when the copy has nothing painted, because redaction was switched off (RedactionSwitch).
+    public var raw: Bool? = nil
 }
 
 public struct PixelsTicketStore {
@@ -110,7 +112,7 @@ public struct PixelsTicketStore {
     /// wall clock: the sweep this runs ages leftovers by their real file times.
     @discardableResult
     public func write(original: String, copy: String, session: String? = nil, rulesIgnoredKeys: Int? = nil,
-                      now: Date = Date(), cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
+                      raw: Bool = false, now: Date = Date(), cwd: String = FileManager.default.currentDirectoryPath) throws -> URL {
         let originalPath = PixelsPaths.absolute(original, cwd: cwd, home: home)
         let copyPath = PixelsPaths.absolute(copy, cwd: cwd, home: home)
         guard !PixelsPaths.containsRefusedCharacter(originalPath),
@@ -136,7 +138,7 @@ public struct PixelsTicketStore {
         let ticket = PixelsTicket(originalPath: originalPath, originalSHA256: originalFile.hash,
                                   copyPath: copyPath, copySHA256: copyFile.hash,
                                   expires: now.timeIntervalSince1970 + Self.lifetime, session: session,
-                                  rulesIgnoredKeys: rulesIgnoredKeys.flatMap { $0 > 0 ? $0 : nil })
+                                  rulesIgnoredKeys: rulesIgnoredKeys.flatMap { $0 > 0 ? $0 : nil }, raw: raw ? true : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(ticket)
