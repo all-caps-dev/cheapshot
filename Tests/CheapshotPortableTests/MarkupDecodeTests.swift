@@ -354,6 +354,35 @@ final class MarkupDecodeTests: XCTestCase {
         XCTAssertLessThan(t, Self.linearBound, "unclosed RTF groups took \(t) s")
     }
 
+    /// Groups nested one in the other, each right after a `\uN`: `{\u65{\u65 ... {ab}}}`. Every
+    /// one shows more than one character, so none is a fallback and all the text stays. Each
+    /// group's answer is worked out once; main read a group twice for every level above it, so
+    /// the work doubled per level and a file of 22 levels (about 140 bytes) ran for over 30 s.
+    func testRTFNestedFallbackGroupsReadInLinearTime() {
+        for depth in [16, 22, 40] {
+            let src = "{\\rtf1 " + String(repeating: "{\\u65", count: depth) + "{ab}" + String(repeating: "}", count: depth) + "}"
+            var out = ""
+            let t = seconds { out = MarkupDecode.rtfText(src) }
+            XCTAssertEqual(out, String(repeating: "A", count: depth) + "ab", "depth \(depth)")
+            XCTAssertLessThan(t, Self.linearBound, "depth \(depth) took \(t) s")
+        }
+        // The same shape many times over in one file.
+        let nest = String(repeating: "{\\u65", count: 30) + "{ab}" + String(repeating: "}", count: 30)
+        let many = "{\\rtf1 " + String(repeating: nest, count: 200) + "}"
+        var out = ""
+        let t = seconds { out = MarkupDecode.rtfText(many) }
+        XCTAssertEqual(out, String(repeating: String(repeating: "A", count: 30) + "ab", count: 200))
+        XCTAssertLessThan(t, Self.linearBound, "200 nests took \(t) s")
+        // With a short group innermost, that group is its `\u65`'s fallback and goes. The group
+        // around it then shows one character, so it is the fallback of the `\u65` before it,
+        // and so on outward: only the outermost group's own character is left.
+        let short = "{\\rtf1 " + String(repeating: "{\\u65", count: 30) + "{?}" + String(repeating: "}", count: 30) + "}"
+        XCTAssertEqual(MarkupDecode.rtfText(short), "A")
+        // A key behind such a nest is still read.
+        assertNoKey("{\\rtf1\\ansi " + String(repeating: "{\\u65", count: 30) + "{ab}" + String(repeating: "}", count: 30)
+                    + " AKIA{\\b}IOSF\(Self.body)}", .rtf, keys: 1)
+    }
+
     // MARK: - CHE-288: a key split by a bookmark, or straddling a destination and the body
 
     /// Word's `_GoBack` bookmark (and any other bookmark) sits inside a key wherever the writer
