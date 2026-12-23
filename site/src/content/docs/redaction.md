@@ -23,8 +23,8 @@ fails, and one only fires when an account cue sits nearby.
 | `ANTHROPIC_KEY` | `sk-ant-` keys (api, admin, oat) | none | `sk-ant-api03-...` |
 | `OPENAI_KEY` | `sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`, `sk-live-` | skips a CSS class of short hyphenated lowercase words, unless a key word comes right before it | `sk-proj-...` |
 | `STRIPE_KEY` | `sk_` and `rk_` live, test or prod keys, `whsec_` signing secrets | none | `sk_live_...` |
-| `SLACK_WEBHOOK` | `hooks.slack.com` webhook URLs | none | `https://hooks.slack.com/services/T.../B.../...` |
-| `DISCORD_WEBHOOK` | Discord webhook URLs | none | `https://discord.com/api/webhooks/<id>/<token>` |
+| `SLACK_WEBHOOK` | `hooks.slack.com` webhook URLs, also written with JSON-escaped slashes (`https:\/\/hooks...`) | none | `https://hooks.slack.com/services/T.../B.../...` |
+| `DISCORD_WEBHOOK` | Discord webhook URLs, with or without an API version in the path (`/api/v10/webhooks/`), also written with JSON-escaped slashes | none | `https://discord.com/api/webhooks/<id>/<token>` |
 | `SLACK_TOKEN` | `xoxb`, `xoxp`, `xoxa`, `xoxo`, `xoxs`, `xoxr`, `xoxe`, `xapp` | none | `xoxb-1234567890-...` |
 | `NPM_TOKEN` | `npm_` plus 36 characters | none | `npm_...` |
 | `PYPI_TOKEN` | `pypi-AgEIcHlwaS5vcmc` upload tokens | none | `pypi-AgEIcHlwaS5vcmc...` |
@@ -39,19 +39,19 @@ fails, and one only fires when an account cue sits nearby.
 | `AZURE_CLIENT_SECRET` | Entra client secrets with `Q~` in the fourth and fifth places | none | `abc8Q~...` |
 | `VAULT_TOKEN` | HashiCorp Vault `hvs.`, `hvb.`, `hvr.` tokens | none | `hvs.CAES...` |
 | `JWT` | three base64url segments starting `eyJ` | none | `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxw...` |
-| `PRIVATE_KEY` | a PEM header, or a PGP private key block header | none | `-----BEGIN RSA PRIVATE KEY-----` |
-| `URL_CREDS` | the `user:password` part of a URL; scheme and host stay | none | `postgres://[URL_CREDS]@db:5432/app` |
+| `PRIVATE_KEY` | a PEM header, or a PGP private key block header, and each line of key material below it, one token a line, also when each line is quoted (`> `, `# `, `| `) | none | `-----BEGIN RSA PRIVATE KEY-----` |
+| `URL_CREDS` | the `user:password` part of a URL; scheme and host stay; also before a host that is not written out (`@${DB_HOST}`, `@%2Fvar%2Frun`, `@/db`) unless the password is itself only a reference (`{user}:{password}@{host}`), and in a URL written with JSON-escaped slashes (`postgres:\/\/...`) | none | `postgres://[URL_CREDS]@db:5432/app` |
 | `BEARER` | `Bearer` followed by 16 or more token characters | none | `Authorization: Bearer abcdef0123456789abcdef` |
 | `BASIC_AUTH` | `Basic` plus base64 that decodes to `user:password` | decodes, needs a colon | `Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l` |
-| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar | drops placeholders and code | `DB_PASSWORD=[SECRET]` |
+| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar; after a password key (`password`, `passwd`, `passphrase`, `passcode`, `pwd`) also a value with spaces, in quotes or after `:` (`password: correct horse battery staple`), and a quoted value with an escaped quote in it; the whole parameter list of an `Authorization` header (AWS Signature Version 4, Digest and other schemes written as a list of `name=value` parameters) | drops placeholders and code; a value with spaces stays when it reads as a sentence, a label or code (`password: is required`, `password: await hash(input)`) | `DB_PASSWORD=[SECRET]` |
 | `EMAIL` | addresses; a scale suffix like `@2x.png` is not one | none | `user ryan@example.com` |
-| `SSN` | US social security numbers, with the invalid prefixes excluded | none | `SSN 123-45-6789` |
+| `SSN` | US social security numbers with hyphens or dots between the groups, and with a space, a dash or nothing between them after `SSN` or `social security` (`ssn_number: 123456789`); the invalid prefixes are excluded | none | `SSN 123-45-6789` |
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
 | `IBAN` | international bank account numbers, spaced or not; a number or currency code after one is left out | ISO 13616 mod-97 | `DE89 3704 0044 0532 0130 00` |
 | `ROUTING` | a 9 digit ABA number | ABA checksum | `routing 021000021` |
-| `CARD` | 13 to 19 digits, outside product IDs in URL paths | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped | `card 4111 1111 1111 1111` |
+| `CARD` | 13 to 19 digits, outside product IDs in URL paths; also with dots or wide gaps between the groups (`4111.1111.1111.1111`), and with a short number beside it, such as an expiry date or a security code | Luhn; unspaced runs starting 0, or 1 unless 15 digits, are skipped; the dotted, wide and beside-a-number forms are checked more strictly, so they are read only where they look like a card as printed | `card 4111 1111 1111 1111` |
 | `BANK_ACCT` | 8 to 17 digits after an account cue or a redacted routing number | none | `acct 12345678` |
-| `PHONE` | US phone formats, and `+` international numbers with 8 to 15 digits | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
+| `PHONE` | US phone formats, `+` international numbers with 8 to 15 digits, and a bare ten digits after a phone word (`phone 4155552671`, `phone_number: 4155552671`) | international: 8 to 15 digits, a separator, not a date | `(415) 555-0132`, `+44 7911 123456` |
 | `TOKEN` | opaque mixed case runs of 20 characters or more | looks like a secret | `dGhpcyBpcyBhIHNlY3JldCB0b2tlbiBub2JvZHkgc2hvdWxkIHNlZQ==` |
 | `IPV6` | full, compressed (`fe80::1`) and v4-mapped (`::ffff:10.0.0.1`) addresses, also with a netstat `.port` tail; a `::` at the start needs two groups after it, so `::1` and `a[::2]` stay; a short two-group form (`1::2`, `a::b`, `Face::Add`) stays, while `dead::beef` and `fe80::1C2b` go; one OCR space beside a colon (`2001:db8: 85a3::1`, `fe80 :: 1`) does not hide it; a label glued on with a colon (`IPv6:2001:db8::1`, `src:fe80::1`) does not hide it; an EUI-64 (`02:1a:2b:ff:fe:3c:4d:5e`) is redacted too, since it can carry a MAC; a spaced-digit IPv4 joined to the address by a colon (`10 0 0 1 : fe80::1`) goes with it as one `IPV6` token, also where the quad ends a sentence, follows a dot or has a tab or any Unicode space between its octets (`fe80::1 : 10 0 0 1.` prints `[IPV6].`), has a netstat port after it (`fe80::1 : 10 0 0 5.443` prints `[IPV6].443`) or kept some of its dots (`fe80::1 : 10.0 0 1` prints `[IPV6]`), and so do numbers that read as a spaced quad right beside an address (`2001:db8::1 100 200 50 ms` prints `[IPV6] ms`, `fe80::1 3.14.15` prints `[IPV6]`); a complete dotted IPv4 right after an address keeps its own token (`2001:db8::1 192.0.2.1` prints `[IPV6] [IPV4]`) | parses RFC 4291 form | `fe80::1c2b:3d4e:5f60:7182` |
 | `IPV4` | every complete dotted quad, public or private, with the octet range checked, including the first four parts of a five-part run (`10.0.0.5.443`); a run of six or more parts that holds a quad (an OID) goes whole, as does a run of five or more right after `version` or `ver`; a four-part version string (`version 1.2.3.4`) redacts too, and a cut-off `10.10.1...` stays; a spaced-digit quad (`10 0 0 1`, octets split by a space, a tab, a middle dot (`10·0·0·1`) or any other Unicode space, such as a no-break, thin or figure space, mixed in any way) goes too, also at a sentence period (`10 0 0 1.` prints `[IPV4].`, the period kept outside the token) or after a dot (`.10 0 0 1` prints `.[IPV4]`), or with a netstat port after it (`10 0 0 5.443` prints `[IPV4].443`, and `10 0 0 1.5` prints `[IPV4].5`, as `10.0.0.1.5` does; four single digits go only with a port of two or more digits, so `8 8 8 8.53` prints `[IPV4].53` and `1 2 3 4.5` stays); a quad where OCR kept some of the dots goes too (`10.0 0 1`, `10.0.0 1`, `10 0 0.1`), four or more single digits followed by a number from 10 to 255 go too, less one number (`1 2 3 4 55` prints `1 [IPV4]`), while four or more single digits alone stay (`1 2 3 4`), a dotted number stays (`1.10 0 0 1`, and the same shape `10.0 0 0 1`), two decimals side by side stay (`1.25 1.30`), and a line break ends the quad; accepted cost: four digit groups with tabs or Unicode spaces between them (`12<U+00A0>34<U+00A0>56<U+00A0>78`) and prose like `scores 10 20 30 40.` print `[IPV4]`, and in a run of five spaced numbers the first four go, so `1 10 0 0 5.443` prints `[IPV4] 5.443`, as does a protocol name glued to a digit right before the quad (`tcp4 10 0 0 5.443` prints `tcp[IPV4] 5.443`); a decimal beside spaced numbers can read as a quad with some dots kept (`3.14 15 92` and `12 34 56.7` print `[IPV4]`, `10 20 30 40.5` prints `[IPV4].5`), and so can a three-part version string followed by a small number (`node 18.17.1 20 packages` prints `node [IPV4] packages`, `version 1.2.3 45` prints `version [IPV4]`); and a quad with some dots kept and another number right after it stays (`10.0 0 1 22`) or shows its first number (`192 168.1 20 5` prints `192 [IPV4]`); and single digits followed by a number from 10 to 255 read as a quad, such as a counting row (`1 2 3 4 5 6 7 8 9 10` prints `1 2 3 4 5 6 [IPV4]`, `2 4 6 8 10` prints `2 [IPV4]`) | a run of five or more parts must hold a quad | `10.0.42.7` |
@@ -61,6 +61,41 @@ fails, and one only fires when an account cue sits nearby.
 rule above it. That is what makes a MICR strip like `021000021 123456789012`
 redact both numbers while a bare build number or an elapsed nanosecond count
 survives untouched.
+
+`SSN` and `PHONE` ask for a cue the same way before they take a bare run of
+digits. Nine digits, or the groups with spaces or a typographic dash between
+them, count as an SSN close after `SSN`, `SS#` or `social security`. Ten digits
+(or eleven with a leading 1) count as a phone number close after `phone`,
+`tel`, `mobile`, `cell`, `fax`, `sms` or `whatsapp`, or after `call` with `at`
+or `on` (`call me at 4155552671`). The word may be part of a field name
+(`ssn_number:`, `ssnNumber:`, `employeeSSN`, `phone_number:`, `mobileNumber:`,
+`customerPhone`). So `ref 123456789`, `id 4155552671`, `Call ID: 2938475610`,
+`telemetry 4155552671`, `RPC call 2456789012 took 3ms` and an epoch such as
+`1700000000` stay. A bare run of digits is an order number or a timestamp far
+more often than either, so one with no such word beside it is left alone and
+may still show: add a custom rule when your text writes them another way. An
+SSN with dots between its groups (`123.45.6789`) needs no word, as the
+hyphenated one does not, so a figure of three, two and four digits written with
+dots is read as one.
+
+A password with spaces is taken whole only where it does not read as a
+sentence, a label or code: `password: is required`, `Password: Change Password`,
+`password: await bcrypt.hash(input, 10)`, `tests pass: 142/150 total` and
+`PGPASSWORD=x psql -h db` all stay as they were. That call is made from a list
+of everyday words and a few shapes of code, and it errs both ways. A real
+passphrase that reads like ordinary text may still show, in whole or in part,
+and a few plain words that are no password may be hidden, such as a label in a
+language the list does not know. Text read from an image may still show a
+password with spaces. Check the result before you share it, and add a custom
+rule for a secret whose form you know.
+
+In an HTML, XML or RTF file the readings added in this section (a value with
+spaces, a bare SSN or phone number after its word, the wider card, key block,
+URL and `Authorization` readings in the table) are used only when the result
+shows nothing that the file's result without them hides; where it would, the
+file is read as before, and may still show a value these readings hide in plain
+text. cheapshot picks between several readings of such a file by what each one
+masks, so one more mask could otherwise change the pick.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
@@ -132,6 +167,13 @@ Every built-in rule matches inside a single line. `BEARER` uses `[ \t]+` rather
 than `\s+` for exactly this reason. A rule that could cross a newline redacted a
 joined document differently from the lines it was joined from, which changed the
 line count in the `--json` line array and left the token in the clear there.
+The lines of a private key block are read with the header above them in mind,
+but each one is replaced on its own line, so the line count stays the same. A
+block that is closed by an `-----END` line is read to that line: every line in
+it that holds key material goes whole, with any quote mark or `>` in front of
+it, and a line of plain words in it stays. A block with no end line is read
+less surely, so part of a key that is cut off before its end line may still
+show. Treat a private key that was on screen as exposed either way.
 
 OCR often reads one row as two boxes, such as `password:` and its value, so the
 text output also reads each row's boxes joined with a space and writes any hit

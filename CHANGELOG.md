@@ -31,6 +31,14 @@ Notable changes to the cheapshot binary, the Claude Code plugin and cheapshot-mc
   - cheapshot-paste's own warm-up runs `cheapshot warm`, which has 60 s, in place of a blank-image read that stopped at 25 s.
   - A setup that takes longer still is refused with a message that says to ask again in a minute. No picture is sent, and the 25 s read limit has not changed.
 - Claude Code plugin 0.3.3: the status line script gives cheapshot 5 seconds, then prints nothing, so a stuck binary no longer freezes the status line. If you copied `cheapshot-statusline.sh` into `~/.claude`, copy it again after updating the plugin.
+- Built-in rules read more of the shapes their secrets are written in (binary). No rule is added, removed or renamed, and `password: is required` and other ordinary text stay as they were. The [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/) list each rule.
+  - `SECRET`: a password with spaces after `password:`, `passwd:`, `passphrase:` or `pwd:`, in quotes or not; a quoted value with an escaped quote in it; `passcode` as a key; the whole parameter list of an `Authorization` header that is not Bearer or Basic.
+  - `SSN`: dots between the groups, and spaces, a typographic dash or nothing between them after `SSN` or `social security`, also inside a field name (`ssn_number:`, `ssnNumber:`).
+  - `PHONE`: ten bare digits after a phone word such as `phone` or `tel`, also inside a field name (`phone_number:`, `mobileNumber:`), and after `call` with `at` or `on`.
+  - `CARD`: dots or wide gaps between the groups, and a card with another number beside it, such as an expiry date after it or a date or an order number before it.
+  - `PRIVATE_KEY`: the lines of key material under the header, one token a line. In a block closed by its `-----END` line, a line with a quote mark or a misread character in it goes too, and so do the lines of a block quoted with `> `, `# ` or `| `.
+  - `URL_CREDS`, `SLACK_WEBHOOK`, `DISCORD_WEBHOOK`: URLs written with JSON-escaped slashes, in whole or in part; credentials before a host that is a variable, percent-encoded or left out (a template whose password is itself a variable stays); a Discord webhook path with an API version.
+  - Two of these change what a rule's first reading takes, so text after them can read differently: `passcode=` now behaves as `password=` does, and a Discord webhook URL with an API version as one without. Everything else is read after the rules have run and only hides more. In an HTML, XML or RTF file the added readings are used only when the result shows nothing the result without them hides; otherwise the file is read as before. The redaction docs say where a value may still show.
 
 ### Added
 
