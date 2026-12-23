@@ -381,6 +381,18 @@ the image yourself, then run `cheapshot allow <path>` in a terminal, or
 was found but OCR was retried, the redacted text is still returned, with a note
 that some lines may be missing.
 
+A file with more than one frame (an animated GIF, a multi-page TIFF) of 16
+frames or fewer is blank only when every frame reads blank. When the first
+frame is blank the binary reads the later ones, up to 16 in all, and returns
+the text of the first frame that has any, so the model gets that text and no
+pixels. The text does not say which frame it came from, and frames after it
+are not read. A file with more frames than that after a blank first one (a
+long animation that starts on an empty frame), or with a frame that cannot be
+decoded, is an error, which the hook denies like any failed image read. This
+needs a binary later than 0.7.3: an older one reads only the first frame.
+A read from the clipboard still reads the first frame only, the one it would
+mask.
+
 The hook decides a file is a PDF from the binary's result
 and the name together, not the extension alone. A PDF-shaped result for a
 `.png`, or anything mixed or malformed, is handled as an image with an unknown
