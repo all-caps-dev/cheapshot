@@ -1042,6 +1042,13 @@ final class RunnerTests: XCTestCase {
         }
         let missing = await run(["allow", tmp.path + "/none.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
         XCTAssertEqual(missing.err, "cheapshot: allow: no such file; nothing was allowed\n")
+        // A PDF that cannot be opened is not told to change its name.
+        let shut = tmp.appendingPathComponent("shut.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: shut)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: shut.path)
+        let closed = await run(["allow", shut.path], env: ["TMPDIR": tmp.path], interactive: true)
+        XCTAssertEqual(closed.code, 1)
+        XCTAssertTrue(closed.err.hasSuffix("nothing was allowed\n"), closed.err)
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path))
         // A few bytes before the header are common, and such a file is still a PDF.
         let late = tmp.appendingPathComponent("late.pdf")

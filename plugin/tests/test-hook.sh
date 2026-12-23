@@ -797,6 +797,14 @@ grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"
 mkdir "$T/nocopy"; for c in cp mv; do printf '#!/bin/sh\nexit 1\n' > "$T/nocopy/$c"; chmod +x "$T/nocopy/$c"; done
 o=$( (PATH="$T/nocopy:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) ); denied "copy and rewrite both fail"
 o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); granted "$o" && pass "copy and rewrite both fail: the next Read uses the entry" || fail "copy and rewrite both fail: next Read: $o"
+# One stopped just after its rewrite has used the entry up: the claim stays, and the entry is not used again.
+fresh
+grant "$(($(date +%s) + 200))" /tmp/shot.pdf > "$G/allow"; cp "$G/allow" "$T/again"
+mkdir "$T/latesig"; printf '#!/bin/sh\n"%s" "$@"; r=$?\nfor a; do :; done\ncase "$a" in */allow) kill -TERM "$PPID" ;; esac\nexit "$r"\n' "$(command -v mv)" > "$T/latesig/mv"; chmod +x "$T/latesig/mv"
+o=$( (PATH="$T/latesig:$PATH"; input /tmp/shot.pdf | run_hook 2>/dev/null) ); granted "$o" && fail "stopped after the rewrite: allowed: $o" || pass "stopped after the rewrite: no allow"
+{ ! grep -q shot.pdf "$G/allow"; } && [ -n "$(find "$G" -name 'used.*')" ] && pass "stopped after the rewrite: the entry is gone and its claim stays" || fail "stopped after the rewrite: $(ls "$G")"
+cp "$T/again" "$G/allow"
+o=$(input /tmp/shot.pdf | run_hook 2>/dev/null); denied "stopped after the rewrite, entry put back"
 
 # 6d3. A PDF allow covers the PDF that was approved, not whatever is at its path at the Read.
 fresh

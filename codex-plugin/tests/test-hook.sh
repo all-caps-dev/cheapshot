@@ -744,6 +744,17 @@ for c in stopped failed; do
   fi
   run; [ "$(dec)" = allow ] && pass "$c hook: the next call uses the entry" || fail "$c hook: next call: $o"
 done
+# One stopped just after its rewrite has used the entry up: the claim stays, and the entry is not used again.
+fresh
+printf 'masked pixels' > "$TMPDIR/m.png"
+printf '%s\t%s\t%s\n' "$(($(date +%s) + 200))" "$TMPDIR/m.png" "$(sha "$TMPDIR/m.png")" > "$G/allow"; seal "$G/allow"
+cp "$G/allow" "$T/again"; input "$TMPDIR/m.png" > "$TMPDIR/in"
+mkdir "$T/latesig"; printf '#!/bin/sh\n"%s" "$@"; r=$?\nfor a; do :; done\ncase "$a" in */allow) kill -TERM "$PPID" ;; esac\nexit "$r"\n' "$(command -v mv)" > "$T/latesig/mv"; chmod +x "$T/latesig/mv"
+o=$(PATH="$T/latesig:$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>/dev/null); r=$?
+[ "$r" = 143 ] && [ -z "$o" ] && pass "stopped after the rewrite: no reply, so Codex blocks the call" || fail "stopped after the rewrite: exit $r: $o"
+{ ! grep -q m.png "$G/allow"; } && [ -n "$(find "$G" -name 'used.*')" ] && pass "stopped after the rewrite: the entry is gone and its claim stays" || fail "stopped after the rewrite: $(ls "$G")"
+cp "$T/again" "$G/allow"
+run; check_contract "stopped after the rewrite, entry put back"; denied "stopped after the rewrite, entry put back"
 
 # 15l. A recorded review (review_only) spends no allow entry and writes no ledger line.
 fresh

@@ -895,9 +895,11 @@ keep=""
 # claimed lists the entries this hook has claimed (below). give_back frees them while they are still in
 # the allow file, so a hook that was stopped, or whose rewrite failed, leaves them for the next try.
 # The list is cleared first: a claim is never given back twice, which could free a peer's.
+# $keep is moved over the allow file, so once it is gone the entry is spent and its claim stays.
 claimed=""
 give_back() {
   gb=$claimed; claimed=""
+  [ -e "$keep" ] || return 0
   for gb_h in $gb; do rm -f "$grants/used.$gb_h"; done
 }
 trap '[ -n "$run_d" ] && rm -rf "${run_d:?}"; [ -n "$keep" ] && { give_back; rm -f "$keep"; }; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT

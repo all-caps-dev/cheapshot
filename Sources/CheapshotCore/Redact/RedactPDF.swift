@@ -52,6 +52,8 @@ extension Redact {
     /// Status "failed": no bytes exist. Never carries recognized text.
     public enum PDFFailure: Error, Equatable, CustomStringConvertible {
         case missing, unreadable, tooLarge
+        /// Read, but its bytes are not a PDF's (`pdfBytes`).
+        case notPDF
         /// The document needs a password to open.
         case locked
         /// More selected pages than `maxPages`.
@@ -74,7 +76,7 @@ extension Redact {
         public var reason: String {
             switch self {
             case .missing: return "missing"
-            case .unreadable, .render: return "unreadable"
+            case .unreadable, .notPDF, .render: return "unreadable"
             case .tooLarge: return "too_large"
             case .locked: return "locked_pdf"
             case .overPageCap: return "over_page_cap"
@@ -87,7 +89,7 @@ extension Redact {
         public var description: String {
             switch self {
             case .missing: return "no such file"
-            case .unreadable: return "not a PDF this engine can read"
+            case .unreadable, .notPDF: return "not a PDF this engine can read"
             case .tooLarge: return "the PDF is over the size limit (\(Redact.maxInputBytes / (1024 * 1024)) MB)"
             case .locked: return "the PDF is password protected"
             case .overPageCap(let pages, let cap):
@@ -191,7 +193,7 @@ extension Redact {
         let data = try readPDF(URL(fileURLWithPath: path))
         let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { $0 as String }
         guard data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil,
-              type == nil || type == ImageLoader.pdfTypeIdentifier else { throw PDFFailure.unreadable }
+              type == nil || type == ImageLoader.pdfTypeIdentifier else { throw PDFFailure.notPDF }
         return data
     }
 

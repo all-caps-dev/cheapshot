@@ -539,7 +539,7 @@ public enum CLI {
             }
         } catch {
             var hint = ""
-            if case Redact.PDFFailure.unreadable = error { hint = ". Give an image by a name that ends in its type, such as .png" }
+            if case Redact.PDFFailure.notPDF = error { hint = ". Give an image by a name that ends in its type, such as .png" }
             io.err("cheapshot: allow: \(error); nothing was allowed\(hint)\n"); return 1
         }
         // PR #327 Astra review: the copy goes in <home>/grants/allowed, beside the allow file every
