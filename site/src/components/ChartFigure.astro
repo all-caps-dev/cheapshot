@@ -1,0 +1,74 @@
+---
+// Astro component (TypeScript in the frontmatter): the shared shell of the docs charts.
+//
+// The drawings are the SVG files in src/charts/, put into the page as code, so their text is real
+// text and they take the page's colours. Each chart has two layouts: a wide one, cropped here to
+// the drawing without the README image's heading, and a narrow one for phones. CSS shows one of
+// them, and the browser leaves the hidden one out of the accessibility tree.
+interface Props {
+  wide: string;
+  narrow: string;
+  /** The part of the wide drawing to show: "x y width height". */
+  crop: string;
+  title: string;
+}
+const { wide, narrow, crop, title } = Astro.props;
+
+const drawing = wide
+  .replace(/<!-- frame[\s\S]*<!-- \/frame -->/, '')
+  .replace(/viewBox="[^"]*"/, `viewBox="${crop}"`);
+---
+
+<figure class="chart-figure">
+  <div class="not-content">
+    <div class="chart-wide" set:html={drawing} />
+    <div class="chart-narrow" set:html={narrow} />
+  </div>
+  <figcaption>
+    <strong>{title}</strong>
+    <slot />
+  </figcaption>
+</figure>
+
+<style>
+  .chart-figure {
+    container-type: inline-size;
+    /* The strong end of each colour in light, the plain one in dark: 4.5:1 for text on the page. */
+    --chart-paper: var(--background);
+    --chart-tint: var(--sl-color-blue-low);
+    --chart-ink: var(--foreground);
+    --chart-muted: var(--muted-foreground);
+    --chart-grid: var(--gray-4);
+    --chart-blue: var(--sl-color-blue-high);
+    --chart-rust: var(--sl-color-orange-high);
+  }
+  :global([data-theme='dark']) .chart-figure {
+    --chart-blue: var(--sl-color-blue);
+    --chart-rust: var(--sl-color-orange);
+  }
+  .chart-figure :global(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .chart-narrow {
+    display: none;
+    max-width: 26rem;
+  }
+  @container (max-width: 35rem) {
+    .chart-wide {
+      display: none;
+    }
+    .chart-narrow {
+      display: block;
+    }
+  }
+  figcaption {
+    margin-top: 1rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  figcaption strong {
+    display: block;
+  }
+</style>

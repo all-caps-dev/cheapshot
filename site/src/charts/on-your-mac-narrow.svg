@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="chart" viewBox="0 0 720 1060" role="img" aria-label="Image, then Vision OCR, then redaction (on by default), then text: these four steps run on your Mac. The text then goes to the agent.">
+  <style>
+    /* Colours come from --chart-* properties on any parent. The second value is the light default. */
+    .chart text { font-family: var(--chart-font, "Helvetica Neue", Arial, sans-serif); font-weight: 600; font-size: 34px; letter-spacing: -0.7px; }
+    .chart .end { text-anchor: end; }
+    .chart .mid { text-anchor: middle; }
+    .chart .num { font-size: 59px; font-weight: 700; letter-spacing: -2px; }
+    .chart .h1 { font-size: 82px; font-weight: 700; letter-spacing: -2.8px; }
+    .chart .name { font-size: 42px; font-weight: 700; letter-spacing: -1.9px; }
+    .chart .note { font-size: 38px; letter-spacing: -1px; }
+    .chart .step { font-size: 39px; letter-spacing: -1px; }
+    .chart .axis { font-size: 30px; font-weight: 500; letter-spacing: -0.4px; }
+    .chart .paper { fill: var(--chart-paper, #faf9f3); }
+    .chart .tint { fill: var(--chart-tint, #e3ebff); }
+    .chart .ink { fill: var(--chart-ink, #131f30); }
+    .chart .muted { fill: var(--chart-muted, #425269); }
+    .chart .grid { fill: var(--chart-grid, #c1c8d1); }
+    .chart .blue { fill: var(--chart-blue, #1646bd); }
+    .chart .rust { fill: var(--chart-rust, #ac3617); }
+    .chart .line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .s-paper { stroke: var(--chart-paper, #faf9f3); }
+    .chart .s-ink { stroke: var(--chart-ink, #131f30); }
+    .chart .s-blue { stroke: var(--chart-blue, #1646bd); }
+    .chart .s-rust { stroke: var(--chart-rust, #ac3617); }
+  </style>
+  <rect class="tint s-blue" x="22" y="32" width="676" height="800" rx="25" stroke-width="4" stroke-dasharray="13 11"/>
+  <rect class="blue" x="56" y="7" width="219" height="54" rx="9"/>
+  <text class="paper mid" x="165" y="46">Your Mac</text>
+  <g transform="translate(120 90)">
+    <path class="paper s-ink" stroke-width="6" stroke-linejoin="round" d="M8 18H104V94H8Z"/>
+    <circle class="ink" cx="34" cy="42" r="9"/>
+    <path class="ink s-ink" stroke-width="4" stroke-linejoin="round" d="M9 80L36 59L54 74L78 45L103 70V93H9Z"/>
+  </g>
+  <g transform="translate(120 275)">
+    <path class="line s-blue" stroke-width="6" d="M5 31V7H29 M83 7H107V31 M5 81V105H29 M83 105H107V81"/>
+    <path class="line s-blue" stroke-width="7" d="M32 32H80M56 32V80M44 80H68"/>
+    <path class="line s-rust" stroke-width="4" d="M0 56H112"/>
+  </g>
+  <g transform="translate(120 460)">
+    <rect class="blue" x="8" y="12" width="96" height="11" rx="3"/>
+    <rect class="blue" x="8" y="37" width="96" height="37" rx="4"/>
+    <rect class="blue" x="8" y="88" width="66" height="11" rx="3"/>
+    <path class="line s-paper" stroke-width="4" d="M37 46H29V65H37M75 46H83V65H75"/>
+  </g>
+  <g transform="translate(120 645)">
+    <path class="paper s-blue" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" d="M19 6H72L95 29V106H19Z M72 7V30H94 M35 47H77M35 64H77M35 81H60"/>
+  </g>
+  <g transform="translate(120 930)">
+    <path class="line s-ink" stroke-width="6" d="M56 28V11M4 57V72M108 57V72"/>
+    <circle class="ink" cx="56" cy="10" r="8"/>
+    <rect class="ink" x="12" y="26" width="88" height="73" rx="19"/>
+    <rect class="paper" x="24" y="39" width="64" height="37" rx="10"/>
+    <circle class="ink" cx="43" cy="57" r="6"/>
+    <circle class="ink" cx="69" cy="57" r="6"/>
+    <rect class="paper" x="43" y="84" width="26" height="5" rx="2"/>
+  </g>
+  <path class="line s-blue" stroke-width="5" d="M176 210v46m-14 -14 14 14 14 -14 M176 395v46m-14 -14 14 14 14 -14 M176 580v46m-14 -14 14 14 14 -14"/>
+  <path class="line s-ink" stroke-width="5" d="M176 772v132m-14 -14 14 14 14 -14"/>
+  <text class="ink step" x="290" y="160">Image</text>
+  <text class="ink step" x="290" y="345">Vision OCR</text>
+  <text class="ink step" x="290" y="530">Redaction</text>
+  <text class="ink step" x="290" y="715">Text</text>
+  <text class="ink step" x="290" y="1005">Agent</text>
+</svg>

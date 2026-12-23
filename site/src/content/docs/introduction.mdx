@@ -4,6 +4,8 @@ description: On-device OCR with Apple's Vision framework gives any LLM, even one
 ---
 
 import { Aside } from '@astrojs/starlight/components';
+import CostRepeats from '../../components/CostRepeats.astro';
+import OnYourMac from '../../components/OnYourMac.astro';
 
 Models with vision often don't need an entire image. A terminal, an error
 dialog, or a settings pane is just words, and the words cost a small fraction
@@ -61,6 +63,8 @@ protected and what is untested.
 **Start here:** [Install cheapshot](/install/), step by step, for the
 desktop app or the terminal. For terminal commands, see [Use](/use/).
 
+<OnYourMac />
+
 ## Savings grow with every turn
 
 After Claude downscales an image, it costs `ceil(width / 28) x ceil(height / 28)`
@@ -95,6 +99,8 @@ laptop screenshot is about 4,700 tokens, close to the 4,784-token cap (a
 session, that picture is sent 50 times, or roughly 235,000 input tokens. Paste
 five screenshots in an afternoon of debugging and the pixels alone add up to
 more than a million input tokens of resends.
+
+<CostRepeats />
 
 ### Four screenshots a turn
 
