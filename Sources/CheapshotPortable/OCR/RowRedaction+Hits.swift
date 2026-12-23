@@ -18,7 +18,9 @@ extension RowRedaction {
     /// nothing changes, as the text path's alternates pass reads a row the row pass already wrote
     /// (a BANK_ACCT cue then reaches the next number: Fable F2). A row still changing after
     /// `rounds` reads is marked whole (fail closed): the cap paints more, never less.
-    public static func rowHits(_ redacted: [String], boxes: [CGRect?], with redactor: Redactor, rounds: Int = 4) -> Set<Int> {
+    /// `fences`: the nil slots that are ``` lines inside a page. They still end a row; only the
+    /// reading of field names (`fields`) looks across them, as it does in the text path.
+    public static func rowHits(_ redacted: [String], boxes: [CGRect?], fences: Set<Int> = [], with redactor: Redactor, rounds: Int = 4) -> Set<Int> {
         guard redacted.count == boxes.count else { return [] }
         let names = Set(redactor.rules.map(\.name))
         var keyed = Keyed(redactor)
@@ -69,7 +71,7 @@ extension RowRedaction {
             if !settled { out.formUnion(g) }
         }
         // Boxes a row left out, read with the row boxes beside them (RowRedaction+Stacked.swift).
-        out.formUnion(stackedHits(settledText, boxes: boxes, keyed: &keyed, names: names))
+        out.formUnion(stackedHits(settledText, boxes: boxes, fences: fences, keyed: &keyed, names: names))
         return out
     }
 

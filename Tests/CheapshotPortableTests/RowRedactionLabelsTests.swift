@@ -77,7 +77,7 @@ final class RowRedactionLabelsTests: XCTestCase {
                      "Secret access key", "Credentials", "Password:"] {
             assertHides([Self.password], form([(name, Self.password)]))
         }
-        for value in ["482913", "Tr0ub&4dor,3x", "Harbor!Lantern", "qLanTernRiVer"] { assertHides([value], form([("Password", value)])) }
+        for value in ["482913", "Tr0ub&4dor,3x", "Harbor!Lantern", "HarborLantern!", "qLanTernRiVer"] { assertHides([value], form([("Password", value)])) }
     }
 
     func testHarmlessFormsStayReadable() {
@@ -104,6 +104,16 @@ final class RowRedactionLabelsTests: XCTestCase {
             boxes.append(CGRect(x: 40 + CGFloat(c) * 200, y: 40 + CGFloat(r) * 26, width: CGFloat(rows[r][c].count) * 8, height: 16))
         } }
         assertHides([], (lines, boxes))
+    }
+
+    /// A monospaced column of values has a ``` line before and after it: the text and the painter
+    /// both read a name across it.
+    func testAFenceBetweenTheColumns() {
+        let page = settings([("Wi-Fi network", "Harbor Guest"), ("Wi-Fi password", Self.password), ("Client secret", Self.hex)])
+        let lines = page.lines[..<3] + ["```"] + page.lines[3...] + ["```"], boxes = page.boxes[..<3] + [nil] + page.boxes[3...] + [nil]
+        let out = RowRedaction.readings(lines.joined(separator: "\n"), boxes: Array(boxes), fences: [3, 7], with: Redactor())
+        XCTAssertEqual(out.crossed.text.components(separatedBy: "\n").suffix(4), ["Harbor Guest", "[SECRET]", "[SECRET]", "```"])
+        XCTAssertEqual(RowRedaction.rowHits(Array(lines), boxes: Array(boxes), fences: [3, 7], with: Redactor()), [5, 6])
     }
 
     /// Too far away, or on the next page of a PDF, a value is not the name's.

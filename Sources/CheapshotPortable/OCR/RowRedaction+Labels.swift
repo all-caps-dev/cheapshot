@@ -56,14 +56,14 @@ extension RowRedaction {
 
     /// Whether a value under or beside a name with no colon looks made up rather than written: the
     /// prose rule's own bar (8 or more characters, a letter and a digit, no technical word), six or
-    /// more digits, or, with no digit, 8 or more characters with a symbol inside or with capitals
+    /// more digits, or, with no digit, 8 or more characters with a symbol or with capitals
     /// starting in two places after a lowercase letter (`JavaScript` has one).
     static func looksGenerated(_ word: String) -> Bool {
         if word.count >= 6, word.allSatisfy({ $0.isASCII && $0.isNumber }) { return true }
         if Validators.proseSecretValue(word) { return true }
         let core = word.trimmingCharacters(in: .punctuationCharacters)
         guard core.count >= 8, !core.contains(where: \.isNumber), !core.contains("/") else { return false }
-        if core.contains(where: { "!@#$%^*+=?~".contains($0) }) { return true }
+        if word.contains(where: { "!@#$%^*+=?~".contains($0) }) { return true }
         return zip(core, core.dropFirst()).filter { $0.isLowercase && $1.isUppercase }.count >= 2
     }
 

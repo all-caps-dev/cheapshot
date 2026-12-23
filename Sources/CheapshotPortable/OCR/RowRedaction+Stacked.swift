@@ -223,8 +223,9 @@ extension RowRedaction {
     /// is what the text path's stacked pass starts from. The pass runs on a copy, each reading
     /// on what the ones before it wrote, as in the text path. A hit that cannot be cut back
     /// into pieces marks every slot of the reading (fail closed).
-    static func stackedHits(_ settled: [String], boxes: [CGRect?], keyed: inout Keyed, names: Set<String>) -> Set<Int> {
+    static func stackedHits(_ settled: [String], boxes: [CGRect?], fences: Set<Int> = [], keyed: inout Keyed,
+                            names: Set<String>) -> Set<Int> {
         var lines = settled
-        return stackPass(&lines, boxes: boxes, keyed: &keyed, names: names).marked
+        return stackPass(&lines, boxes: boxes, fences: fences, keyed: &keyed, names: names).marked
     }
 }
