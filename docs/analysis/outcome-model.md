@@ -95,7 +95,7 @@ that all of these suites ran locally.
 | Invalid regexes are rejected | Tested | RuleFileTests.testRejectsBadRegex |
 | Cookie results cover frozen scanner ranges on generated inputs | Tested | CookieChainDifferentialTests |
 | Layout preserves reading order and displayed line multiplicity on seeded Apple pages | Tested | LayoutMainOracleTests |
-| Raw top is a strict weak ordering on arbitrary non-finite inputs | Counterexample | With tied row and x, −∞ and NaN compare equivalent, as do NaN and +∞, yet −∞ < +∞. See notes-layout-algorithm.md. |
+| Raw top is a strict weak ordering on arbitrary non-finite inputs | Counterexample | With tied row and x, −∞ and NaN compare equivalent, as do NaN and +∞, yet −∞ < +∞. See `git show 88f65a3f:docs/analysis/notes-layout-algorithm.md`. |
 | OCR timeouts are distinct from empty reads and ordinary retryable errors | Tested | VisionGateTests, OCRColdRetryTests |
 | An exhausted read budget starts no request | Tested | ReadBudgetTests |
 | Garbled PDF text triggers OCR | Tested | PDFSourceTests |
