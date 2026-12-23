@@ -23,8 +23,8 @@ import Foundation
 /// covers that case. `CookieChainTests.testScannerCoversTheChainedRegex` checks rules 1 to 11
 /// against the regex on seeded input. Rule 10b's second reading and rules 13, 14 and 15 are
 /// passes whose ranges are unioned with rules 1 to 11, so they can only add hits;
-/// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner before
-/// any of them (ce8487d), before rule 14 (85b3121) and before rule 15 (af48ce4).
+/// `CookieChainDifferentialTests` checks the result against frozen copies of the scanner, the
+/// oldest from before rule 15 (af48ce4).
 ///
 /// Terms, all on UTF-16 units:
 /// - WS: Unicode White_Space (U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to
