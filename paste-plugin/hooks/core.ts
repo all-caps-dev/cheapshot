@@ -204,7 +204,7 @@ export function maskedText(typed: string, copies: readonly MaskedCopy[]): string
     c =>
       `[cheapshot: ${c.unpainted ? '' : 'masked '}copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
       (c.unpainted
-        ? 'The user turned redaction off, so nothing in it is hidden: it may show secrets.]'
+        ? 'Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.]'
         : 'Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.]'),
   )
   return [stripAttachmentPaths(stripPixelsMarker(typed), true), ...lines].filter(t => t !== '').join('\n\n')

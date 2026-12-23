@@ -113,12 +113,12 @@ test("a read with redaction switched off says so to the agent", async () => {
     process.env.FAKE_RAW = off({ text: "plain words" });
     const good = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
     assert.equal(good.content[0].text, "plain words");
-    assert.match(good.content[1].text ?? "", /^cheapshot server note [0-9a-f]{8}: the user turned redaction off/);
+    assert.match(good.content[1].text ?? "", /^cheapshot server note [0-9a-f]{8}: redaction is OFF/);
     assert.equal(good.structuredContent?.redacted, false);
     process.env.FAKE_RAW = off({ text: "", ocr_status: "empty", retried: true });
     const bad = (await c.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"] } })) as ToolResult;
     assert.equal(bad.isError, true);
-    assert.match(bad.content[1].text ?? "", /^cheapshot: the user turned redaction off/);
+    assert.match(bad.content[1].text ?? "", /^cheapshot: redaction is OFF/);
     // Not redacted without the switch, or the two contradicting each other: nothing goes out.
     const noSwitch = off({ text: "plain words" }).replace(',"redaction_switch":"off"', "");
     for (const reply of [noSwitch, off({ text: "plain words" }).replace('"redacted":false', '"redacted":true')]) {
@@ -134,7 +134,7 @@ test("a read with redaction switched off says so to the agent", async () => {
     const allowed = await connected({ ...process.env, CHEAPSHOT_ALLOW_RAW: "1" });
     const raw = (await allowed.callTool({ name: "cheapshot_ocr", arguments: { paths: ["/tmp/shot.png"], raw: true } })) as ToolResult;
     assert.equal(raw.content[0].text, "plain words");
-    assert.ok(!raw.content.some((b) => b.text?.includes("turned redaction off")));
+    assert.ok(!raw.content.some((b) => b.text?.includes("redaction is OFF")));
   } finally { delete process.env.FAKE_RAW; }
 });
 

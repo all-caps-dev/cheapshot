@@ -349,7 +349,7 @@ export function savingsLine(imageTokens: unknown, textTokens: unknown): string |
 }
 
 /** What a read says while a person has redaction switched off. */
-export const REDACTION_OFF_NOTE = "the user turned redaction off (cheapshot redaction off), so the text above was " +
+export const REDACTION_OFF_NOTE = "redaction is OFF (cheapshot redaction off), so the text above was " +
   "not redacted and may hold secrets. Tell the user once that redaction is off.";
 
 /** The reply when the binary's payload does not say the text was redacted, or contradicts itself. */
@@ -396,6 +396,8 @@ async function runTool(args: string[], tag: string, checkEmpty = false, raisedFl
   // Redaction switched off by a person (`cheapshot redaction off`): the binary says so in the
   // payload, and the agent is told on every read. An error result never carries a tagged note.
   if (payload.redacted === false && payload.redaction_switch === "off") {
+    // The person never sees that note, so the server's log says it too.
+    process.stderr.write("cheapshot-mcp: redaction is OFF (cheapshot redaction off), so this read was not redacted\n");
     content.push({ type: "text", text: `${isError ? "cheapshot" : `cheapshot server note ${tag}`}: ${REDACTION_OFF_NOTE}` });
   }
   if (line !== undefined) {

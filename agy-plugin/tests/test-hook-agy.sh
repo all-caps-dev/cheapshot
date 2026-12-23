@@ -112,7 +112,7 @@ want_deny "png reply has the savings line" "cheapshot: 1018 image tokens -> 37 t
 fresh; png "$T/shot.png"
 run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"s","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"lines":[]}],"image_tokens":1018,"text_tokens":9}'
 want_deny "redaction off: the text goes on" "key plain-value"
-want_deny "redaction off: the model is told" "turned redaction off, so this text is not redacted"
+want_deny "redaction off: the model is told" "Redaction is OFF (cheapshot redaction off), so this text is not redacted"
 case "$(reason)" in *"its redacted text"*) fail "redaction off: the text is called redacted" ;; *) pass "redaction off: the text is not called redacted" ;; esac
 # The reply must say redacted: true, or name the switch. Not redacted without it, or the two
 # contradicting each other, is denied with none of the text.

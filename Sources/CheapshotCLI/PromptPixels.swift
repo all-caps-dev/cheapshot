@@ -287,7 +287,7 @@ enum PromptPixels {
                 let path = o.source ?? ""
                 switch o.status {
                 case .masked where switchedOff:
-                    model.append("Copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). The user turned redaction off, so nothing in it is hidden: it may show secrets.")
+                    model.append("Copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.")
                 case .masked:
                     model.append("Masked copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.")
                 case .failed:

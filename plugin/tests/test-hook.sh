@@ -3699,7 +3699,7 @@ fresh
 o=$(input /tmp/shot.png | FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[{"n":1,"text":"k","bbox":[0,0,1,1],"confidence":1}]}],"image_tokens":1018,"text_tokens":9}' run_hook 2>/dev/null)
 denied "redaction off"
 why=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
-case "$why" in "key plain-value"*"turned redaction off, so this text is not redacted"*) pass "redaction off: the model is told";; *) fail "redaction off, model line: $o";; esac
+case "$why" in "key plain-value"*"Redaction is OFF (cheapshot redaction off), so this text is not redacted"*) pass "redaction off: the model is told";; *) fail "redaction off, model line: $o";; esac
 case "$(printf '%s' "$o" | jq -r '.systemMessage // empty')" in *"Redaction is OFF, nothing was hidden"*) pass "redaction off: the user is told";; *) fail "redaction off, user line: $o";; esac
 # The reply must say redacted: true, or name the switch. Not redacted without it, or the two
 # contradicting each other, is denied with none of the text.

@@ -258,7 +258,7 @@ input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom
 fail_closed "binary error, redaction run fails" "could not be redacted"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[{"n":1,"text":"k","bbox":[0,0,1,1],"confidence":1}]}],"image_tokens":1018,"text_tokens":9}'
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "key plain-value"*"turned redaction off, so this text is not redacted"*) pass "redaction off: the model is told" ;; *) fail "redaction off, model line: $o" ;; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "key plain-value"*"Redaction is OFF (cheapshot redaction off), so this text is not redacted"*) pass "redaction off: the model is told" ;; *) fail "redaction off, model line: $o" ;; esac
 case "$(msg)" in *"Redaction is OFF, nothing was hidden"*) pass "redaction off: the user is told" ;; *) fail "redaction off, user line: $o" ;; esac
 # The reply must say redacted: true, or name the switch. Not redacted without it, or the two
 # contradicting each other, is denied with none of the text.

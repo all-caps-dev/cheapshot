@@ -1016,7 +1016,7 @@ if [ -n "$flag" ]; then
 fi
 # A person ran `cheapshot redaction off`: the text is as read, and both lines say so.
 if [ "$rw" = off ]; then
-  model_line="cheapshot: The user turned redaction off, so this text is not redacted. ${model_line#cheapshot: }"
+  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
   user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
 fi
 echo "$user_line" >&2

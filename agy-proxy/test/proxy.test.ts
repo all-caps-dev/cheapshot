@@ -117,7 +117,7 @@ test('with redaction switched off the text goes on and every line says so; any o
   t.after(off.stop)
   await off.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
   const sent = off.agyLines().find(m => m.method === 'session/prompt')
-  assert.match(sent.params.prompt[1].text, /^\[image 1, .*OCR text, NOT redacted: the user turned redaction off\]\n/)
+  assert.match(sent.params.prompt[1].text, /^\[image 1, .*OCR text, NOT redacted: redaction is OFF\]\n/)
   assert.equal(off.notifications[0]!.params.update.title, 'cheapshot -80% (150→30 tok, 2 imgs), redaction is OFF')
   assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
 

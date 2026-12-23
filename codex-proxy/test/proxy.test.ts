@@ -106,7 +106,7 @@ test('with redaction switched off the text goes on and every line says so; any o
   t.after(off.stop)
   await off.request(2, 'turn/start', input(off.image))
   const sent = off.engineLines().find(m => m.method === 'turn/start')
-  assert.match(sent.params.input[0].text, /^\[image 1, .*OCR text, NOT redacted: the user turned redaction off\]\n/)
+  assert.match(sent.params.input[0].text, /^\[image 1, .*OCR text, NOT redacted: redaction is OFF\]\n/)
   assert.equal(off.notifications[0]!.params.run.entries[0].text, 'cheapshot -99% (1500→12 tok), redaction is OFF')
   assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
 

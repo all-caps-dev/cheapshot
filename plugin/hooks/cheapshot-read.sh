@@ -2152,7 +2152,7 @@ if [ -n "$flag" ]; then
 fi
 # Redaction switched off: the text is as read, and the model, the user and the quoted line all say so.
 if [ "$rw" = off ]; then
-  model_line="cheapshot: The user turned redaction off, so this text is not redacted. ${model_line#cheapshot: }"
+  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
   user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
   [ -n "$say" ] && say="cheapshot: Redaction is OFF, nothing was hidden. ${say#cheapshot: }"
 fi

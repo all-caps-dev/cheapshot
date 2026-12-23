@@ -311,7 +311,7 @@ export async function convertPrompt(prompt: readonly Block[], ocr: Ocr, signal?:
     const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
-      text: `[image ${n}, read on device by cheapshot: OCR text, ${read.unredacted ? 'NOT redacted: the user turned redaction off' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
+      text: `[image ${n}, read on device by cheapshot: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
     })
   }
   return { prompt: out, converted: n, saved, counts }
