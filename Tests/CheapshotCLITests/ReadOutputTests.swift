@@ -89,6 +89,15 @@ final class ReadOutputTests: XCTestCase {
         return try XCTUnwrap(root["results"] as? [[String: Any]])
     }
 
+    /// The payload's `redacted` flag, which must be a real JSON true or false: `as? Bool` also accepts
+    /// 0 and 1. Image and PDF reads build their payload apart from the --text lane that RunnerTests checks.
+    func redactedFlag(_ out: String) throws -> Bool {
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any])
+        let flag = try XCTUnwrap(root["redacted"], "no redacted flag: \(out)")
+        XCTAssertEqual(CFGetTypeID(flag as CFTypeRef), CFBooleanGetTypeID(), "redacted is not a Boolean: \(flag)")
+        return try XCTUnwrap(flag as? Bool)
+    }
+
     /// The line texts of one result: `lines` for an image, `pages[].lines` for a PDF.
     func lineTexts(_ result: [String: Any]) -> [String] {
         let pages = result["pages"] as? [[String: Any]] ?? [result]
@@ -111,6 +120,7 @@ final class ReadOutputTests: XCTestCase {
         let raw = await run(["--raw", "--json", shot])
         XCTAssertEqual(raw.code, 0, raw.err)
         XCTAssertTrue(raw.out.contains(Self.fakeMail), raw.out)
+        XCTAssertFalse(try redactedFlag(raw.out), "raw text must not be labelled redacted")
         let ledger = ledgerLines()
         XCTAssertEqual(ledger.map { $0.contains(#""raw":true"#) }, [false, true], "\(ledger)")
     }
@@ -171,6 +181,7 @@ final class ReadOutputTests: XCTestCase {
         XCTAssertEqual(r.code, 1, r.err)
         let all = try results(r.out)
         XCTAssertEqual(all.map { $0["error"] != nil }, [false, false, true, true])
+        XCTAssertTrue(try redactedFlag(r.out), "a redacted run must say so")
         XCTAssertTrue((all[1]["text"] as? String ?? "").contains("[BANK_ACCT]"), r.out)
         XCTAssertEqual(ledgerLines().count, 2, "one pdf line and one image line")
     }
