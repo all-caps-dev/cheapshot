@@ -59,7 +59,7 @@ First release with CHE-798 (the grants folder, PR #327): the plugin version bump
 4. Only then squash-merge the PR with `--match-head-commit <head sha>`. That flag guards the PR head, not the base, so first check again that `origin/main` has not moved past the branch's base (the same `merge-base --is-ancestor` check). If it has and `git diff <tag> origin/main -- mcp/` is not empty, npm's X.Y.Z would differ from main's source: stop, rebase and release a new version instead. After that fetch, also run `scripts/check-plugin-pin-bump.sh` on the PR head: CI does not rerun when main moves, so a plugin bump that landed meanwhile could leave this PR's version already taken. When the base has not moved, the tag points at the branch commit and main gets a squash commit with the same tree. Do not push to the PR between the tag and the merge.
 
 ## 0. Preconditions (AGENT, done in Phase 2)
-- `scripts/check-phase2.sh` prints `ok: phase 2` on a clean main.
+- `scripts/check-phase2.sh` (since removed) prints `ok: phase 2` on a clean main.
 - `main` is ahead of `origin/main` by the Phase 1 and Phase 2 commits, unpushed.
 - The commits after `f352db5` were made unsigned. Re-sign them before step 1, on the mini with 1Password unlocked: `git rebase --exec 'git commit --amend --no-edit -S' f352db5`. Verify: `git log --show-signature f352db5..HEAD` shows a good signature on every commit. That local check only proves the commits were signed with the Agentic Vault key in 1Password; GitHub labels them Verified only if that key's public half is registered as a signing key on the all-caps-dev account at https://github.com/settings/keys .
 

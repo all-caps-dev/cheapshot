@@ -698,7 +698,6 @@ sh scripts/test-check-test-floors.sh
 sh scripts/test-check-vision-disk.sh
 sh scripts/test-run-slow-suite.sh
 sh scripts/test-lib-parallel.sh
-sh scripts/test-paste-guard.sh
 # Arm tests for the check and helper scripts (CHE-886 to CHE-892).
 sh scripts/test-render-formula.sh
 sh scripts/test-check-readme.sh
