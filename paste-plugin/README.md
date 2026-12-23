@@ -93,6 +93,8 @@ If cheapshot is missing, errors, exits non-zero, returns no JSON, or the image b
 cheapshot: prompt held back, image NOT sent (<reason>). Press Enter to retry, or add #pixels to send a masked copy
 ```
 
+When cheapshot is missing, the line gives the install command and how to turn this plugin off instead, since a masked copy needs cheapshot too.
+
 The terminal puts a dropped prompt back in the box, image attached, so Enter retries and `#pixels` sends a masked copy on purpose. Where there is no box (T3 Code, `claude -p` with stream-json, a peer or a notification), the plugin resubmits your typed text with one visible line saying the image was not sent and why. If the hook itself throws or runs out of time, its `.catch` holds back any prompt with an attachment, or with a line that looks like a T3 attachment line (parsed or not), the same way, and resubmits only your typed words, never a path.
 
 Every image that reads empty is read once more, in a fresh process (a cold start can return no text). A retry that exits non-zero, errors on a file, or leaves an image out holds the prompt back. One still empty after that is not sent: the model gets a note that no text was found and to ask you first (`#pixels` resends it), and the result line says no text was found.

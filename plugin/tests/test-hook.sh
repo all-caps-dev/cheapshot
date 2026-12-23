@@ -228,28 +228,19 @@ fresh
 input /tmp/shot.png | CHEAPSHOT_PASSTHROUGH=1 FAKE_EXIT=1 run_hook >/dev/null 2>&1
 [ "$(wc -l < "$FAKE_LOG" | tr -d ' ')" = 1 ] && pass "a note that fails other than exit 2 is not retried" || fail "note failure retried: $(cat "$FAKE_LOG")"
 
-# 5. binary missing. An image is denied every time, in default mode too (NOV-160), and the user
-# message names the brew install and CHEAPSHOT_PASSTHROUGH (an allow entry needs the binary).
-fresh
-o=$(input /tmp/shot.png | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); fail_closed "missing binary, image" "brew install all-caps-dev/tap/cheapshot"
-case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"CHEAPSHOT_PASSTHROUGH=1"*) pass "missing binary, image: names the session bypass";; *) fail "missing binary bypass: $o";; esac
-o=$(input /tmp/shot.png | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); denied "missing binary, second image Read"
-# A PDF keeps the old default: pass through, one hint per session on stdout (systemMessage) and stderr.
-fresh
-err=$(mktemp "$ROOT/err.XXXXXX")
-out=$(input /tmp/report.pdf | PATH="$NOBIN_PATH" sh "$hook" 2>"$err"); code=$?
-dec=$(printf '%s' "$out" | jq -r '.hookSpecificOutput // empty')
-[ "$code" = 0 ] && [ -z "$dec" ] && pass "missing binary passes through" || fail "missing binary passes through (code=$code out=$out)"
-grep -q 'brew install all-caps-dev/tap/cheapshot' "$err" && pass "missing binary hint names brew" || fail "missing binary hint names brew"
-# Ruling 2: the hint is also a systemMessage on stdout, exit 0, no decision.
-msg=$(printf '%s' "$out" | jq -r '.systemMessage // empty')
-case "$msg" in *"brew install all-caps-dev/tap/cheapshot"*) pass "missing binary emits systemMessage";; *) fail "missing binary emits systemMessage: $out";; esac
-err2=$(mktemp "$ROOT/err.XXXXXX")
-out2=$(input /tmp/report.pdf | PATH="$NOBIN_PATH" sh "$hook" 2>"$err2")
-[ ! -s "$err2" ] && [ -z "$out2" ] && pass "hint printed once per session" || fail "hint printed once per session"
-err3=$(mktemp "$ROOT/err.XXXXXX")
-out3=$(input /tmp/report.pdf "" s2 | PATH="$NOBIN_PATH" sh "$hook" 2>"$err3")
-[ -s "$err3" ] && [ -n "$out3" ] && pass "new session gets the hint again" || fail "new session gets the hint again"
+# 5. binary missing. An image and a PDF are denied every time, in every mode, and the user message
+# names the install, the plugin's off switch and CHEAPSHOT_PASSTHROUGH. Other files are left alone.
+for f in shot.png report.pdf; do
+  fresh
+  o=$(input "/tmp/$f" | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); fail_closed "missing binary, $f" "brew install all-caps-dev/tap/cheapshot"
+  m=$(printf '%s' "$o" | jq -r '.systemMessage')
+  case "$m" in *"claude plugin disable cheapshot@all-caps-dev"*"CHEAPSHOT_PASSTHROUGH=1"*) pass "missing binary, $f: names the off switch and the session bypass";; *) fail "missing binary, $f: off switch and bypass: $m";; esac
+  o=$(input "/tmp/$f" | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); denied "missing binary, $f, second Read"
+  o=$(input "/tmp/$f" | CHEAPSHOT_PASSTHROUGH=1 PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null)
+  [ -z "$o" ] && pass "missing binary, $f: CHEAPSHOT_PASSTHROUGH=1 passes" || fail "missing binary, $f: passthrough: $o"
+done
+o=$(input /tmp/main.swift | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null)
+[ -z "$o" ] && pass "missing binary leaves a source file alone" || fail "missing binary, source file: $o"
 
 # 6. allowlist: a live entry is consumed once, an expired entry is ignored. A plain (hashless)
 # entry is honoured for a PDF only (PR #19 review), so the plain-entry cases use a PDF.
@@ -1284,6 +1275,7 @@ out=$(input "$TMPDIR/notes.txt" | run_hook 2>/dev/null)
 # hook needs without jq; $fbsh is the shell by absolute path, since $fbjq holds no shell.
 fbjq=$(mktemp -d "$ROOT/fbjq.XXXXXX")
 for t in cat tr date mktemp mv rm cut head od readlink sed awk; do ln -s "$(command -v "$t")" "$fbjq/$t"; done
+ln -s "$fake/cheapshot" "$fbjq/cheapshot"
 fbsh=$(command -v "${HOOK_SH:-sh}")
 # A jq that fails only the file_path parse (as $jqpath further down, for CHE-396).
 jqpathfb=$(mktemp -d "$ROOT/jqpathfb.XXXXXX")
@@ -1891,6 +1883,11 @@ fresh
 # is /usr/bin (Ubuntu) and jq is installed there.
 nojq=$(mktemp -d "$ROOT/nojq.XXXXXX")
 for t in cat tr date mktemp mv rm cut; do ln -s "$(command -v "$t")" "$nojq/$t"; done
+# With the binary missing as well, a PDF is denied too, and one message names the one install.
+for f in shot.png report.pdf; do
+  o=$(input "/tmp/$f" | PATH="$nojq" /bin/sh "$hook" 2>/dev/null); fail_closed "missing jq and binary, $f" "brew install all-caps-dev/tap/cheapshot"
+done
+ln -s "$fake/cheapshot" "$nojq/cheapshot"
 o=$(input /tmp/shot.PNG | CHEAPSHOT_STRICT=1 PATH="$nojq" /bin/sh "$hook" 2>/dev/null)
 case "$o" in *'"permissionDecision":"deny"'*) pass "strict: missing jq denies an image";; *) fail "strict: missing jq denies an image: $o";; esac
 o=$(input /tmp/main.swift | CHEAPSHOT_STRICT=1 PATH="$nojq" /bin/sh "$hook" 2>/dev/null)

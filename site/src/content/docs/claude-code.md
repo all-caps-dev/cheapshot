@@ -343,16 +343,24 @@ include the path with `#pixels`. PDFs, links to PDFs, other formats, paths
 containing `/../` or `://`, and sessions without keyword support keep the
 ordinary approval hint.
 
+### When the cheapshot program is missing
+
+The plugin needs the `cheapshot` program. When it is not on `PATH`, because it
+was never installed or because Homebrew is upgrading it at that moment, every
+image and PDF Read is denied, in every mode.
+The system message gives the install command, `brew install
+all-caps-dev/tap/cheapshot`. Other files are read as usual. If you removed the
+program on purpose, turn the plugin off with
+`claude plugin disable cheapshot@all-caps-dev` and start a new session.
+
 ### When the pixels go through
 
 The Read goes ahead with the pixels when any of these hold. Each one except a
-missing binary or `jq` adds a zero-token `passthrough` line with its reason to
+missing `jq` adds a zero-token `passthrough` line with its reason to
 the ledger, and `cheapshot --ledger` counts them:
 
 - `CHEAPSHOT_PASSTHROUGH=1` is set in the environment.
-- `cheapshot` is not on `PATH` and the file is a PDF. The hook prints the brew
-  command once per session, to stderr and as a system message, and steps aside.
-- `jq` is not on `PATH` and the file is a PDF. The hook steps aside with no
+- `jq` is not on `PATH`, `cheapshot` is, and the file is a PDF. The hook steps aside with no
   message, so install it with `brew install jq`. Without `jq` the hook types the
   file from the raw request: by extension, by magic bytes when the name has no
   extension, and a `.pdf` name that links to an image counts as an image. An
@@ -692,8 +700,8 @@ under both.
 ## Strict mode
 
 Set `CHEAPSHOT_STRICT=1` and every failure above on a PDF (missing `jq`, a PDF
-over 20 pages with no range, a missing binary, a binary error or unreadable
-output) denies the Read. On an image every
+over 20 pages with no range, a binary error or unreadable output) denies the
+Read. A missing binary denies a PDF in both modes. On an image every
 failure is denied in both modes (above). A read that runs out of time is denied
 too, in place of the question, and the system message says to run cheapshot
 directly.
