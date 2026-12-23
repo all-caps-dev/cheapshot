@@ -1,7 +1,7 @@
 // Swift. Tests for the redact engine's one decision, `RedactOutcome.decide` (CHE-56).
 // Every test passes its policy explicitly, so flipping a pick in RedactDefaults moves only
-// RedactDefaultsTests. The exhaustive tests walk every Bool, -1, 0, 1 and 3 for each count, and
-// every policy combination.
+// RedactDefaultsTests. The allFacts tests use -1, 0, 1 and 3 for each count. The partition
+// test below uses ranks for positive line counts and just the sign for boxes.
 import XCTest
 @testable import CheapshotPortable
 
@@ -14,7 +14,7 @@ private func facts(checked: Int = 1, anyPass: Int = 1, retried: Bool = false, sc
                 verifyClean: verify, metadataClean: metadata)
 }
 
-/// Every combination of facts the exhaustive tests walk: 6 Bools, and -1, 0, 1, 3 for each count.
+/// Shared fixtures for the decision tests: 6 Bools, and -1, 0, 1, 3 for each count.
 /// -1 is a count no caller should send; it must never write.
 private let allFacts: [RedactFacts] = {
     var out: [RedactFacts] = []
@@ -305,5 +305,47 @@ final class RedactOutcomeTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(refusals, 0)
+    }
+
+    /// Exhaustive quotient of the decision's integer domain. See docs/analysis/outcome-model.md
+    /// for the reduction. Describe writable states by reason, independently of the order of
+    /// early returns in decide. This also checks the converse of the three-gate implication.
+    func testWritableReasonsPartitionTheDecisionDomain() {
+        var states = 0
+        for checked in [-1, 0, 1, 2] {
+            for anyPass in [-1, 0, 1, 2] {
+                for boxes in [-1, 0, 1] {
+                    for bits in 0..<256 {
+                        func bit(_ k: Int) -> Bool { bits & (1 << k) != 0 }
+                        let policy = RedactPolicy(noText: bit(6) ? .write : .refuse,
+                                                  blankScreenshot: bit(7) ? .write : .refuse)
+                        let f = facts(checked: checked, anyPass: anyPass, retried: bit(0),
+                                      screenshotLike: bit(1), blank: bit(2), boxes: boxes,
+                                      settled: bit(3), verify: bit(4), metadata: bit(5))
+                        let decision = RedactOutcome.decide(f, policy: policy)
+                        let readable = checked > 0 || !(f.screenshotLike || f.retried)
+                        let emptyAllowed = f.screenshotLike || policy.noText == .write
+                        let valid = 0 <= checked && checked <= anyPass && boxes >= 0
+                        var reasons: [WrittenReason] = []
+                        if valid && f.roundsSettled && f.verifyClean && f.metadataClean {
+                            if boxes > 0 { reasons.append(.masked) }
+                            if boxes == 0 && readable && anyPass > 0 { reasons.append(.noMatches) }
+                            if boxes == 0 && anyPass == 0 && emptyAllowed {
+                                if readable { reasons.append(.noText) }
+                                if !readable && f.blank && policy.blankScreenshot == .write {
+                                    reasons.append(.blank)
+                                }
+                            }
+                        }
+                        guard reasons.count <= 1, decision.isWritable == !reasons.isEmpty,
+                              reasons.allSatisfy({ decision == .written($0) }) else {
+                            return XCTFail("Expected \(reasons), got \(decision) for \(f), \(policy)")
+                        }
+                        states += 1
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, 12_288)
     }
 }
