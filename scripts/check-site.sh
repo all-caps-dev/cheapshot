@@ -8,6 +8,10 @@ grep -q "site: 'https://docs.cheapturn.app'" astro.config.mjs || { echo "astro s
 if [ -n "$CI" ] || [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm run build
 test -f dist/index.html || { echo "no dist/index.html"; exit 1; }
+# The site is served from the root, so a link that still starts with /cheapshot/ would return 404.
+if grep -rnE '\]\(/cheapshot/|link: /cheapshot/|(href|src)="/cheapshot/' src/content/docs dist; then
+  echo "a link still starts with /cheapshot/"; exit 1
+fi
 test -f dist/.nojekyll || { echo "no dist/.nojekyll"; exit 1; }
 grep -q 'href="#_top"' dist/use/index.html || grep -qi 'skip to content' dist/use/index.html || { echo "no skip link in built HTML"; exit 1; }
 for p in $(cd src/content/docs && find . -name '*.md' -o -name '*.mdx' | sed 's|^\./||; s|\.mdx*$||; s|/index$||'); do
