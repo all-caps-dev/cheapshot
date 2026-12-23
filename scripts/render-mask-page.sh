@@ -11,7 +11,7 @@ out="${1:-}"
 [ -n "$out" ] || { echo "usage: $0 <output.png>" >&2; exit 2; }
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 [ -x "$chrome" ] || chrome=$(command -v google-chrome) || { echo "Google Chrome not found" >&2; exit 2; }
-W=$(mktemp -d)
+W=$(mktemp -d) || exit 1
 trap 'rm -rf "${W:?}"' EXIT
 
 # The fake token is assembled in the page's script so no whole token sits in this file. It is not
