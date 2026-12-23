@@ -2558,7 +2558,7 @@ r=$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // em
   && pass "fast failure: model reason unchanged" || fail "fast failure: model reason changed: $r"
 grep -q -- '--all-rules --no-ledger --text ' "$FAKE_LOG" && pass "fast failure: the line is redacted with every rule, no ledger line" || fail "fast failure: redaction call: $(cat "$FAKE_LOG")"
 # A secret in the error line is redacted before the user sees it. The fake key is built from parts
-# so no whole token sits in one literal (as PipelineParityTests does).
+# so no whole token sits in one literal.
 fakekey="AKIA""ABCDEFGHIJKLMNOP"
 fresh
 o=$(input /tmp/shot.png | FAKE_EXIT=1 FAKE_STDERR="cheapshot: /tmp/shot.png: vision: key $fakekey refused" run_hook 2>/dev/null)

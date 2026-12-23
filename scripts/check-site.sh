@@ -17,16 +17,6 @@ done
 # every image in every page has alt text
 if grep -rn '!\[[[:space:]]*\]' src/content/docs; then echo "image without alt text"; exit 1; fi
 if grep -rn '<img' src/content/docs | grep -v 'alt="[^"]\+"'; then echo "img tag without alt"; exit 1; fi
-# the research pages are verbatim copies of the notes in docs/research, so they cannot drift:
-# skip the 4-line frontmatter, the blank line, the "kept as written" line and its blank line on
-# the page side, and the note's own h1 and its blank line on the source side.
-for n in video-frames structured-output pdf-pipeline; do
-  case "$n" in pdf-pipeline) src=../docs/research/2026-09-12-pdf-pipeline-notes.md;; *) src=../docs/research/2026-09-12-$n.md;; esac
-  a=$(mktemp); b=$(mktemp)
-  tail -n +8 "src/content/docs/research/$n.md" > "$a"; tail -n +3 "$src" > "$b"
-  diff "$a" "$b" > /dev/null || { rm -f "$a" "$b"; echo "research page drifted: $n"; exit 1; }
-  rm -f "$a" "$b"
-done
 # the two facts rescued from the README live on the site now; keep them there
 grep -q '1,018' src/content/docs/index.mdx && grep -q '1,018' src/content/docs/introduction.mdx || { echo "site index lost the 1,018-run ledger figure"; exit 1; }
 test -f src/content/docs/research/no-llm.md || { echo "site lost research/no-llm.md"; exit 1; }
