@@ -70,8 +70,10 @@ extension RowRedaction {
 
     /// The slots that may hold the value of the field name at slot `k`, on its page (a nil slot that
     /// is not one of `fences` ends a page): the nearest box to its right on its row, and the nearest box
-    /// under it that starts about where it does (a value sits a little inside its field).
-    static func valueSlots(_ k: Int, boxes: [CGRect?], fences: Set<Int>) -> [Int] {
+    /// under it that starts about where it does (a value sits a little inside its field). Each comes with
+    /// every other box in its place: a tall picture is read whole and again in bands, and a value whose
+    /// second box is loose around the first stays on the page twice (`Bands.merge`).
+    static func valueSlots(_ k: Int, boxes: [CGRect?], fences: Set<Int>) -> [[Int]] {
         guard let name = boxes[k], usable(name) else { return [] }
         var right: (slot: Int, x: CGFloat)?, under: (slot: Int, y: CGFloat)?
         func onPage(_ j: Int) -> Bool { boxes[j] != nil || fences.contains(j) }
@@ -87,13 +89,18 @@ extension RowRedaction {
                       b.minX >= name.minX - name.height, b.minX <= name.minX + 3 * name.height,
                       b.minY < under?.y ?? .infinity { under = (j, b.minY) }
         }
-        return [right?.slot, under?.slot].compactMap { $0 }
+        return [right?.slot, under?.slot].compactMap { $0 }.map { v in
+            [v] + (from ... to).filter { j in
+                j != v && j != k && boxes[j].map { usable($0) && Bands.overlapsHalf($0, boxes[v]!) } ?? false
+            }
+        }
     }
 
     /// Reads every field name with the boxes that may hold its value, and reads the value
-    /// by its first word (an account number by all its digits). A hit takes the whole box, so the text
-    /// shows no more than a painted picture. A box that is a field name itself is never taken for a value: it is the
-    /// next field's name, read as such in its turn. Returns the counts and the slots written.
+    /// by its first word (an account number by all its digits). A hit takes the whole box and every other
+    /// box in its place, so the text shows no more than a painted picture. A box that is a field name itself
+    /// is never taken for a value: it is the next field's name, read as such in its turn. Returns the counts
+    /// and the slots written.
     static func fields(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, keyed: inout Keyed, names: Set<String>)
         -> (report: RedactionReport, marked: Set<Int>) {
         var report = RedactionReport()
@@ -101,22 +108,38 @@ extension RowRedaction {
         let keys = lines.indices.map { boxes[$0] == nil ? nil : fieldKey(lines[$0]) }
         for k in lines.indices {
             guard let field = keys[k] else { continue }
-            for slot in valueSlots(k, boxes: boxes, fences: fences) where keys[slot] == nil {
-                let lead = indent(lines[slot]), body = lines[slot].dropFirst(lead.count)
+            func token(_ slot: Int) -> String? {
+                let body = lines[slot].dropFirst(indent(lines[slot]).count)
                 // An account number may be printed in groups: its digits are read as one number.
                 let digits = body.filter { !$0.isWhitespace }
                 let grouped = !field.secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
                 let word = grouped ? digits : String(body.prefix { !$0.isWhitespace })
-                guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { continue }
+                guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { return nil }
                 // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
                 let quote = field.secret && !word.contains("\"") ? "\"" : ""
-                let read = keyed.redact(field.key + ": " + quote + word + quote)
-                guard let token = tokenTexts(read, names: names).first else { continue }
-                // The whole box, as the painters hide it: a value can hold a space. A token already in
-                // the box stays, so the counts still match the text.
-                lines[slot] = lead + ([token] + tokenTexts(String(body), names: names)).joined(separator: " ")
-                report.counts[String(token.dropFirst().dropLast()), default: 0] += 1
-                marked.insert(slot)
+                return tokenTexts(keyed.redact(field.key + ": " + quote + word + quote), names: names).first
+            }
+            /// What a slot shows beside its tokens.
+            func shown(_ slot: Int) -> String {
+                pieces(lines[slot], names: names).map(\.literal).joined().trimmingCharacters(in: .whitespaces)
+            }
+            for place in valueSlots(k, boxes: boxes, fences: fences) where keys[place[0]] == nil {
+                let slots = place.filter { keys[$0] == nil }
+                var found: String?
+                for slot in slots where found == nil { found = token(slot) }
+                // A reading an earlier pass hid whole is a hit too.
+                for slot in slots where found == nil && shown(slot).isEmpty { found = tokenTexts(lines[slot], names: names).first }
+                guard let found else { continue }
+                for slot in slots {
+                    // A reading that already shows only tokens stays as it is.
+                    guard !shown(slot).isEmpty else { continue }
+                    let lead = indent(lines[slot]), body = String(lines[slot].dropFirst(lead.count))
+                    // The whole box, as the painters hide it: a value can hold a space. A token already in
+                    // the box stays, so the counts still match the text.
+                    lines[slot] = lead + ([found] + tokenTexts(body, names: names)).joined(separator: " ")
+                    report.counts[String(found.dropFirst().dropLast()), default: 0] += 1
+                    marked.insert(slot)
+                }
             }
         }
         return (report, marked)
