@@ -83,6 +83,12 @@ final class RowRedactionLabelsTests: XCTestCase {
         // A value with a space in it goes whole: the text shows no more than a painted picture.
         let spaced = Self.password + " 3x!q"
         XCTAssertEqual(read(form([("Password", spaced)])).crossed.text, "Password\n[SECRET]")
+        // A token already in the box stays, and the counts match the text.
+        let both = read(form([("Password", Self.password + " oskar@bellweather.example")])).crossed
+        XCTAssertEqual(both.text, "Password\n[SECRET] [EMAIL]")
+        XCTAssertEqual(both.report.counts, ["SECRET": 1, "EMAIL": 1])
+        // An account number printed in groups.
+        assertHides(["0004 8291 7365"], form([("Account number", "0004 8291 7365")]))
     }
 
     func testHarmlessFormsStayReadable() {

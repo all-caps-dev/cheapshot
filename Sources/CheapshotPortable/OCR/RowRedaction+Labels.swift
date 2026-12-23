@@ -90,9 +90,9 @@ extension RowRedaction {
         return [right?.slot, under?.slot].compactMap { $0 }
     }
 
-    /// Reads every field name with the boxes that may hold its value, and reads the
-    /// value by its first word. A hit takes the whole box, so the text shows no more than a painted
-    /// picture. A box that is a field name itself is never taken for a value: it is the
+    /// Reads every field name with the boxes that may hold its value, and reads the value
+    /// by its first word (an account number by all its digits). A hit takes the whole box, so the text
+    /// shows no more than a painted picture. A box that is a field name itself is never taken for a value: it is the
     /// next field's name, read as such in its turn. Returns the counts and the slots written.
     static func fields(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int>, keyed: inout Keyed, names: Set<String>)
         -> (report: RedactionReport, marked: Set<Int>) {
@@ -103,13 +103,18 @@ extension RowRedaction {
             guard let field = keys[k] else { continue }
             for slot in valueSlots(k, boxes: boxes, fences: fences) where keys[slot] == nil {
                 let lead = indent(lines[slot]), body = lines[slot].dropFirst(lead.count)
-                let word = String(body.prefix { !$0.isWhitespace })
+                // An account number may be printed in groups: its digits are read as one number.
+                let digits = body.filter { !$0.isWhitespace }
+                let grouped = !field.secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
+                let word = grouped ? digits : String(body.prefix { !$0.isWhitespace })
                 guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { continue }
                 // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
                 let quote = field.secret && !word.contains("\"") ? "\"" : ""
                 let read = keyed.redact(field.key + ": " + quote + word + quote)
                 guard let token = tokenTexts(read, names: names).first else { continue }
-                lines[slot] = lead + token  // the whole box, as the painters hide it: a value can hold a space
+                // The whole box, as the painters hide it: a value can hold a space. A token already in
+                // the box stays, so the counts still match the text.
+                lines[slot] = lead + ([token] + tokenTexts(String(body), names: names)).joined(separator: " ")
                 report.counts[String(token.dropFirst().dropLast()), default: 0] += 1
                 marked.insert(slot)
             }
