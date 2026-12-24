@@ -403,10 +403,10 @@ in the list of known presets after an unknown `--preset`, and in the plain
 `--list-rules` header, so a name with control characters cannot fake other
 output. The stored name, lookup, `--json` and `--all-rules` are unchanged.
 
-The Claude Code Read hook and cheapshot-mcp pass `--all-rules` on every read,
-and `cheapshot mask` always runs every built-in rule, so through those a preset
-or switch never thins out what an agent sees. Switches also apply to your own
-CLI runs, `--clipboard` and `cheapshot redact`. `redact` does not take
+The Claude Code Read hook, the paste plugin (from cheapshot-paste 0.1.7) and
+cheapshot-mcp pass `--all-rules` on every read, and `cheapshot mask` always runs
+every built-in rule, so through those a preset or switch never thins out what an
+agent sees. Custom rules still apply. Switches also apply to your own CLI runs, `--clipboard` and `cheapshot redact`. `redact` does not take
 `--preset` or `--all-rules` yet; both exit 2.
 
 ## Text with no OCR

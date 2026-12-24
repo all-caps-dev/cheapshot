@@ -1299,9 +1299,9 @@ export function createHandler(deps: Deps) {
    * `dir`), or a PassThrough.
    */
   async function runCheapshot(bin: string, dir: string, files: readonly string[], tag: readonly string[] = VIA_ARGS): Promise<CheapshotResult[]> {
-    // Use the custom rules file when it exists, as the cheapshot plugin's Read hook does,
-    // so the mod redacts as much as the rest of the cheapshot setup.
-    const argv = detachedArgv(dir, lockPath(dir), [bin, '--json', ...tag, ...(await rulesArgs()), ...files])
+    // --all-rules, as the cheapshot plugin's Read hook passes: every built-in rule runs, whatever
+    // a rules file or preset switches off. The person's own rules file still adds its rules.
+    const argv = detachedArgv(dir, lockPath(dir), [bin, '--json', ...tag, '--all-rules', ...(await rulesArgs()), ...files])
     const ran = await deps
       .run(argv, { timeoutMs: WRAPPER_TIMEOUT_MS })
       .catch((err: unknown) => {

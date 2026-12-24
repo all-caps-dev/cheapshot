@@ -444,12 +444,13 @@ describe('core', () => {
         'Put this line near the end of your reply to the user, word for word (a closing line such as "Next:" may follow it): ' +
         'cheapshot: saved ~1.4k (99%)  ~12 vs ~1,365 tokens',
     )
-    // The exact cheapshot argv: binary, --json, the ledger tag, the rules file, the private temp file.
+    // The exact cheapshot argv: binary, --json, the ledger tag, every built-in rule, the rules file, the private temp file.
     expect(h.runs.find(a => a[0] === BIN)).toEqual([
       BIN,
       '--json',
       '--via',
       'auto_ocr',
+      '--all-rules',
       '--rules',
       '/Users/test/.config/cheapshot/redaction-rules.json',
       `${TMP}/image-1.png`,
@@ -1145,7 +1146,7 @@ describe('cutoff', () => {
     // the wrapper starts the run in its own session (setsid) with the lock and the 120 s cap
     const w = h.runs.find(a => a[0] === PERL)!
     expect(w.slice(0, 3)).toEqual([PERL, '-e', SETSID_EXEC])
-    expect(w.slice(WRAPPED_AT)).toEqual([BIN, '--json', ...VIA_ARGS, '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', `${TMP}/image-1.png`])
+    expect(w.slice(WRAPPED_AT)).toEqual([BIN, '--json', ...VIA_ARGS, '--all-rules', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json', `${TMP}/image-1.png`])
   })
 
   test('the status line shows while cheapshot reads and clears after a cutoff', async () => {
@@ -2581,6 +2582,18 @@ describe('review fixes', () => {
     const bins = h.runs.filter(a => a[0] === BIN)
     expect(bins[0]?.slice(0, 4)).toEqual([BIN, '--json', ...VIA_ARGS])
     expect(bins[1]?.slice(0, 3)).toEqual([BIN, '--json', ...NO_LEDGER_ARGS])
+  })
+
+  test('every read runs all built-in rules, the retry of an empty read too, and keeps your own rules file', async () => {
+    let n = 0
+    const h = harness(argv => ok(n++ === 0 ? emptyJson(filesOf(argv), EMPTY_SHOT) : cheapshotJson(filesOf(argv))))
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    const bins = h.runs.filter(a => a[0] === BIN)
+    expect(bins).toHaveLength(2)
+    for (const argv of bins) {
+      const at = argv.indexOf('--all-rules')
+      expect(argv.slice(at, at + 3)).toEqual(['--all-rules', '--rules', '/Users/test/.config/cheapshot/redaction-rules.json'])
+    }
   })
 
   test('I11: no savings request for a peer or notice origin, or when the notice is off', async () => {
