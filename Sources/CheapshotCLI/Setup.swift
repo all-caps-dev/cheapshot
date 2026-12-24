@@ -131,10 +131,11 @@ enum Setup {
               Terminal: start a new session with `claude`.
               Desktop app: quit with Command-Q, reopen it, and start a new session in the Code tab.
             To check, paste a screenshot with nothing private in it, in each app you use.
-            A line starting "cheapshot -" under your message means it works.
+            A line such as "cheapshot -63% (198→72 tok), 0 secrets" under your message means it works.
 
-            Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, and any
-            project whose own settings turn off these plugins or all hooks.
+            Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, a PDF you
+            attach as a file, pictures other tools take, and any project whose own settings turn
+            off these plugins or all hooks.
             Redaction can miss things. Check what you share.
 
             """)
