@@ -62,6 +62,61 @@ final class CrossingDecisionTests: XCTestCase {
         XCTAssertFalse(flip.text.contains(Self.misread), flip.text)
     }
 
+    /// A settings page: the only reading of a field's name on main's page is a slip, and the bands
+    /// read it right. `value` is what stands far to its right. Another row makes the guard print main's page.
+    func settingsFlip(_ value: String) throws -> (text: String, report: RedactionReport) {
+        let slip = Self.line(1, "wir passwore", x: 283, y: 1153, w: 104)
+        let rest = [Self.line(3, value, x: 759, y: 1150, w: 108), Self.line(4, "Language", x: 283, y: 1190, w: 64),
+                    Self.line(5, "English (US)", x: 759, y: 1190, w: 84)]
+        let main = [slip] + rest + [Self.line(6, "token=" + Self.misread, x: 283, y: 1230, w: 160)]
+        let banded = [slip, Self.line(2, "Wi-Fi password", x: 283, y: 1150, w: 106)] + rest
+            + [Self.line(6, "tok en=" + Self.misread, x: 283, y: 1230, w: 160)]
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let bandedRedacted = Pipeline.redactRowsReadings(banded, with: redaction).plain.text
+        return try XCTUnwrap(Pipeline.guardFlip(main: main, alternates: [], banded: banded, bandedRedacted: bandedRedacted,
+                                                redaction: redaction), "fixture: the guard flips")
+    }
+
+    /// The page printed hides the value the banded page hides, and counts it once.
+    func testGuardFlipReadsTheBandedPagesFieldNames() throws {
+        let flip = try settingsFlip("Lantern" + "x7Kq2m")
+        XCTAssertEqual(flip.text, "wir passwore\n[SECRET]\nLanguage\nEnglish (US)\ntoken=[SECRET]")
+        XCTAssertEqual(flip.report.counts, ["SECRET": 2])
+    }
+
+    /// The other way round: the banded page is printed, and only main's page read the name right.
+    func testTheBandedPageReadsMainsFieldNames() {
+        let value = Self.line(2, "Lantern" + "x7Kq2m", x: 759, y: 1150, w: 108)
+        let main = [Self.line(1, "Wi-Fi password", x: 283, y: 1150, w: 106), value]
+        let banded = [Self.line(1, "wir passwore", x: 283, y: 1153, w: 104), value]
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let page = Pipeline.printedPage(main: main, alternates: [], banded: banded,
+                                        readings: Pipeline.redactRowsReadings(banded, with: redaction), redaction: redaction)
+        XCTAssertFalse(page.isMain)
+        XCTAssertEqual(page.text, "wir passwore\n[SECRET]")
+        XCTAssertEqual(page.report.counts, ["SECRET": 1])
+    }
+
+    /// Main's page holds only the end of a value, in a box of its own; the banded page read it whole and hid it.
+    func testGuardFlipHidesAPieceOfWhatTheBandedPageHides() throws {
+        let groups = ["BCDFG", "HJKMN", "PQRT2", "7W4XY", "BHKMQ"]
+        let whole = groups.joined(separator: "-"), piece = groups.suffix(2).joined(separator: "-")
+        let rest = [Self.line(2, "Your product key", x: 40, y: 76, w: 110)]
+        let main = [Self.line(1, piece, x: 192, y: 100, w: 101)] + rest + [Self.line(3, "token=" + Self.misread, x: 40, y: 130, w: 160)]
+        let banded = [Self.line(1, whole, x: 40, y: 101, w: 252)] + rest + [Self.line(3, "tok en=" + Self.misread, x: 40, y: 130, w: 160)]
+        let redaction = Pipeline.Redaction.redact(Redactor())
+        let flip = try XCTUnwrap(Pipeline.guardFlip(main: main, alternates: [], banded: banded,
+                                                    bandedRedacted: Pipeline.redactRowsReadings(banded, with: redaction).plain.text,
+                                                    redaction: redaction), "fixture: the guard flips")
+        XCTAssertEqual(flip.text, "[PRODUCT_KEY]\nYour product key\ntoken=[SECRET]")
+    }
+
+    func testGuardFlipKeepsHarmlessSettings() throws {
+        for value in ["On", "Never", "Change...", "November 2, 2026", "2026-12-01", "Oskar Bellweather"] {
+            XCTAssertEqual(try settingsFlip(value).text, "wir passwore\n\(value)\nLanguage\nEnglish (US)\ntoken=[SECRET]")
+        }
+    }
+
     // MARK: - video dedupe
 
     struct FakeFrames: FrameSource {

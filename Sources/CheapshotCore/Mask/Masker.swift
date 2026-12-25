@@ -1215,10 +1215,11 @@ public enum Masker {
         // output's row or alternate joins. The checked page always; on a flip, main's page too.
         var outputPaint = outputBoxes(checked.lines, redacted: checkedReport.text, redactor: redactor)
         // Main's page is redacted with the banded read's alternates too, as the text path does.
-        if banded, let flip = Pipeline.guardFlip(main: mainShown, alternates: checked.alternates, banded: checked.lines,
-                                                 bandedRedacted: checkedReadings.plain.text, redaction: .redact(redactor)) {
-            report = flip.report
-            outputPaint += outputBoxes(mainShown, redacted: flip.text, redactor: redactor)
+        if banded {
+            let printed = Pipeline.printedPage(main: mainShown, alternates: checked.alternates, banded: checked.lines,
+                                               readings: checkedReadings, redaction: .redact(redactor))
+            report = printed.report
+            outputPaint += outputBoxes(printed.isMain ? mainShown : checked.lines, redacted: printed.text, redactor: redactor)
         }
         // Astra review of #328: the alternates the text output may have used, painted whole.
         outputPaint += alternateBoxes(checked.alternates, lines: checked.lines, paint: outputPaint,

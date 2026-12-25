@@ -144,4 +144,28 @@ extension RowRedaction {
         }
         return (report, marked)
     }
+
+    /// `page`, the redacted text of `lines`, read once more beside a second reading of the same picture
+    /// (`other`, its redacted text `otherText`): a tall picture is read whole and in bands and only one of the
+    /// two is printed, so a value the other one hides must not stand here. First each line of `other` is
+    /// taken as an alternate reading of its place (`apply`): a piece of what it hides goes. Then the two are read
+    /// as one page for field names (`fields`): a name or a value spelled wrong on one may be right on the other.
+    /// Both steps only swap more of `page` for tokens. A text that does not line up with its lines is left as it is.
+    public static func beside(_ page: Reading, _ lines: [RenderedLine], other: [RenderedLine], otherText: String,
+                              with redactor: Redactor) -> Reading {
+        let mine = Layout.textParts(lines), parts = mine + Layout.textParts(other)
+        var own = textLines(page.text), report = page.report
+        let others = textLines(otherText)
+        guard own.count == mine.count, own.count + others.count == parts.count else { return page }
+        let boxes = parts.enumerated().map { k, p in p.line.map { (k < mine.count ? lines : other)[$0].bbox } }
+        let names = Set(redactor.rules.map(\.name))
+        var keyed = Keyed(redactor)
+        let alternates = other.map { OCRLine(text: $0.text.trimmingCharacters(in: .whitespaces), bbox: $0.bbox, confidence: $0.confidence) }
+        add(apply(alternates: alternates, to: &own, raw: mine.map(\.text), boxes: Array(boxes[..<mine.count]), redactor: redactor,
+                  keyed: &keyed, names: names).report.counts, to: &report)
+        var all = own + others
+        _ = fields(&all, boxes: boxes, fences: Set(parts.indices.filter { parts[$0].line == nil }), keyed: &keyed, names: names)
+        for (old, new) in zip(own, all) { add(gained(from: old, to: new, names: names), to: &report) }
+        return (all.prefix(own.count).joined(separator: "\n"), report)
+    }
 }

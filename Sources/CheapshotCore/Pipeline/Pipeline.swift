@@ -525,11 +525,12 @@ public enum Pipeline {
         // the CHE-864 crossing pass (`guardFlip`), and the page it picks is printed with it.
         if redaction.isRedacting, !Bands.plan(height: image.height).isEmpty {
             let main = try OCR.recognizeLayout(image: image, minConfidence: minConfidence, banded: false, budget: budget)
-            if let flip = guardFlip(main: main, alternates: checked.alternates, banded: rendered,
-                                    bandedRedacted: bandedReadings.plain.text, redaction: redaction) {
+            let printed = printedPage(main: main, alternates: checked.alternates, banded: rendered, readings: bandedReadings,
+                                      redaction: redaction)
+            (text, report) = (printed.text, printed.report)
+            if printed.isMain {
                 rendered = main
                 mainEmitted = main
-                (text, report) = flip
             }
         }
         let size = pixelSize ?? (image.width, image.height)
@@ -582,15 +583,31 @@ public enum Pipeline {
     /// CHE-864: the decision is taken on both pages without the crossing pass, so
     /// `bandedRedacted` is the banded page's `plain` reading (`redactRowsReadings`) and main's
     /// page is compared the same way; it is the decision from before CHE-864. The page returned
-    /// is main's with the crossing pass and the passes after it (CHE-865, CHE-872/882), which
-    /// only add tokens to it. Deciding on the crossing
+    /// is main's with the crossing pass and the passes after it (CHE-865, CHE-872/882), then read
+    /// beside the banded page (`RowRedaction.beside`); all of these only add tokens to it. Deciding on the crossing
     /// output instead could flip to main's page on a value only that pass hid, and print a row
     /// main's page shows bare that the banded page hid.
     static func guardFlip(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine], bandedRedacted: String,
                           redaction: Redaction) -> (text: String, report: RedactionReport)? {
         let mainRedacted = redactRowsReadings(main, alternates: alternates, with: redaction)
-        return bandsShow(main: main, mainRedacted: mainRedacted.plain.text, banded: banded, bandedRedacted: bandedRedacted,
-                         redaction: redaction) ? mainRedacted.crossed : nil
+        guard bandsShow(main: main, mainRedacted: mainRedacted.plain.text, banded: banded, bandedRedacted: bandedRedacted,
+                        redaction: redaction) else { return nil }
+        guard case .redact(let redactor) = redaction else { return mainRedacted.crossed }
+        // What the banded page hides is hidden on main's page too.
+        return RowRedaction.beside(mainRedacted.crossed, main, other: banded, otherText: bandedRedacted, with: redactor)
+    }
+
+    /// The page of a banded image that is printed: main's when the guard picks it, else the banded one. Either
+    /// way it is read once more beside the other page (`RowRedaction.beside`), which only adds tokens to it.
+    static func printedPage(main: [RenderedLine], alternates: [OCRLine], banded: [RenderedLine],
+                            readings: (plain: RowRedaction.Reading, crossed: RowRedaction.Reading),
+                            redaction: Redaction) -> (text: String, report: RedactionReport, isMain: Bool) {
+        if let flip = guardFlip(main: main, alternates: alternates, banded: banded, bandedRedacted: readings.plain.text,
+                                redaction: redaction) { return (flip.text, flip.report, true) }
+        guard case .redact(let redactor) = redaction else { return (readings.crossed.text, readings.crossed.report, false) }
+        let page = RowRedaction.beside(readings.crossed, banded, other: main, otherText: redactor.redact(Layout.text(main)).text,
+                                       with: redactor)
+        return (page.text, page.report, false)
     }
 
     static func bandsShow(main: [RenderedLine], mainRedacted: String, banded: [RenderedLine], bandedRedacted: String,
