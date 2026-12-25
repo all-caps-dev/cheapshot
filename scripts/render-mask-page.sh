@@ -2,7 +2,8 @@
 # Renders the fake settings page that scripts/check-mask.sh masks, in headless Chrome at 2x, POSIX sh.
 # check-mask.sh runs this itself on a Mac. In CI the test-mask-render job runs it on ubuntu-latest,
 # because Chrome crashes on a self-hosted Mac runner with no GUI session, and test-mask-e2e masks
-# the uploaded image.
+# the uploaded image. So CI's image is not a macOS rendering: text that only fails when macOS draws it
+# shows up in a local run of check-mask.sh, not in CI.
 #
 # Usage: scripts/render-mask-page.sh <output.png>
 # Needs Google Chrome: the macOS app, or google-chrome on PATH (it ships on GitHub's Ubuntu image).

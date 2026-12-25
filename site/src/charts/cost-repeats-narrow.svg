@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="chart chart-small" viewBox="0 0 720 640" role="img" aria-label="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction. By turn 30, 272,160 tokens as images and an estimated 21,990 as text.">
+  <style>
+    /* Colours come from --chart-* properties on any parent. The second value is the light default. */
+    .chart text { font-family: var(--chart-font, "Helvetica Neue", Arial, sans-serif); font-weight: 600; font-size: 34px; letter-spacing: -0.7px; }
+    .chart .end { text-anchor: end; }
+    .chart .mid { text-anchor: middle; }
+    .chart .num { font-size: 59px; font-weight: 700; letter-spacing: -2px; }
+    .chart .h1 { font-size: 82px; font-weight: 700; letter-spacing: -2.8px; }
+    .chart .name { font-size: 42px; font-weight: 700; letter-spacing: -1.9px; }
+    .chart .note { font-size: 38px; letter-spacing: -1px; }
+    .chart .step { font-size: 39px; letter-spacing: -1px; }
+    .chart .axis { font-size: 30px; font-weight: 500; letter-spacing: -0.4px; }
+    .chart .paper { fill: var(--chart-paper, #faf9f3); }
+    .chart .tint { fill: var(--chart-tint, #e3ebff); }
+    .chart .ink { fill: var(--chart-ink, #131f30); }
+    .chart .muted { fill: var(--chart-muted, #425269); }
+    .chart .grid { fill: var(--chart-grid, #c1c8d1); }
+    .chart .blue { fill: var(--chart-blue, #1646bd); }
+    .chart .rust { fill: var(--chart-rust, #ac3617); }
+    .chart .line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .s-paper { stroke: var(--chart-paper, #faf9f3); }
+    .chart .s-ink { stroke: var(--chart-ink, #131f30); }
+    .chart .s-blue { stroke: var(--chart-blue, #1646bd); }
+    .chart .s-rust { stroke: var(--chart-rust, #ac3617); }
+    .chart-small .axis { font-size: 34px; }
+  </style>
+  <!-- x = 40 + (turn - 1) * 640 / 29    y = 530 - tokens * 380 / 272160 -->
+  <text class="muted" x="20" y="40">Tokens read</text>
+  <text class="rust end" x="700" y="40">As images, by turn 30</text>
+  <text class="rust num end" x="700" y="104">272,160</text>
+  <text class="blue end" x="500" y="466">As text</text>
+  <text class="blue num end" x="700" y="466">21,990</text>
+  <text class="muted axis" x="20" y="138">272,160</text>
+  <text class="muted axis" x="20" y="264.7">181,440</text>
+  <text class="muted axis" x="20" y="391.3">90,720</text>
+  <rect class="grid" x="20" y="149" width="680" height="2"/>
+  <rect class="grid" x="20" y="275.7" width="680" height="2"/>
+  <rect class="grid" x="20" y="402.3" width="680" height="2"/>
+  <text class="ink axis mid" x="40" y="582">1</text>
+  <text class="ink axis mid" x="128.3" y="582">5</text>
+  <text class="ink axis mid" x="238.6" y="582">10</text>
+  <text class="ink axis mid" x="349" y="582">15</text>
+  <text class="ink axis mid" x="459.3" y="582">20</text>
+  <text class="ink axis mid" x="680" y="582">30</text>
+  <text class="muted" x="20" y="628">Turn</text>
+  <clipPath id="cost-repeats-narrow-plot"><rect x="20" y="130" width="680" height="400"/></clipPath>
+  <g clip-path="url(#cost-repeats-narrow-plot)">
+    <path class="line s-rust" stroke-width="7" d="M40 517.3 L128.3 466.7 L238.6 403.3 L349 340 L459.3 276.7 L680 150"/>
+    <path class="rust" d="M35 512.3h10v10h-10z M118.3 456.7h20v20h-20z M228.6 393.3h20v20h-20z M339 330h20v20h-20z M449.3 266.7h20v20h-20z M670 140h20v20h-20z"/>
+    <path class="line s-blue" stroke-width="7" d="M40 529 L128.3 524.9 L238.6 519.8 L349 514.6 L459.3 509.5 L680 499.3"/>
+    <circle class="blue" cx="40" cy="529" r="5"/>
+    <circle class="blue" cx="128.3" cy="524.9" r="10"/>
+    <circle class="blue" cx="238.6" cy="519.8" r="10"/>
+    <circle class="blue" cx="349" cy="514.6" r="10"/>
+    <circle class="blue" cx="459.3" cy="509.5" r="10"/>
+    <circle class="blue" cx="680" cy="499.3" r="10"/>
+  </g>
+  <path class="muted" d="M20 529h680v2h-680z M39 531h2v13h-2z M127.3 531h2v13h-2z M237.6 531h2v13h-2z M348 531h2v13h-2z M458.3 531h2v13h-2z M679 531h2v13h-2z"/>
+</svg>

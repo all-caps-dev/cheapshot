@@ -534,7 +534,9 @@ public enum Masker {
         // between a key and its value is taken out in `shown` and `nonBlank`). Only adds hits.
         if rowBoxes.count == texts.count {
             for r in readings {
-                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] }, with: redactor)
+                // The only lines here with no box are the ``` lines of a rendered pass (`renderedBoxes`).
+                let row = RowRedaction.rowHits(r.map { single[$0] }, boxes: r.map { rowBoxes[$0] },
+                                               fences: Set(r.indices.filter { rowBoxes[r[$0]] == nil }), with: redactor)
                 for k in row { hit[r[k]] = true }
                 // A line this reading took out (faint or blank) between two of its row hits, on
                 // their row, is inside the hit: painted too, as `use.md` promises (Neon N1-2).
@@ -1213,10 +1215,11 @@ public enum Masker {
         // output's row or alternate joins. The checked page always; on a flip, main's page too.
         var outputPaint = outputBoxes(checked.lines, redacted: checkedReport.text, redactor: redactor)
         // Main's page is redacted with the banded read's alternates too, as the text path does.
-        if banded, let flip = Pipeline.guardFlip(main: mainShown, alternates: checked.alternates, banded: checked.lines,
-                                                 bandedRedacted: checkedReadings.plain.text, redaction: .redact(redactor)) {
-            report = flip.report
-            outputPaint += outputBoxes(mainShown, redacted: flip.text, redactor: redactor)
+        if banded {
+            let printed = Pipeline.printedPage(main: mainShown, alternates: checked.alternates, banded: checked.lines,
+                                               readings: checkedReadings, redaction: .redact(redactor))
+            report = printed.report
+            outputPaint += outputBoxes(printed.isMain ? mainShown : checked.lines, redacted: printed.text, redactor: redactor)
         }
         // Astra review of #328: the alternates the text output may have used, painted whole.
         outputPaint += alternateBoxes(checked.alternates, lines: checked.lines, paint: outputPaint,

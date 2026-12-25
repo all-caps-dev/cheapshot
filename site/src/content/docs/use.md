@@ -443,6 +443,35 @@ line (a box with no width or no height), it prints once: the repeat is dropped
 when a reading that stays has the same text, covers its box and is at least as
 confident. A copy shifted by a pixel or two stays, and redaction covers both.
 
+### Speed and memory
+
+On an image taller than 512 px, cheapshot starts a helper copy of itself, and
+the two read the bands side by side. A helper takes 105 to 310 MB while the read
+runs, more on a larger image. The setting has three values, and none of them
+changes the text or what is redacted:
+
+| Value | Helpers |
+|---|---|
+| `automatic` (default) | One. None on a Mac with under 8 GB of memory or three cores, or while macOS reports critical memory pressure. |
+| `low-memory` | None. |
+| `fastest` | One for every three bands, up to one per three cores, whatever the memory. Faster than `automatic` only on a very tall image. |
+
+Set it for one run:
+
+```bash
+CHEAPSHOT_SPEED=low-memory cheapshot shot.png
+```
+
+To set it for every run, the plugins' included, put this in
+`~/Library/Application Support/cheapshot/settings.json` (or in `$CHEAPSHOT_HOME`).
+The variable wins over the file:
+
+```json
+{"speed": "low-memory"}
+```
+
+Any other value prints one warning line on stderr and counts as `automatic`.
+
 ## PDF
 
 `--pages <N|N-M>` limits a PDF to one page or a range. The default is all

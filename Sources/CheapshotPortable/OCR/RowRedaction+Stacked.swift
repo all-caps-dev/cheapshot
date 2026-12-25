@@ -177,8 +177,10 @@ extension RowRedaction {
     /// Counts are the tokens the written boxes gained (`gained`), each name capped at the hits
     /// the joined reading added: one hit can print its token in two boxes, and a piece can hold
     /// a token `cut` moved over from a box that still shows it and was counted when written.
-    static func stack(_ lines: inout [String], boxes: [CGRect?], keyed: inout Keyed, names: Set<String>) -> RedactionReport {
-        stackPass(&lines, boxes: boxes, keyed: &keyed, names: names).report
+    /// `fences`: the nil slots that are ``` lines inside a page; any other nil slot ends a page.
+    static func stack(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int> = [], keyed: inout Keyed,
+                      names: Set<String>) -> RedactionReport {
+        stackPass(&lines, boxes: boxes, fences: fences, keyed: &keyed, names: names).report
     }
 
     /// The pass itself, for the text path and the painter alike: the readings run in order on
@@ -186,7 +188,9 @@ extension RowRedaction {
     /// be the cue's first number for a second (Astra review: the painter read every line from
     /// the same text and missed the second). `marked` is every slot a reading changed, written
     /// or not, and every slot of a reading that could not be cut back into pieces.
-    static func stackPass(_ lines: inout [String], boxes: [CGRect?], keyed: inout Keyed, names: Set<String>)
+    /// Last, each field name with no value on its line is read with the box beside or under it
+    /// (`fields`, RowRedaction+Labels.swift).
+    static func stackPass(_ lines: inout [String], boxes: [CGRect?], fences: Set<Int> = [], keyed: inout Keyed, names: Set<String>)
         -> (report: RedactionReport, marked: Set<Int>) {
         var report = RedactionReport()
         var marked = Set<Int>()
@@ -209,7 +213,9 @@ extension RowRedaction {
                 lines[slot] = new
             }
         }
-        return (report, marked)
+        let read = fields(&lines, boxes: boxes, fences: fences, keyed: &keyed, names: names)
+        add(read.report.counts, to: &report)
+        return (report, marked.union(read.marked))
     }
 
     /// The same pass for a painter (`rowHits`): the slots it marks. `settled[k]` is slot k's
@@ -217,8 +223,9 @@ extension RowRedaction {
     /// is what the text path's stacked pass starts from. The pass runs on a copy, each reading
     /// on what the ones before it wrote, as in the text path. A hit that cannot be cut back
     /// into pieces marks every slot of the reading (fail closed).
-    static func stackedHits(_ settled: [String], boxes: [CGRect?], keyed: inout Keyed, names: Set<String>) -> Set<Int> {
+    static func stackedHits(_ settled: [String], boxes: [CGRect?], fences: Set<Int> = [], keyed: inout Keyed,
+                            names: Set<String>) -> Set<Int> {
         var lines = settled
-        return stackPass(&lines, boxes: boxes, keyed: &keyed, names: names).marked
+        return stackPass(&lines, boxes: boxes, fences: fences, keyed: &keyed, names: names).marked
     }
 }
