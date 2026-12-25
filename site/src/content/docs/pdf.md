@@ -33,6 +33,16 @@ non-whitespace characters, when the check above rejects the layer, or when
 path as a screenshot. The lane is recorded per page, so a downstream tool can
 route scanned pages for review instead of trusting them like native text.
 
+## Several pages at once
+
+The pages of a PDF with four pages or more are read side by side, by cheapshot
+and one or two helper copies of itself. A helper gets a page's pixels and gives
+back the lines it read; the choice of lane and all redaction happen in cheapshot
+itself, on the whole document, so a secret that runs over a page break is found
+as before. A helper is used only after it has read a page exactly as cheapshot
+did, and a page it could not read is read again without it. The text is the same
+either way. [Speed and memory](/use/#speed-and-memory) has the setting.
+
 ## Page ranges
 
 `--pages <N|N-M>` limits the run to one page or a range. The default is every

@@ -4,6 +4,7 @@
 #if os(macOS)
 import XCTest
 import CoreGraphics
+import CoreText
 @testable import CheapshotCore
 
 final class VisionPoolTests: XCTestCase {
@@ -46,7 +47,9 @@ final class VisionPoolTests: XCTestCase {
     }
 
     func testRowsRebuildTheSamePixels() throws {
-        for space in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+        // The last is the colour space a PDF page is drawn in.
+        let device = try XCTUnwrap(CGColorSpaceCreateDeviceRGB().name)
+        for space in [CGColorSpace.sRGB, CGColorSpace.displayP3, device] {
             let image = try Self.image(300, 700, space: space)
             let p = try XCTUnwrap(VisionPool.Pixels(image))
             for (y, h) in [(0, 700), (0, 512), (188, 512), (699, 1)] {
@@ -160,6 +163,98 @@ final class VisionPoolTests: XCTestCase {
         XCTAssertEqual([2, 8, 12, 32].map { count(.fastest, 9640, cores: $0, gb: 8, pressure: 4) }, [1, 2, 4, 10], "by cores")
     }
 
+    /// The same for a PDF, by the pages left once one was read.
+    func testTheSettingPicksTheNumberOfHelpersForAPDF() {
+        func count(_ s: SpeedSetting, _ pages: Int, cores: Int = 12, gb: UInt64 = 24, pressure: Int32 = 1) -> Int {
+            s.helpers(on: .init(cores: cores, memory: gb << 30, pressure: pressure), pages: pages)
+        }
+        XCTAssertEqual([0, 2, 3, 4, 100].map { count(.automatic, $0) }, [0, 0, 1, 2, 2], "by pages")
+        XCTAssertEqual([4, 8, 16].map { count(.automatic, 15, gb: $0) }, [0, 1, 2], "by memory")
+        XCTAssertEqual([1, 2, 4].map { count(.automatic, 15, pressure: $0) }, [2, 2, 0], "by memory pressure")
+        XCTAssertEqual(count(.lowMemory, 100), 0)
+        XCTAssertEqual([2, 3, 4, 15, 100].map { count(.fastest, $0) }, [0, 1, 2, 3, 4])
+    }
+
+    /// Swift: page `n` as a stub reads it, one line that says which page it is.
+    private func stub(_ n: Int, _ text: String = "page") -> VisionPool.PageRead {
+        let lines = [RenderedLine(n: 1, text: "\(text) \(n)", bbox: .zero, confidence: 1, fenced: false)]
+        return .init(page: PDFPageResult(n: n, lane: .scan, lines: lines, width: 1, height: 1, ocrStatus: .ok), seen: lines)
+    }
+
+    /// A helper that misreads the page every reader is checked on, or gets it right only after a retry or
+    /// with text left unread, is given no page. One that fails, or reads a page badly, later loses
+    /// nothing: that page is read again here. The pages are the ones read alone, in order.
+    func testAPDFLosesNothingToABadHelper() throws {
+        for (bad, used) in [("misreads", false), ("proof thin", false), ("proof retried", false), ("fails", true), ("thin", true)] {
+            let pool = self.pool("/bin/cat", 2), lock = NSLock()
+            var helped = Set<Int>(), alone = Set<Int>()
+            let pages = try pool.pages(1...12) { n, helper in
+                usleep(helper == nil && n > 1 ? 50_000 : 5_000)         // so the helpers get pages
+                lock.lock()
+                if helper == nil { alone.insert(n) } else { helped.insert(n) }
+                lock.unlock()
+                guard helper != nil else { return self.stub(n) }
+                if bad == "misreads" { return self.stub(n, "pagc") }
+                var one = self.stub(n)
+                if bad == "proof thin" { one.page.thin = true }
+                if bad == "proof retried" { one.page.retried = true }
+                guard n > 1, used else { return one }
+                if bad == "fails" { throw OCR.Failure(message: "gone", outOfBudget: true) }
+                one = self.stub(n, "short")
+                one.page.thin = true
+                return one
+            }
+            XCTAssertEqual(pages.map { $0.lines.map(\.text) }, (1...12).map { ["page \($0)"] }, bad)
+            XCTAssertEqual(pages.map(\.n), Array(1...12), bad)
+            XCTAssertTrue(helped.contains(1), "\(bad): no helper was tried")
+            let later = helped.subtracting([1])
+            XCTAssertEqual(!later.isEmpty, used, "\(bad): \(later)")
+            XCTAssertTrue(later.isSubset(of: alone), "\(bad): \(later) not read again here")
+        }
+    }
+
+    /// A page this process can't read fails the PDF with that page's own error, asked for once.
+    func testAPDFFailsAsItDoesReadAlone() throws {
+        var asked = 0
+        XCTAssertThrowsError(try pool("/bin/cat", 2).pages(1...12) { n, helper in
+            if n == 5, helper == nil { asked += 1 }
+            if n == 5 { throw OCR.Failure(message: "page 5") }
+            return self.stub(n)
+        }) { XCTAssertEqual(($0 as? OCR.Failure)?.message, "page 5") }
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// Two pages can't be read, and a helper meets the later one first: the PDF fails with the earlier
+    /// page's error, and stops there instead of reading on to the end.
+    func testAPDFWithTwoBadPagesNamesTheFirstAndStops() throws {
+        let lock = NSLock()
+        var asked = Set<Int>()
+        XCTAssertThrowsError(try pool("/bin/cat", 2).pages(1...40) { n, helper in
+            lock.lock(); asked.insert(n); lock.unlock()
+            if n == 9 { throw OCR.Failure(message: "page 9") }
+            if n == 5 { usleep(100_000); throw OCR.Failure(message: "page 5") }
+            usleep(helper == nil && n > 1 ? 200_000 : 10_000)       // so the helpers get the bad pages
+            return self.stub(n)
+        }) { XCTAssertEqual(($0 as? OCR.Failure)?.message, "page 5") }
+        XCTAssertTrue(asked.contains(9))
+        XCTAssertLessThan(asked.max() ?? 0, 40, "read on after a page failed")
+    }
+
+    /// The fast check of what was read stays in this process, also for a page a helper reads.
+    func testTheFastCheckNeverGoesToAHelper() throws {
+        let image = try Self.image(300, 200), budget = ReadBudget(total: 60), lock = NSLock()
+        var sent: [ReadAhead.Job] = []
+        budget.remote = { job, _ in
+            lock.lock(); sent.append(job); lock.unlock()
+            return [OCRLine(text: "from the helper", bbox: CGRect(x: 10, y: 10, width: 200, height: 20), confidence: 1)]
+        }
+        let read = try OCR.recognizeLayoutChecked(image: image, minConfidence: 0.3, banded: false, budget: budget)
+        XCTAssertEqual(read.lines.map(\.text), ["from the helper"])
+        XCTAssertTrue(read.probed)
+        XCTAssertFalse(sent.isEmpty)
+        XCTAssertTrue(sent.allSatisfy { !$0.fast }, "a helper judged its own reading")
+    }
+
     /// The setting is read from the environment, then settings.json, and a bad one is `automatic`.
     func testWhereTheSettingComesFrom() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("cheapshot-speed-\(UUID().uuidString)")
@@ -267,9 +362,8 @@ final class VisionPoolTests: XCTestCase {
         XCTAssertNil(VisionPool.length(Data([0, 0, 1])))
     }
 
-    /// The whole read, through the built binary's helpers and without them: the same text, lines and
-    /// redactions for every value of the setting.
-    func testAPooledReadIsTheSerialRead() throws {
+    /// The built binary, ready to be started as a helper.
+    private func helperBinary() throws -> String {
         let built = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("cheapshot")
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: built.path), "no cheapshot binary beside the test bundle")
         // macOS keeps compiled Vision models per program name (~/Library/Caches/<name>), and two different
@@ -280,11 +374,61 @@ final class VisionPoolTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let copy = folder.appendingPathComponent("cheapshot-pool-test")
         try FileManager.default.copyItem(at: built, to: copy)
-        let binary = copy.path
         // Under a new name macOS prepares its models again, and a helper is given up after 3 seconds.
         let warm = try Process.run(copy, arguments: ["warm"])
         warm.waitUntilExit()
         XCTAssertEqual(warm.terminationStatus, 0, "cheapshot warm")
+        return copy.path
+    }
+
+    /// A whole PDF, through the built binary's helpers and without them: the same document and redactions,
+    /// a private key that runs over each page break included.
+    func testAPooledPDFReadIsTheSerialRead() throws {
+        let binary = try helperBinary()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cheapshot-pool-\(UUID().uuidString).pdf")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        let key = ["MIIEvQIB", "ADANBgkq", "hkiG9w0B", "AQEFAASC", "BKcwggSj", "AgEAAoIB"].joined()
+        for n in 1...8 {
+            var lines = n > 1 ? [key + "\(n)", "-----END PRIVATE " + "KEY-----"] : []
+            lines += (1...12).map { "Line \($0) of page \(n) tells how the office kept its records" }
+            lines += ["Password: Hq7rtv\(n)92!xk"]
+            if n < 8 { lines += ["-----BEGIN PRIVATE " + "KEY-----", key + "0\(n)"] }
+            ctx.beginPDFPage(nil)
+            for (i, line) in lines.enumerated() {
+                let font = CTFontCreateWithName("Menlo" as CFString, 11, nil)
+                ctx.textPosition = CGPoint(x: 54, y: 720 - 20 * CGFloat(i))
+                CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(
+                    string: line, attributes: [kCTFontAttributeName as NSAttributedString.Key: font])), ctx)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        let shared = VisionPool.shared
+        defer { VisionPool.shared = shared }
+        for ocr in [false, true] {                          // the text layer, then every page as a scan
+            func read(_ pool: VisionPool?) throws -> Pipeline.PDFRead {
+                VisionPool.shared = pool
+                return try Pipeline.readPDF(url: url, pages: nil, minConfidence: 0.3, forceOCR: ocr, redaction: .redact(Redactor()))
+            }
+            let serial = try read(nil)
+            XCTAssertFalse(serial.text.contains("MIIEvQ"), "the key is hidden on both sides of a page break")
+            for (path, helped) in [(binary, true), ("/usr/bin/false", false)] {
+                let pool = self.pool(path, 3), got = try read(pool)
+                XCTAssertEqual(got.text, serial.text)
+                XCTAssertEqual(got.report, serial.report)
+                XCTAssertEqual(got.document.pages.map(\.lines), serial.document.pages.map(\.lines))
+                XCTAssertEqual(got.document.pages.map(\.lane), serial.document.pages.map(\.lane))
+                XCTAssertEqual(pool.helperAnswers > 0, helped, "\(path): \(pool.helperAnswers) pages")
+            }
+        }
+    }
+
+    /// The whole read, through the built binary's helpers and without them: the same text, lines and
+    /// redactions for every value of the setting.
+    func testAPooledReadIsTheSerialRead() throws {
+        let binary = try helperBinary()
         let shared = VisionPool.shared
         defer { VisionPool.shared = shared }
         func read(_ image: CGImage, _ pool: VisionPool?) throws -> Pipeline.ImageRead {

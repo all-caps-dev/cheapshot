@@ -184,6 +184,7 @@ public enum OCR {
             if let failure = ahead.failure(job) { throw failure }
             if let lines = ahead.lines(job) { return lines }
         }
+        if !job.fast, budget.remaining > 0, let remote = budget.remote { return try remote(job, image) }
         return try perform(request(job), on: image, minConfidence: job.minConfidence, roi: job.roi, budget: budget)
     }
 

@@ -446,15 +446,16 @@ confident. A copy shifted by a pixel or two stays, and redaction covers both.
 ### Speed and memory
 
 On an image taller than 512 px, cheapshot starts a helper copy of itself, and
-the two read the bands side by side. A helper takes 105 to 310 MB while the read
+the two read the bands side by side. The pages of a PDF with four pages or more
+are shared out the same way. A helper takes 105 to 310 MB while the read
 runs, more on a larger image. The setting has three values, and none of them
 changes the text or what is redacted:
 
 | Value | Helpers |
 |---|---|
-| `automatic` (default) | One. None on a Mac with under 8 GB of memory or three cores, or while macOS reports critical memory pressure. |
+| `automatic` (default) | One. For a PDF of five pages or more two, on a Mac with 16 GB of memory and eight cores or more. None on a Mac with under 8 GB of memory or three cores, or while macOS reports critical memory pressure. |
 | `low-memory` | None. |
-| `fastest` | One for every three bands, up to one per three cores, whatever the memory. Faster than `automatic` only on a very tall image. |
+| `fastest` | One for every three bands, up to one per three cores, whatever the memory. For a PDF, two, or one for every four pages of a long one, with the same limit. Faster than `automatic` only on a very tall image or a long PDF. |
 
 Set it for one run:
 

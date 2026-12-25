@@ -73,5 +73,24 @@ public enum SpeedSetting: String, CaseIterable, Sendable {
         case .automatic: return mac.cores >= 3 && mac.memory >> 33 >= 1 && mac.pressure <= 2 ? 1 : 0
         }
     }
+
+    /// The most helpers beside this process for a PDF with this many pages still to read, once one page
+    /// was read here. Measured on an M4 Pro with 24 GB (2026-12-25, scanned Letter pages), each helper
+    /// adding about 150 MB: with four pages in all one helper was fastest (1.35 s, 1.6 s without), from
+    /// five on two were (16 pages: 3.4 s, 5.6 s without), and more than two only pay off on a long PDF
+    /// (16 pages: 3.1 s with three).
+    ///
+    /// `automatic` keeps the limits it has for images, and takes the second helper only on a Mac with
+    /// 16 GB and 8 cores or more. Up to three pages are read here alone, whatever the setting.
+    func helpers(on mac: Machine, pages: Int) -> Int {
+        guard pages >= 3 else { return 0 }
+        switch self {
+        case .lowMemory: return 0
+        case .fastest: return pages < 4 ? 1 : max(1, min(mac.cores / 3, max(2, pages / 4)))
+        case .automatic:
+            guard mac.cores >= 3, mac.memory >> 33 >= 1, mac.pressure <= 2 else { return 0 }
+            return pages >= 4 && mac.cores >= 8 && mac.memory >> 34 >= 1 ? 2 : 1
+        }
+    }
 }
 #endif
