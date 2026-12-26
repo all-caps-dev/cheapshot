@@ -77,8 +77,44 @@ public enum PDFSource {
     /// `forceOCR` sends every page to the scan lane, text layer or not.
     public static func pages(of url: URL, range: ClosedRange<Int>?, minConfidence: Float,
                              forceOCR: Bool = false) throws -> PDFDocumentResult {
-        try pages(of: url, range: range, minConfidence: minConfidence, forceOCR: forceOCR, ocr: checkedOCR)
+        #if os(macOS)
+        if let pool = VisionPool.shared {
+            return try pages(of: url, range: range, minConfidence: minConfidence, forceOCR: forceOCR, pool: pool)
+        }
+        #endif
+        return try pages(of: url, range: range, minConfidence: minConfidence, forceOCR: forceOCR, ocr: checkedOCR)
     }
+
+    #if os(macOS)
+    /// The same read with helper processes (`VisionPool.pages`). The document stays in this process, and so
+    /// do the text layer, the choice of lane and all redaction: a helper gets a page's pixels and gives
+    /// lines back.
+    static func pages(of url: URL, range: ClosedRange<Int>?, minConfidence: Float, forceOCR: Bool,
+                      pool: VisionPool) throws -> PDFDocumentResult {
+        let (doc, r) = try openChecked(url, range: range)
+        // PDFKit is used by one lane at a time. A lane lets go only while Vision reads its page.
+        let kit = NSLock()
+        let pages = try pool.pages(r) { n, helper in
+            kit.lock(); defer { kit.unlock() }
+            return try autoreleasepool {                    // emptied before the lock is let go
+                guard let page = doc.page(at: n - 1) else {
+                    throw Failure(message: "cannot read page \(n) of \(url.lastPathComponent)")
+                }
+                var seen: [RenderedLine] = []
+                let result = try process(page, n: n, minConfidence: minConfidence, forceOCR: forceOCR) { image, floor in
+                    kit.unlock(); defer { kit.lock() }
+                    let budget = ReadBudget()
+                    if let helper { budget.remote = try helper.reader(of: image, budget: budget) }
+                    let read = try OCR.recognizeLayoutChecked(image: image, minConfidence: floor, banded: false, budget: budget)
+                    seen = read.lines
+                    return read
+                }
+                return VisionPool.PageRead(page: result, seen: seen)
+            }
+        }
+        return PDFDocumentResult(path: url.path, sha256: try sha256(of: url), pageCount: doc.pageCount, pages: pages)
+    }
+    #endif
 
     /// The checked read every page gets: unbanded, as the scan lane has always read, with the
     /// cold-start retry and thin check that image reads have (CHE-41).

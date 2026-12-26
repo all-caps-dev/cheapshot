@@ -3,6 +3,7 @@
 // Inside one process Vision runs accurate requests one at a time, whatever thread they come from.
 // Separate processes do not wait for each other, so a tall screenshot's bands are read by a few
 // copies of this same binary (`cheapshot vision-helper`, hidden) while this process reads its share.
+// The pages of a PDF are shared out the same way (`pages`).
 //
 // Only the CLI's `main` makes a pool. A library user, an app and the tests have none unless they
 // ask for one, and then every request runs in-process as before.
@@ -60,11 +61,12 @@ public final class VisionPool: @unchecked Sendable {
         return h
     }
 
-    private func give(_ h: Helper, ok: Bool, answers: Int) {
+    /// `stopped`: the helper was ended because the work ran out, which is no failure of the pool.
+    private func give(_ h: Helper, ok: Bool, answers: Int, stopped: Bool = false) {
         if !ok { h.kill() }
         lock.lock(); defer { lock.unlock() }
         served += answers
-        if ok { idle.append(h) } else { failed = true }
+        if ok { idle.append(h) } else if !stopped { failed = true }
     }
 
     /// Runs each job once: this process takes the first and works on through `own`, and up to
@@ -129,6 +131,86 @@ public final class VisionPool: @unchecked Sendable {
         }
     }
 
+    /// One page of a PDF as it was read, and the lines Vision gave for it: on a page that keeps its text
+    /// layer the page's own lines are the layer's and say nothing about Vision.
+    struct PageRead {
+        var page: PDFPageResult, seen: [RenderedLine]
+        /// Read in full at the first try. Any other page a helper read is read again in this process.
+        var clean: Bool { !seen.isEmpty && !page.retried && !page.thin }
+    }
+
+    /// Reads the pages of a PDF side by side and gives them in order, or throws what reading them one by
+    /// one would throw first. `read` reads one page: in this process (nil), or with a helper making its
+    /// accurate requests. Everything else about a page happens in this process either way.
+    ///
+    /// This process reads alone until a page came back warm and in full. Each helper then reads that page
+    /// too, and is used only when it read it in full as well and every line is exactly the same. A page a helper did not read in full
+    /// is read again here, so a helper that fails costs time and never text.
+    func pages(_ numbers: ClosedRange<Int>, read: @escaping (Int, Helper?) throws -> PageRead) throws -> [PDFPageResult] {
+        let state = NSLock()
+        var next = numbers.lowerBound                       // this and the rest are guarded by `state`
+        var done: [Int: PDFPageResult] = [:], errors: [Int: Error] = [:]
+        var proving: [Helper] = [], over = false
+        func locked<T>(_ body: () -> T) -> T { state.lock(); defer { state.unlock() }; return body() }
+        func pull() -> Int? {
+            locked {
+                guard errors.isEmpty, next <= numbers.upperBound else { return nil }
+                defer { next += 1 }
+                return next
+            }
+        }
+        @discardableResult func alone(_ n: Int) -> PageRead? {
+            do { let one = try read(n, nil); locked { done[n] = one.page }; return one } catch { locked { errors[n] = error }; return nil }
+        }
+        var proof: PageRead? = nil
+        while proof == nil, let n = pull() {
+            let t0 = ProcessInfo.processInfo.systemUptime
+            let one = try read(n, nil)
+            done[n] = one.page
+            if one.clean, ProcessInfo.processInfo.systemUptime - t0 < OCR.coldSeconds { proof = one }
+        }
+        let helpers = setting.helpers(on: machine(), pages: numbers.upperBound - next + 1)
+        let lanes = DispatchGroup()
+        if let proof, helpers > 0 {
+            for _ in 0..<helpers {
+                let t = Thread { [self] in
+                    defer { lanes.leave() }
+                    guard let h = take() else { return }
+                    var ok = false, answers = 0, stopped = true
+                    if locked({ if !over { proving.append(h) }; return !over }) {
+                        let one = try? read(proof.page.n, h), same = one.map { $0.clean && $0.seen == proof.seen } ?? false
+                        ok = locked { proving.removeAll { $0 === h }; stopped = over; return same && !over }
+                    }
+                    while ok, let n = pull() {
+                        do {
+                            let one = try read(n, h)
+                            if one.clean { locked { done[n] = one.page }; answers += 1; continue }
+                            // Read again here. A page that is no better here, a blank one say, tells nothing
+                            // about the helper; one that is means the helper has gone bad.
+                            ok = alone(n).map { !$0.clean } ?? false
+                        } catch {
+                            // No answer, or a page that can't be read. Read here at once, it is saved, or its own
+                            // error is known and no lane starts another page.
+                            alone(n); ok = false
+                        }
+                    }
+                    give(h, ok: ok, answers: answers, stopped: stopped)
+                }
+                t.name = "cheapshot.pages"; t.qualityOfService = .userInitiated
+                lanes.enter(); t.start()
+            }
+        }
+        while let n = pull() { alone(n) }
+        // A helper that has not proved itself by now has nothing left to read.
+        locked { over = true; proving.forEach { $0.kill() } }
+        lanes.wait()
+        return try numbers.map { n in
+            if let page = done[n] { return page }
+            if let error = errors[n] { throw error }
+            return try read(n, nil).page
+        }
+    }
+
     /// The same lines, in the same places to half a pixel.
     static func same(_ a: [OCRLine], _ b: [OCRLine]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { x, y in
@@ -152,7 +234,8 @@ public final class VisionPool: @unchecked Sendable {
 
         init?(_ image: CGImage) {
             guard !image.isMask, image.decode == nil,
-                  let space = image.colorSpace, let plist = space.copyPropertyList(),
+                  let space = image.colorSpace,
+                  let plist = CFEqual(space, CGColorSpaceCreateDeviceRGB()) ? Self.deviceRGB as CFString : space.copyPropertyList(),
                   let packed = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0),
                   let back = Self.space(packed), CFEqual(back, space),
                   let data = image.dataProvider?.data as Data?, data.count == image.bytesPerRow * image.height else { return nil }
@@ -162,8 +245,13 @@ public final class VisionPool: @unchecked Sendable {
                             interpolate: image.shouldInterpolate, intent: image.renderingIntent.rawValue, space: packed)
         }
 
+        /// The device's own RGB, which a PDF page is drawn in, goes by this name: its property list
+        /// would come back as sRGB, another colour space.
+        private static let deviceRGB = "DeviceRGB"
+
         static func space(_ packed: Data) -> CGColorSpace? {
             guard let plist = try? PropertyListSerialization.propertyList(from: packed, format: nil) else { return nil }
+            if plist as? String == deviceRGB { return CGColorSpaceCreateDeviceRGB() }
             return CGColorSpace(propertyListPlist: plist as CFPropertyList)
         }
 
@@ -286,6 +374,21 @@ public final class VisionPool: @unchecked Sendable {
                   answer.version == cheapshotVersion, answer.job == job,
                   ProcessInfo.processInfo.systemUptime < end else { return nil }
             return answer.lines.map(\.line)
+        }
+
+        /// Makes one image's accurate requests here instead of in the parent (`ReadBudget.remote`). No
+        /// answer ends the read of that image: `outOfBudget` is the failure no part of a read swallows.
+        func reader(of image: CGImage, budget: ReadBudget) throws -> (ReadAhead.Job, CGImage) throws -> [OCRLine] {
+            let gone = OCR.Failure(message: "vision: a helper gave no answer", outOfBudget: true)
+            guard let pixels = Pixels(image) else { throw gone }
+            let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            return { [unowned budget] job, part in
+                // An unbanded read asks about the whole image only, with or without a region of it.
+                let whole = ReadAhead.Job(full, fast: job.fast, correction: job.correction, minConfidence: job.minConfidence, roi: job.roi)
+                let end = ProcessInfo.processInfo.systemUptime + min(VisionPool.patience, budget.remaining)
+                guard part === image, let lines = self.read(whole, pixels, until: end) else { throw gone }
+                return lines
+            }
         }
 
         /// Safe until `deinit`: the pid is not collected, so it cannot belong to another process.
