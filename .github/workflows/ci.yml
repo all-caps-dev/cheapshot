@@ -383,6 +383,16 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: scripts/ci-test-gate.sh
 
+  # The release job's own machine and command (release.yml), so a build that only fails on GitHub's
+  # Mac shows on the pull request, not after the tag. Pull requests only, never on main.
+  release-build-hosted:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make build check
+
   checks:
     # Two slow suites wait for this job to finish, even on failure.
     timeout-minutes: 15
