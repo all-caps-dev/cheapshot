@@ -51,11 +51,15 @@ final class AllowFailurePathTests: XCTestCase {
     /// Row 28: a pdf path holding a tab is refused by writeAllowEntry before any line is
     /// appended: exit 1, and no allow file in the grants folder (CHE-798).
     func testTabInPdfPathExitsOneAndWritesNoAllowFile() async throws {
-        let r = await run(["allow", "a\tb.pdf"], env: ["TMPDIR": tmp.path])
+        let url = tmp.appendingPathComponent("a\tb.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: url)
+        let r = await run(["allow", url.path], env: ["TMPDIR": tmp.path])
         XCTAssertEqual(r.code, 1)
         XCTAssertTrue(r.err.contains("refusing to allow"), "stderr was: \(r.err)")
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("grants/allow").path),
                        "a refused path must not create the allow file")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tmp.appendingPathComponent("grants/allowed").path), [],
+                       "a refused path must not leave its copy")
     }
 
     /// The decode failure before any copy is made (no row of its own; StripMetadataTests'

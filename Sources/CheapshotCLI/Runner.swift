@@ -389,8 +389,8 @@ public enum CLI {
 
     // MARK: - allow
 
-    /// Appends "<expiry>\t<path>" to the allow file, <home>/grants/allow. The Claude Code hook
-    /// consumes the entry on the next Read of that path and lets the pixels through once. Five
+    /// Adds an entry for a copy of the file to the allow file, <home>/grants/allow. The Claude Code
+    /// hook consumes the entry on the next Read of that path and shows the copy once. Five
     /// minutes is long enough for "run allow, then Read again" and short enough that a forgotten
     /// entry does nothing.
     static let allowSeconds = 300
@@ -501,8 +501,8 @@ public enum CLI {
             && Date().timeIntervalSince1970 - TimeInterval(st.st_mtimespec.tv_sec) > allowLockStale
     }
 
-    /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else (a PDF)
-    /// is allowed as the file itself, as before. CHE-464: the same names the Read hook gates
+    /// Image types `allow` re-encodes into a metadata-free copy (NOV-117). Anything else must be a
+    /// PDF, which is copied as it is. CHE-464: the same names the Read hook gates
     /// (`cheapshot-read.sh`), every one an image type ImageIO decodes, so an allowed AVIF, JPEG
     /// 2000 or camera raw gets the stripped copy too instead of a plain entry the hook refuses.
     static let strippedExtensions: Set<String> = [
@@ -523,44 +523,54 @@ public enum CLI {
             io.err("cheapshot: allow must be run by a person in a terminal (needs a foreground terminal on stdin and stdout)\n")
             return 2
         }
-        guard strippedExtensions.contains((path as NSString).pathExtension.lowercased()) else {
-            guard let absolute = writeAllowEntry(path, io) else { return 1 }
-            io.out("cheapshot: allowed \(absolute) for 5 minutes\n")
-            return 0
-        }
+        // The entry carries the hash of a private copy made now, and the hook shows a checked copy of
+        // that copy, so the agent gets the file the person approved whatever is at the path by then.
+        let isImage = strippedExtensions.contains((path as NSString).pathExtension.lowercased())
         // NOV-117: an image the person approves still must not carry its GPS position, camera
         // make and model or capture time to the model. Write the pixels (upright, re-encoded as
         // PNG, no metadata) to a scratch copy and allow the original path with that copy and its
         // SHA-256. The hook then points the Read at a fresh copy of the copy (`updatedInput`),
         // so the agent asks for the original and gets the stripped pixels. If the copy cannot be
         // made, nothing is allowed: never fall back to the raw file.
-        let stripped: (data: Data, width: Int, height: Int, frames: Int)
-        do { stripped = try Masker.strippedPNG(path: absolutePath(path)) }
-        catch { io.err("cheapshot: allow: \(error); nothing was allowed\n"); return 1 }
+        let copied: Data, shown: String
+        do {
+            if isImage {
+                let s = try Masker.strippedPNG(path: absolutePath(path))
+                let frames = s.frames > 1 ? ", first frame of \(s.frames) only" : ""
+                copied = s.data
+                shown = "a copy, pixels re-encoded as an 8-bit sRGB PNG (\(s.width)x\(s.height), upright\(frames), no location, camera or date metadata)"
+            } else {
+                copied = try Redact.pdfBytes(path: absolutePath(path))
+                shown = "a copy of the whole PDF as it is now, its metadata included"
+            }
+        } catch {
+            var hint = ""
+            if case Redact.PDFFailure.notPDF = error { hint = ". Give an image by a name that ends in its type, such as .png" }
+            io.err("cheapshot: allow: \(error); nothing was allowed\(hint)\n"); return 1
+        }
         // PR #327 Astra review: the copy goes in <home>/grants/allowed, beside the allow file every
         // $TMPDIR shares (CHE-798), never under $TMPDIR: a Read hook running with another $TMPDIR
         // spends or expires the entry and must find the copy inside the one root it deletes from.
         // The grants folder is checked first (the same check and message as the entry write).
         guard let grants = checkedGrantsFolder(io) else { return 1 }
         let dir = allowedCopyFolder(in: grants)
-        let dest = dir.appendingPathComponent(copyName(for: path, tag: "allowed"))
-        // The copy is the person's unredacted pixels: a private folder, a 0600 file, and stale
+        let dest = dir.appendingPathComponent(copyName(for: path, tag: "allowed", ext: isImage ? "png" : "pdf"))
+        // The copy is the person's unredacted file: a private folder, a 0600 file, and stale
         // copies from earlier allows (used, or never used and expired) are swept first. The
         // hook also deletes a copy once it uses its entry or finds it expired; the copy of an entry
-        // dropped for a missing seal stays until this sweep in a later image allow.
+        // dropped for a missing seal stays until this sweep in a later allow.
         if let why = ensurePrivateDir(dir) { io.err("cheapshot: allow: \(why); nothing was allowed\n"); return 1 }
         sweepStale(in: dir, olderThan: TimeInterval(allowSeconds + 60))
-        if let why = writePrivateFile(stripped.data, to: dest) {
+        if let why = writePrivateFile(copied, to: dest) {
             io.err("cheapshot: allow: cannot write \(dest.path): \(why); nothing was allowed\n"); return 1
         }
-        let digest = SHA256.hash(data: stripped.data).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: copied).map { String(format: "%02x", $0) }.joined()
         guard let absolute = writeAllowEntry(path, io, sha256: digest, copy: dest.path) else {
             try? FileManager.default.removeItem(at: dest)
             return 1
         }
         io.out("cheapshot: allowed \(absolute) for 5 minutes\n")
-        let frames = stripped.frames > 1 ? ", first frame of \(stripped.frames) only" : ""
-        io.out("cheapshot: the agent sees a copy, pixels re-encoded as an 8-bit sRGB PNG (\(stripped.width)x\(stripped.height), upright\(frames), no location, camera or date metadata): \(dest.path)\n")
+        io.out("cheapshot: the agent sees \(shown): \(dest.path)\n")
         return 0
     }
 
@@ -676,8 +686,8 @@ public enum CLI {
     /// `sha256`, when given (mask), is written as a third field: the hook then honours the entry
     /// only while the file is not a symlink and still hashes to it, so swapping the masked copy
     /// for another file after `mask` does not unlock raw pixels (PR #18 review).
-    /// `copy`, when given (allow of an image, NOV-117), is a fourth field: the stripped copy the
-    /// hook shows in place of `path`; `sha256` is then the copy's hash, not the original's.
+    /// `copy`, when given (allow, NOV-117), is a fourth field: the copy the hook shows in place of
+    /// `path`; `sha256` is then the copy's hash, not the original's.
     /// `lockWait` is how long to wait for the allow-file lock (`allowLockWait`); tests pass less.
     /// `lockPath` replaces the lock's path (`allowLockPath`), only so a test can make its mkdir fail.
     /// `writeBytes` is the write(2) the new file goes through; tests pass one that writes short.
@@ -838,20 +848,20 @@ public enum CLI {
         return URL(fileURLWithPath: tmp).appendingPathComponent(folder).appendingPathComponent(copyName(for: path, tag: tag))
     }
 
-    /// The folder `allow` writes an image's stripped copy to: <grants folder>/allowed. The Read
+    /// The folder `allow` writes its copy to: <grants folder>/allowed. The Read
     /// hook deletes a spent or expired entry's copy only when it is a regular file directly in
     /// this folder, whatever $TMPDIR the hook runs with (PR #327 Astra review).
     static func allowedCopyFolder(in grants: URL) -> URL { grants.appendingPathComponent("allowed") }
 
-    /// <name>-<tag>-<time>-<rand>.png for a copy of `path`.
-    static func copyName(for path: String, tag: String) -> String {
+    /// <name>-<tag>-<time>-<rand>.<ext> for a copy of `path`.
+    static func copyName(for path: String, tag: String, ext: String = "png") -> String {
         // Keep the name readable but shell-friendly: macOS screenshot names carry spaces and U+202F.
         let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let safe = String(stem.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) ? Character($0) : "_" }.prefix(60))
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let rand = String(UInt32.random(in: 0...UInt32.max), radix: 16)
-        return "\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).png"
+        return "\(safe)-\(tag)-\(f.string(from: Date()))-\(rand).\(ext)"
     }
 
     /// Why a masked copy could not be made: the message `mask` prints after "cheapshot: ".

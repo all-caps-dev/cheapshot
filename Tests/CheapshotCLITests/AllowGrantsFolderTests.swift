@@ -60,7 +60,14 @@ final class AllowGrantsFolderTests: XCTestCase {
         return url
     }
 
-    /// The files in <home>/grants/allowed, the stripped copies an image allow writes (PR #327).
+    /// A file with a PDF header, which is all `allow` asks of a PDF.
+    func makePDF(named name: String) throws -> String {
+        let url = tmp.appendingPathComponent(name)
+        try Data("%PDF-1.4\n\(name)\n".utf8).write(to: url)
+        return url.path
+    }
+
+    /// The files in <home>/grants/allowed, the copies an allow writes (PR #327).
     private func copies() -> [String] {
         (try? fm.contentsOfDirectory(atPath: grants.appendingPathComponent("allowed").path)) ?? []
     }
@@ -92,53 +99,65 @@ final class AllowGrantsFolderTests: XCTestCase {
     }
 
     /// A real `cheapshot allow` still works through the real hook: an image once, by its stripped
-    /// copy, then a PDF once, by its path, with the hook's own rewrite of the file in between.
+    /// copy, then a PDF once, as it was when it was allowed, with the hook's own rewrite of the file
+    /// in between.
     func testTheReadHookUsesARealAllowOnce() async throws {
         let png = try makePNG(named: "shot.png").path
         let image = await run(["allow", png])
         XCTAssertEqual(image.code, 0, image.err)
-        let pdf = await run(["allow", "/a/shot.pdf"])
+        let doc = try makePDF(named: "shot.pdf")
+        let approved = try Data(contentsOf: URL(fileURLWithPath: doc))
+        let pdf = await run(["allow", doc])
         XCTAssertEqual(pdf.code, 0, pdf.err)
         let first = try XCTUnwrap(readHook(png))
         XCTAssertEqual(first["permissionDecision"] as? String, "allow", "\(first)")
-        XCTAssertNil(try readHook("/a/shot.pdf"), "the other entry survives the hook's rewrite")
+        try Data("%PDF-1.4\nreplaced after the allow\n".utf8).write(to: URL(fileURLWithPath: doc))
+        let second = try XCTUnwrap(readHook(doc), "the other entry survives the hook's rewrite")
+        XCTAssertEqual(second["permissionDecision"] as? String, "allow", "\(second)")
+        let shown = try XCTUnwrap((second["updatedInput"] as? [String: Any])?["file_path"] as? String)
+        XCTAssertTrue(shown.hasSuffix(".pdf"), shown)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: shown)), approved)
+        XCTAssertEqual(copies(), [], "the hook deletes each copy with its entry")
         XCTAssertEqual(try XCTUnwrap(readHook(png))["permissionDecision"] as? String, "deny")
-        XCTAssertEqual(try XCTUnwrap(readHook("/a/shot.pdf"))["permissionDecision"] as? String, "deny")
+        XCTAssertEqual(try XCTUnwrap(readHook(doc))["permissionDecision"] as? String, "deny")
     }
 
     /// Records with no seal are left out of the file the next allow writes.
     func testUnsealedRecordsAreNotCarriedForward() async throws {
-        _ = await run(["allow", "/a/one.pdf"])
+        _ = await run(["allow", try makePDF(named: "one.pdf")])
         let kept = try String(contentsOfFile: allowPath, encoding: .utf8)
         try (kept + "4102444800\t/a/unsealed.pdf\n").write(toFile: allowPath, atomically: true, encoding: .utf8)
-        let r = await run(["allow", "/a/two.pdf"])
+        let two = try makePDF(named: "two.pdf")
+        let r = await run(["allow", two])
         XCTAssertEqual(r.code, 0, r.err)
         let after = try String(contentsOfFile: allowPath, encoding: .utf8)
         XCTAssertEqual(after.split(separator: "\n").count, 1, after)
-        XCTAssertTrue(after.hasSuffix("\t/a/two.pdf\n"), after)
+        XCTAssertTrue(after.contains("\t\(two)\t"), after)
         XCTAssertTrue(r.err.contains("2 earlier approvals were dropped"), r.err)
-        let next = await run(["allow", "/a/three.pdf"])
+        let next = await run(["allow", try makePDF(named: "three.pdf")])
         XCTAssertFalse(next.err.contains("dropped"), next.err)
         // A "._" file beside it is the disk's doing, not an old plugin's.
         try Data().write(to: grants.appendingPathComponent("._allow"))
-        let disk = await run(["allow", "/a/four.pdf"])
+        let disk = await run(["allow", try makePDF(named: "four.pdf")])
         XCTAssertTrue(disk.err.contains("Mac-formatted disk") && !disk.err.contains("update the plugin"), disk.err)
     }
 
     // MARK: the normal path
 
     func testAllowCreatesThePrivateGrantsFolderAndWritesOnlyThere() async throws {
-        let r = await run(["allow", "/a/shot.pdf"])
+        let shot = try makePDF(named: "shot.pdf")
+        let r = await run(["allow", shot])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(try mode(grants.path), 0o700)
         XCTAssertEqual(try mode(allowPath), 0o600)
-        XCTAssertTrue(try String(contentsOfFile: allowPath, encoding: .utf8).hasSuffix("\t/a/shot.pdf\n"))
+        XCTAssertTrue(try String(contentsOfFile: allowPath, encoding: .utf8).contains("\t\(shot)\t"))
         XCTAssertFalse(fm.fileExists(atPath: oldAllowPath), "nothing may land in $TMPDIR/cheapshot-allow")
     }
 
     func testAnOldTmpdirAllowFileIsLeftAloneAndNotAppendedTo() async throws {
         try "4102444800\t/forged.pdf\n".write(toFile: oldAllowPath, atomically: true, encoding: .utf8)
-        let r = await run(["allow", "/a/shot.pdf"])
+        let shot = try makePDF(named: "shot.pdf")
+        let r = await run(["allow", shot])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(try String(contentsOfFile: oldAllowPath, encoding: .utf8), "4102444800\t/forged.pdf\n")
         XCTAssertFalse(try String(contentsOfFile: allowPath, encoding: .utf8).contains("/forged.pdf"))
@@ -159,14 +178,16 @@ final class AllowGrantsFolderTests: XCTestCase {
         try fm.createDirectory(at: real, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         try fm.createDirectory(at: home, withIntermediateDirectories: false)
         try fm.createSymbolicLink(at: grants, withDestinationURL: real)
-        let r = await run(["allow", "/a/shot.pdf"])
+        let shot = try makePDF(named: "shot.pdf")
+        let r = await run(["allow", shot])
         assertRefused(r, contains: "is not a plain directory")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: real.path), [], "nothing may be written through the link")
     }
 
     func testLooseGrantsFolderIsRefusedNotRepairedAndTheMessageGivesTheFix() async throws {
         try fm.createDirectory(at: grants, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let r = await run(["allow", "/a/shot.pdf"])
+        let shot = try makePDF(named: "shot.pdf")
+        let r = await run(["allow", shot])
         assertRefused(r, contains: "has mode 755, not 700; to fix it, run: chmod 700 '\(grants.path)'")
         XCTAssertEqual(try mode(grants.path), 0o755, "a loose folder is refused, never repaired")
         XCTAssertFalse(fm.fileExists(atPath: allowPath))
@@ -175,7 +196,8 @@ final class AllowGrantsFolderTests: XCTestCase {
     func testGrantsPathThatIsAFileIsRefused() async throws {
         try fm.createDirectory(at: home, withIntermediateDirectories: false)
         try "x".write(to: grants, atomically: true, encoding: .utf8)
-        let r = await run(["allow", "/a/shot.pdf"])
+        let shot = try makePDF(named: "shot.pdf")
+        let r = await run(["allow", shot])
         assertRefused(r, contains: "is not a plain directory")
     }
 
