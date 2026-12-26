@@ -171,6 +171,15 @@ final class RowRedactionLabelsTests: XCTestCase {
         assertHides([Self.password, Self.hex, "Tr0ub4dor3x", slip], twice)
     }
 
+    /// A name the rules know under another one reads its own column, with its own token; inside a list it is a cell.
+    func testANameUnderAnotherName() {
+        let numbers = ["48215" + "90377", "61022" + "84519"]
+        let stacked = table([["Password"], [Self.password], ["Account number"], [numbers[0]], [numbers[1]], ["Shipment"], ["482193"]])
+        XCTAssertEqual(read(stacked).crossed.report.counts, ["SECRET": 1, "BANK_ACCT": 3])
+        assertHides([Self.password, Self.hex, "Tr0ub4dor3x"],
+                    table([["Password"], [Self.password], [Self.hex], ["No account"], ["never set"], ["Tr0ub4dor3x"]]))
+    }
+
     /// Harmless numbers in tables and forms: an invoice, an order list, a sheet of ledger accounts.
     func testHarmlessTablesStayReadable() {
         assertHides([], table([["Order number", "Date", "Quantity", "Tracking"], ["2026120418", "2026-12-04", "250", "940011189922"],

@@ -178,11 +178,17 @@ extension RowRedaction {
             // under a secret's name is not a cell but a log or a listing, under a `Password:` prompt.
             func cell(_ c: Int) -> String? { field.secret && lines[c].split(separator: " ").count > 3 ? nil : token(c) }
             let cells = columnSlots(k, boxes: boxes, fences: fences)
-            let hits = cells.map { c in keys[c] == nil ? cell(c) ?? (shown(c).isEmpty ? tokenTexts(lines[c], names: names).first : nil) : nil }
+            func hit(_ c: Int) -> String? {
+                keys[c] == nil ? cell(c) ?? (shown(c).isEmpty ? tokenTexts(lines[c], names: names).first : nil) : nil
+            }
+            // The next name the rules know has a column of its own, so the two values must stand above it. Once they do,
+            // such a name is a cell like any other: `No account` in the middle of a list does not end the list.
+            var hits = cells.prefix { keys[$0] == nil }.map(hit)
             // A form sets name, value, name, value: two values in a row make a column. A page can hold two readings
             // of one place, so the second value must stand on a line of its own.
             func next(_ i: Int) -> Int? { hits.indices[(i + 1)...].first { !sameRow(boxes[cells[i]]!, boxes[cells[$0]]!) } }
             if let i = hits.indices.first(where: { i in hits[i] != nil && next(i).map { hits[$0] != nil } ?? false }) {
+                hits += cells.dropFirst(hits.count).map(hit)
                 for (c, hit) in zip(cells, hits) {
                     // In a column of numbers, one that lost digits in the reading, or whose last digits were read as
                     // letters, is still one.
