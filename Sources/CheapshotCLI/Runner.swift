@@ -5,7 +5,7 @@ import CheapshotCore
 
 public enum CLI {
     public static func run(arguments: [String], io: CLIIO = .standard) async -> Int32 {
-        // A helper this binary started to read part of a tall image (VisionPool). Not in --help.
+        // A helper this binary started to read part of a tall image or a PDF (VisionPool). Not in --help.
         if arguments == [VisionPool.subcommand] { return VisionPool.serve() }
         // `cheapshot warm` takes no options and no path (Warm.swift), so it skips the parser.
         if arguments.first == "warm" { return Warm.run(arguments: Array(arguments.dropFirst()), io: io) }

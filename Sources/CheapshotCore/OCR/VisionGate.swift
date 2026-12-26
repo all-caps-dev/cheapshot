@@ -27,9 +27,10 @@
 // never returned, so no new one was started"), so nothing partial is ever returned. The cost of
 // trying again after one abandon is at most one more deadline, after which the gate refuses.
 //
-// Foundation and Dispatch only, no Vision: the caller passes the cancel. Builds for iOS.
+// Foundation, Dispatch and CoreGraphics only, no Vision: the caller passes the cancel. Builds for iOS.
 import Foundation
 import Dispatch
+import CoreGraphics
 
 /// The slot one request's worker thread fills in. File scope because Swift does not allow a type
 /// nested in a generic function.
@@ -103,7 +104,8 @@ final class VisionGate: @unchecked Sendable {
         // The check above and the abandon below take the gate lock separately, so callers that run
         // at the same moment can each start a request past it, as before CHE-815: the cap can be
         // passed by at most the number of reads running at once. The reads here are one at a time
-        // per process (the CLI, each MCP call, each test), so this is not made atomic.
+        // per process (the CLI, each MCP call, each test), or a few PDF pages (`VisionPool.pages`),
+        // so this is not made atomic.
         let box = Box<T>()
         // Lock order, here and below: the box, then the gate. Exactly one side sees the other's
         // write: the worker stores its result, or the caller marks the box abandoned first. So a
@@ -174,6 +176,10 @@ final class ReadBudget: @unchecked Sendable {
     private let start: Double
     /// The answers this read already has; nil (every request runs) unless the read sets it.
     var ahead: ReadAhead? = nil
+    /// Makes this read's accurate requests somewhere else than in this process: a PDF page read with a
+    /// helper (`VisionPool.pages`). The fast probe that checks what was read never goes there. Nil for
+    /// every other read. It throws `outOfBudget` when it has no answer, which nothing in a read swallows.
+    var remote: ((ReadAhead.Job, CGImage) throws -> [OCRLine])? = nil
 
     /// `now` is a monotonic clock in seconds (uptime, so a wall-clock change cannot stretch the
     /// budget). Tests pass a fake one.

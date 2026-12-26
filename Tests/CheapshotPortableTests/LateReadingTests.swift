@@ -716,4 +716,17 @@ final class LateReadingTests: XCTestCase {
             }
         }
     }
+
+    /// A key name written with a space (`API key: <v>`), over a value TOKEN does not find random enough.
+    func testAKeyNameWithASpace() {
+        let value = "9f3b61c07ad24e58" + "b1c6f02e7d9a4835"
+        for name in ["API key: ", "API Key = ", "Secret access key: ", "App key:\t"] {
+            XCTAssertEqual(Redactor().redact(name + value).text, name + "[SECRET]")
+        }
+        XCTAssertEqual(Redactor().redact("API key: " + "demo" + "1234&token=").text, "API key: [SECRET]&token=")
+        for line in ["API key: created 3 days ago", "Access key: required", "Primary key: order_id_2026", "App key: F12", "Client key: SHA-256",
+                     "Private key: id_ed25519", "Monkey: banana2026x", "The API key expires on 2026-12-31", "API key: not set"] {
+            XCTAssertEqual(Redactor().redact(line).text, line)
+        }
+    }
 }

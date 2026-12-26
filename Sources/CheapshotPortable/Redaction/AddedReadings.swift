@@ -1,7 +1,7 @@
 import Foundation
 
 /// A switch and a witness for the second readings that are only late hits
-/// (``Rule/lateMatcher``): PassPhrase, AuthHeader, KeyBlock, NumberCues, EscapedSlash,
+/// (``Rule/lateMatcher``): PassPhrase, SpacedKeyName, AuthHeader, KeyBlock, NumberCues, EscapedSlash,
 /// ``PaymentCard/lateRanges(in:)`` and ``URLCreds/wideHostRanges(in:)``.
 ///
 /// Inside one ``Redactor/redact(_:)`` a late hit only adds: every rule reads the text it read
