@@ -183,9 +183,10 @@ final class VisionPoolTests: XCTestCase {
 
     /// A helper that misreads the page every reader is checked on, or gets it right only after a retry or
     /// with text left unread, is given no page. One that fails, or reads a page badly, later loses
-    /// nothing: that page is read again here. The pages are the ones read alone, in order.
+    /// nothing: that page is read again here, and the helper gets no other. A page that reads no better
+    /// here ("blank") does not count against the helper. The pages are the ones read alone, in order.
     func testAPDFLosesNothingToABadHelper() throws {
-        for (bad, used) in [("misreads", false), ("proof thin", false), ("proof retried", false), ("fails", true), ("thin", true)] {
+        for (bad, used) in [("misreads", false), ("proof thin", false), ("proof retried", false), ("fails", true), ("thin", true), ("blank", true)] {
             let pool = self.pool("/bin/cat", 2), lock = NSLock()
             var helped = Set<Int>(), alone = Set<Int>()
             let pages = try pool.pages(1...12) { n, helper in
@@ -193,6 +194,7 @@ final class VisionPoolTests: XCTestCase {
                 lock.lock()
                 if helper == nil { alone.insert(n) } else { helped.insert(n) }
                 lock.unlock()
+                if bad == "blank", n > 1 { var one = self.stub(n); one.page.thin = true; return one }
                 guard helper != nil else { return self.stub(n) }
                 if bad == "misreads" { return self.stub(n, "pagc") }
                 var one = self.stub(n)
@@ -210,7 +212,25 @@ final class VisionPoolTests: XCTestCase {
             let later = helped.subtracting([1])
             XCTAssertEqual(!later.isEmpty, used, "\(bad): \(later)")
             XCTAssertTrue(later.isSubset(of: alone), "\(bad): \(later) not read again here")
+            if bad == "blank" { XCTAssertGreaterThan(later.count, 2, bad) } else { XCTAssertLessThanOrEqual(later.count, 2, bad) }
         }
+    }
+
+    /// A helper stopped because a short PDF was done before it was checked is no failure: the next PDF
+    /// gets helpers.
+    func testAShortPDFLeavesHelpersForTheNext() throws {
+        let pool = self.pool("/bin/cat", 2), lock = NSLock()
+        var helped = Set<Int>()
+        _ = try pool.pages(1...5) { n, helper in
+            if helper != nil { usleep(300_000) }                    // still at its check page when the PDF is done
+            return self.stub(n)
+        }
+        _ = try pool.pages(1...12) { n, helper in
+            usleep(helper == nil && n > 1 ? 50_000 : 5_000)
+            if helper != nil { lock.lock(); helped.insert(n); lock.unlock() }
+            return self.stub(n)
+        }
+        XCTAssertFalse(helped.subtracting([1]).isEmpty, "no helper was used for the second PDF")
     }
 
     /// A page this process can't read fails the PDF with that page's own error, asked for once.

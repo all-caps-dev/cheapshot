@@ -61,11 +61,12 @@ public final class VisionPool: @unchecked Sendable {
         return h
     }
 
-    private func give(_ h: Helper, ok: Bool, answers: Int) {
+    /// `stopped`: the helper was ended because the work ran out, which is no failure of the pool.
+    private func give(_ h: Helper, ok: Bool, answers: Int, stopped: Bool = false) {
         if !ok { h.kill() }
         lock.lock(); defer { lock.unlock() }
         served += answers
-        if ok { idle.append(h) } else { failed = true }
+        if ok { idle.append(h) } else if !stopped { failed = true }
     }
 
     /// Runs each job once: this process takes the first and works on through `own`, and up to
@@ -158,8 +159,8 @@ public final class VisionPool: @unchecked Sendable {
                 return next
             }
         }
-        func alone(_ n: Int) {
-            do { let one = try read(n, nil); locked { done[n] = one.page } } catch { locked { errors[n] = error } }
+        @discardableResult func alone(_ n: Int) -> PageRead? {
+            do { let one = try read(n, nil); locked { done[n] = one.page }; return one } catch { locked { errors[n] = error }; return nil }
         }
         var proof: PageRead? = nil
         while proof == nil, let n = pull() {
@@ -175,22 +176,25 @@ public final class VisionPool: @unchecked Sendable {
                 let t = Thread { [self] in
                     defer { lanes.leave() }
                     guard let h = take() else { return }
-                    var ok = false, answers = 0
+                    var ok = false, answers = 0, stopped = true
                     if locked({ if !over { proving.append(h) }; return !over }) {
                         let one = try? read(proof.page.n, h), same = one.map { $0.clean && $0.seen == proof.seen } ?? false
-                        ok = locked { proving.removeAll { $0 === h }; return same && !over }
+                        ok = locked { proving.removeAll { $0 === h }; stopped = over; return same && !over }
                     }
                     while ok, let n = pull() {
                         do {
                             let one = try read(n, h)
-                            if one.clean { locked { done[n] = one.page }; answers += 1 }
+                            if one.clean { locked { done[n] = one.page }; answers += 1; continue }
+                            // Read again here. A page that is no better here, a blank one say, tells nothing
+                            // about the helper; one that is means the helper has gone bad.
+                            ok = alone(n).map { !$0.clean } ?? false
                         } catch {
                             // No answer, or a page that can't be read. Read here at once, it is saved, or its own
                             // error is known and no lane starts another page.
                             alone(n); ok = false
                         }
                     }
-                    give(h, ok: ok, answers: answers)
+                    give(h, ok: ok, answers: answers, stopped: stopped)
                 }
                 t.name = "cheapshot.pages"; t.qualityOfService = .userInitiated
                 lanes.enter(); t.start()
