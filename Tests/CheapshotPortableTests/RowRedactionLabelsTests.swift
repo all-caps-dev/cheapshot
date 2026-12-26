@@ -140,6 +140,56 @@ final class RowRedactionLabelsTests: XCTestCase {
         assertHides([], (lines, boxes))
     }
 
+    /// A table set column by column, as a page of rows is read.
+    func table(_ rows: [[String]], pitch: CGFloat = 26) -> (lines: [String], boxes: [CGRect?]) {
+        var lines: [String] = [], boxes: [CGRect?] = []
+        for c in rows[0].indices { for r in rows.indices where !rows[r][c].isEmpty {
+            lines.append(rows[r][c])
+            boxes.append(CGRect(x: 40 + CGFloat(c) * 200, y: 40 + CGFloat(r) * pitch, width: CGFloat(rows[r][c].count) * 8, height: 16))
+        } }
+        return (lines, boxes)
+    }
+
+    /// The heading stands only at the top of the page: every cell of its column goes, one that lost a digit in
+    /// the reading, one after an empty cell and one after a word too.
+    func testAColumnOfValuesUnderItsHeadingIsHidden() {
+        let numbers = ["48215" + "90377", "61022" + "84519", "73390" + "1265", "2048" + "177", "90417" + "3386\u{0119}\u{0142}"]
+        let routing = "4012" + "9385"
+        assertHides(numbers + [routing], table([["Name", "Routing number", "Account number"], ["Ada", routing, numbers[0]],
+            ["Ben", "none", numbers[1]], ["Cleo", "none", numbers[2]], ["Dario", "", ""], ["Edith", "", numbers[3]],
+            ["Felix", "", "Pending"], ["Greta", "", numbers[4]]]))
+        assertHides([Self.password, Self.hex, "Tr0ub4dor3x"], table([["Site", "Password"], ["Mail", Self.password], ["Shop", Self.hex],
+                                                                    ["Chat", "never set"], ["Door", "Tr0ub4dor3x"]]))
+        // A dash in an empty cell is a very low box: the column goes on under it.
+        var dash = table([["Account number"], [numbers[0]], [numbers[1]], ["\u{2014}"], [numbers[2]]])
+        dash.boxes[3] = CGRect(x: 40, y: 124, width: 8, height: 3)
+        assertHides(Array(numbers[..<3]), dash)
+        // A page read twice holds a second, looser box over a cell, with a slip in it: both go.
+        var twice = table([["Password"], [Self.password], [Self.hex], ["Tr0ub4dor3x"]])
+        let slip = "Tr0u b4dor3x"
+        twice.lines.append(slip); twice.boxes.append(twice.boxes[3]!.insetBy(dx: -6, dy: -4))
+        assertHides([Self.password, Self.hex, "Tr0ub4dor3x", slip], twice)
+    }
+
+    /// Harmless numbers in tables and forms: an invoice, an order list, a sheet of ledger accounts.
+    func testHarmlessTablesStayReadable() {
+        assertHides([], table([["Order number", "Date", "Quantity", "Tracking"], ["2026120418", "2026-12-04", "250", "940011189922"],
+                               ["2026120533", "2026-12-05", "1200", "940011189937"], ["2026120761", "2026-12-07", "75", "940011189951"]]))
+        assertHides([], table([["Account", "Description", "Debit", "Credit"], ["4000", "Sales", "", "128450.00"], ["5100", "Paper", "20418.50", ""],
+                               ["6200", "Rent", "36000.00", ""], ["Total", "", "56418.50", "128450.00"]]))
+        // A form: only the account number goes, not the numbers under the names after it.
+        assertHides([Self.account], table([["Account number"], [Self.account], ["Invoice number"], ["2026120418"], ["Purchase order"], ["4500128834"]]))
+        // The same when the page holds two readings of each place.
+        let form = table([["Account manager"], ["Oskar Bellweather"], ["Tax ID"], ["920418" + "553"]])
+        XCTAssertEqual(read((form.lines + form.lines, form.boxes + form.boxes)).crossed.report.total, 0)
+        // A terminal's prompt over a listing: only the line right under it may be read as its value.
+        let listing = ["7c1f9a2be04d web Up 2 hours", "e93b5d18fa67 db Up 2 hours", "41d8ac7f3b90 cache Up 3 days"]
+        assertHides([listing[0]], table([["Password:"]] + listing.map { [$0] }))
+        // Addresses under `Account` do not make a number beside them an account number.
+        let people = table([["Account"], ["oskar@bellweather.example"], ["mara@bellweather.example"], ["4823901"]])
+        XCTAssertEqual(read(people).crossed.text, "Account\n[EMAIL]\n[EMAIL]\n4823901")
+    }
+
     /// A monospaced column of values has a ``` line before and after it: the text and the painter
     /// both read a name across it.
     func testAFenceBetweenTheColumns() {

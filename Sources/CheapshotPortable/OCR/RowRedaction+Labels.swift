@@ -16,6 +16,10 @@ import CoreGraphics
 // each as `name: value`, by the same keyed rules every join uses. Like the passes around it, it
 // only swaps printed text for a `[NAME]` token.
 //
+// The name can also be the heading of a column (`columnSlots`): when two values stand one right under the
+// other beneath it, every cell of the column that reads as a value is hidden. A form sets a name, its value,
+// the next name, its value, so a name over a form's fields takes only its own value.
+//
 // With no colon the name is weaker evidence than `password:` is, so the value must also look like
 // one by itself (`looksGenerated`): a button, a date, a plan or a help sentence stays readable. The
 // cost is that a value that reads like an ordinary word stays too.
@@ -25,11 +29,18 @@ extension RowRedaction {
     static let valueReach: CGFloat = 60
     /// How far under a field name its value may start, in the value's line heights.
     static let valueDrop: CGFloat = 2
+    /// How far apart two cells of one column may stand, in line heights (an empty cell between them).
+    static let columnGap: CGFloat = 4
 
     /// A field name that ends in one of SECRET's key words. A bare `pass` is left out, as in
     /// `PassPhrase` (`Boarding pass`), and so is a key word inside a longer word (`Compass`).
     private static let secretName = try! NSRegularExpression(
         pattern: #"(?<![a-z])(?!pass$)"# + Rule.secretKeywords + "$", options: [.caseInsensitive])
+
+    /// The names of a US routing number (`Routing number`, `ABA routing no`). The name is the evidence: 8 or 9
+    /// digits under or beside it are hidden with no check digit, which a digit read wrong would break.
+    private static let routingName = try! NSRegularExpression(
+        pattern: #"^(?:bank )?(?:aba|rtn|(?:aba )?routing(?: transit)?(?: (?:number|no|code))?)$"#, options: [.caseInsensitive])
 
     /// The key the rules read for a box that is only a field name: letters with spaces, `-`, `_`,
     /// `'` or `/` between them, 40 characters and 5 words at most, less a closing `:` or `*` and a
@@ -52,7 +63,11 @@ extension RowRedaction {
         }
         if has(secretName, key) { return (key, true) }
         let plain = words.joined(separator: " ")
-        return has(bankCue, plain) ? (plain, false) : nil
+        return has(bankCue, plain) || has(routingName, plain) ? (plain, false) : nil
+    }
+
+    private static func hasRouting(_ s: String) -> Bool {
+        routingName.firstMatch(in: s, range: NSRange(s.startIndex ..< s.endIndex, in: s)) != nil
     }
 
     /// Whether a value under or beside a name with no colon looks made up rather than written: the
@@ -96,7 +111,28 @@ extension RowRedaction {
         }
     }
 
-    /// Reads every field name with the boxes that may hold its value, and reads the value
+    /// The boxes under the name at slot `k` on its page, top to bottom, while each starts about where the name
+    /// does or lies half under it, and at most `columnGap` line heights under the one before (the name's height when
+    /// the box is lower, as a dash in an empty cell is).
+    static func columnSlots(_ k: Int, boxes: [CGRect?], fences: Set<Int>) -> [Int] {
+        guard let name = boxes[k], usable(name) else { return [] }
+        var from = k, to = k
+        while from > 0, boxes[from - 1] != nil || fences.contains(from - 1) { from -= 1 }
+        while to + 1 < boxes.count, boxes[to + 1] != nil || fences.contains(to + 1) { to += 1 }
+        let under = (from ... to).filter { j in
+            guard j != k, let b = boxes[j], usable(b), b.midY > name.midY, !sameRow(name, b) else { return false }
+            let shared = min(b.maxX, name.maxX) - max(b.minX, name.minX)
+            return abs(b.minX - name.minX) <= name.height || shared * 2 >= min(b.width, name.width)
+        }.sorted { boxes[$0]!.midY < boxes[$1]!.midY }
+        var out: [Int] = [], end = name.maxY
+        for j in under {
+            guard boxes[j]!.minY - end <= columnGap * max(boxes[j]!.height, name.height) else { break }
+            out.append(j); end = max(end, boxes[j]!.maxY)
+        }
+        return out
+    }
+
+    /// Reads every field name as the heading of a column, then with the boxes that may hold its value, and reads the value
     /// by its first word (an account number by all its digits). A hit takes the whole box and every other
     /// box in its place, so the text shows no more than a painted picture. A box that is a field name itself
     /// is never taken for a value: it is the next field's name, read as such in its turn. Returns the counts
@@ -115,6 +151,9 @@ extension RowRedaction {
                 let grouped = !field.secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
                 let word = grouped ? digits : String(body.prefix { !$0.isWhitespace })
                 guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { return nil }
+                if !field.secret, hasRouting(field.key) {
+                    return names.contains("ROUTING") && (8 ... 9).contains(word.count) && grouped ? "[ROUTING]" : nil
+                }
                 // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
                 let quote = field.secret && !word.contains("\"") ? "\"" : ""
                 return tokenTexts(keyed.redact(field.key + ": " + quote + word + quote), names: names).first
@@ -123,13 +162,7 @@ extension RowRedaction {
             func shown(_ slot: Int) -> String {
                 pieces(lines[slot], names: names).map(\.literal).joined().trimmingCharacters(in: .whitespaces)
             }
-            for place in valueSlots(k, boxes: boxes, fences: fences) where keys[place[0]] == nil {
-                let slots = place.filter { keys[$0] == nil }
-                var found: String?
-                for slot in slots where found == nil { found = token(slot) }
-                // A reading an earlier pass hid whole is a hit too.
-                for slot in slots where found == nil && shown(slot).isEmpty { found = tokenTexts(lines[slot], names: names).first }
-                guard let found else { continue }
+            func write(_ found: String, _ slots: [Int]) {
                 for slot in slots {
                     // A reading that already shows only tokens stays as it is.
                     guard !shown(slot).isEmpty else { continue }
@@ -140,6 +173,34 @@ extension RowRedaction {
                     report.counts[String(found.dropFirst().dropLast()), default: 0] += 1
                     marked.insert(slot)
                 }
+            }
+            // A heading over a column: every cell under it that reads as a value. A line of more than three words
+            // under a secret's name is not a cell but a log or a listing, under a `Password:` prompt.
+            func cell(_ c: Int) -> String? { field.secret && lines[c].split(separator: " ").count > 3 ? nil : token(c) }
+            let cells = columnSlots(k, boxes: boxes, fences: fences)
+            let hits = cells.map { c in keys[c] == nil ? cell(c) ?? (shown(c).isEmpty ? tokenTexts(lines[c], names: names).first : nil) : nil }
+            // A form sets name, value, name, value: two values in a row make a column. A page can hold two readings
+            // of one place, so the second value must stand on a line of its own.
+            func next(_ i: Int) -> Int? { hits.indices[(i + 1)...].first { !sameRow(boxes[cells[i]]!, boxes[cells[$0]]!) } }
+            if let i = hits.indices.first(where: { i in hits[i] != nil && next(i).map { hits[$0] != nil } ?? false }) {
+                for (c, hit) in zip(cells, hits) {
+                    // In a column of numbers, one that lost digits in the reading, or whose last digits were read as
+                    // letters, is still one.
+                    let body = lines[c].filter { !$0.isWhitespace }, rest = body.drop { $0.isASCII && $0.isNumber }
+                    let short = !field.secret && ["[BANK_ACCT]", "[ROUTING]"].contains(hits[i])
+                        && body.count - rest.count >= 6 && rest.count <= 5 && rest.allSatisfy(\.isLetter)
+                    guard let found = hit ?? (short ? hits[i] : nil) else { continue }
+                    // Every reading of the place goes, as below.
+                    write(found, [c] + cells.filter { $0 != c && keys[$0] == nil && Bands.overlapsHalf(boxes[$0]!, boxes[c]!) })
+                }
+            }
+            for place in valueSlots(k, boxes: boxes, fences: fences) where keys[place[0]] == nil {
+                let slots = place.filter { keys[$0] == nil }
+                var found: String?
+                for slot in slots where found == nil { found = token(slot) }
+                // A reading an earlier pass hid whole is a hit too.
+                for slot in slots where found == nil && shown(slot).isEmpty { found = tokenTexts(lines[slot], names: names).first }
+                if let found { write(found, slots) }
             }
         }
         return (report, marked)

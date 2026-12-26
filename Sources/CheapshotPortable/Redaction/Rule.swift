@@ -541,7 +541,8 @@ public struct Rule: Sendable {
         // pass reads one word, keeps plain words as prose, and stops at the first quote.
         Rule(name: "SECRET",      pattern: assignment(#"(?:=>?|:=?)"#),
              validator: { Validators.secretValue($0) }, replacesCaptureGroup: true, rescansValues: true,
-             lateMatcher: { text in AddedReadings.ranges { PassPhrase.ranges(in: text) } }, cueRules: ["BANK_ACCT"]),
+             lateMatcher: { text in AddedReadings.ranges { PassPhrase.ranges(in: text) + SpacedKeyName.ranges(in: text) } },
+             cueRules: ["BANK_ACCT"]),
         // Long command-line flags with a space instead of "=": `--password X`, `--token X`,
         // `--api-key X`, `--http-password X`. A value that starts with "-" is the next flag.
         Rule(name: "SECRET",

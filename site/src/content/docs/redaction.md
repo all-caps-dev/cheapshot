@@ -43,7 +43,7 @@ fails, and one only fires when an account cue sits nearby.
 | `URL_CREDS` | the `user:password` part of a URL; scheme and host stay; also before a host that is not written out (`@${DB_HOST}`, `@%2Fvar%2Frun`, `@/db`) unless the password is itself only a reference (`{user}:{password}@{host}`), and in a URL written with JSON-escaped slashes (`postgres:\/\/...`) | none | `postgres://[URL_CREDS]@db:5432/app` |
 | `BEARER` | `Bearer` followed by 16 or more token characters | none | `Authorization: Bearer abcdef0123456789abcdef` |
 | `BASIC_AUTH` | `Basic` plus base64 that decodes to `user:password` | decodes, needs a colon | `Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l` |
-| `SECRET` | the value after `password=`, `api_key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar; after a password key (`password`, `passwd`, `passphrase`, `passcode`, `pwd`) also a value with spaces, in quotes or after `:` (`password: correct horse battery staple`), and a quoted value with an escaped quote in it; the whole parameter list of an `Authorization` header (AWS Signature Version 4, Digest and other schemes written as a list of `name=value` parameters) | drops placeholders and code; a value with spaces stays when it reads as a sentence, a label or code (`password: is required`, `password: await hash(input)`) | `DB_PASSWORD=[SECRET]` |
+| `SECRET` | the value after `password=`, `api_key:`, `API key:`, `client_secret =`, `X-API-Key:`, OAuth callback `code=` in URLs, and similar; after a password key (`password`, `passwd`, `passphrase`, `passcode`, `pwd`) also a value with spaces, in quotes or after `:` (`password: correct horse battery staple`), and a quoted value with an escaped quote in it; the whole parameter list of an `Authorization` header (AWS Signature Version 4, Digest and other schemes written as a list of `name=value` parameters) | drops placeholders and code; a value with spaces stays when it reads as a sentence, a label or code (`password: is required`, `password: await hash(input)`) | `DB_PASSWORD=[SECRET]` |
 | `EMAIL` | addresses; a scale suffix like `@2x.png` is not one | none | `user ryan@example.com` |
 | `SSN` | US social security numbers with hyphens or dots between the groups, and with a space, a dash or nothing between them after `SSN` or `social security` (`ssn_number: 123456789`); the invalid prefixes are excluded | none | `SSN 123-45-6789` |
 | `PRODUCT_KEY` | Windows and Office keys: five groups of five from the product-key alphabet | none | `VK7JG-NPHTM-C97JM-9MPGT-3V66T` |
@@ -99,7 +99,10 @@ masks, so one more mask could otherwise change the pick.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
 `secret`, `token`, `credential`, `api_key`, `access_key`, `client_key`,
-`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. A
+`session_id` and similar) followed by `=`, `:`, `=>` or `:=`. A key name
+written with a space (`API key:`, `Secret access key:`) counts too, when the
+value has eight or more characters with a letter and a digit and does not read
+as a file name, a version or a placeholder. A
 key that is or ends in `session` or `sid` counts too, alone or with a short
 `_`, `-` or `.` suffix (`session_cookie`), with no Cookie header around it:
 `{"session": ...}`, `sid=...`, `PHPSESSID=...`, `connect.sid: ...`. The Wi-Fi
@@ -241,6 +244,16 @@ number of six or more digits. Ordinary text beside or under the name stays: `On`
 `Change...`, a date, a plan, a person's name, a help sentence. A password that
 reads like an ordinary word, or one in a sentence, may still show, and not every
 layout or way of writing a value is read, so check a screenshot before you share it.
+
+Such a name can also be the heading of a list or a table. When two values stand
+right under each other beneath it, every value in that column that looks like one
+is hidden, down to the first wide gap. Words, dates and amounts in the column
+stay, and so do lines of more than three words under a password or key name.
+`Routing number` is read as a name here too: 8 or 9 digits under or beside it are
+hidden without the checksum. Lists set in other ways can still show a value. A
+heading with the word `account` hides any numbers of 8 to 17 digits under it,
+customer or account IDs included; in such a list numbers of 6 or 7 digits go too,
+and so do the numbers of a second list right below it.
 
 Known limits: a key column beside a value column three or more rows tall is read
 as two columns, not as rows, so there only the reading of field names above
