@@ -132,7 +132,7 @@ extension RowRedaction {
         return out
     }
 
-    /// Reads every field name as the heading of a column, then with the boxes that may hold its value, and reads the value
+    /// Reads every field name with the boxes that may hold its value, then as the heading of a column, and reads the value
     /// by its first word (an account number by all its digits). A hit takes the whole box and every other
     /// box in its place, so the text shows no more than a painted picture. A box that is a field name itself
     /// is never taken for a value: it is the next field's name, read as such in its turn. Returns the counts
@@ -142,71 +142,97 @@ extension RowRedaction {
         var report = RedactionReport()
         var marked = Set<Int>()
         let keys = lines.indices.map { boxes[$0] == nil ? nil : fieldKey(lines[$0]) }
+        guard keys.contains(where: { $0 != nil }) else { return (report, marked) }
+        typealias Field = (key: String, secret: Bool)
+        /// The word of a slot that is judged, and whether it is a number: one may be printed in groups, so its digits
+        /// are read as one under an account name.
+        func value(_ slot: Int, secret: Bool) -> (word: String, number: Bool) {
+            let body = lines[slot].dropFirst(indent(lines[slot]).count), digits = body.filter { !$0.isWhitespace }
+            let number = !secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
+            return (number ? digits : String(body.prefix { !$0.isWhitespace }), number)
+        }
+        func made(_ word: String) -> Bool { looksGenerated(word) && tokenTexts(word, names: names).isEmpty }
+        func token(_ slot: Int, _ field: Field) -> String? {
+            let (word, number) = value(slot, secret: field.secret)
+            guard made(word) else { return nil }
+            if !field.secret, hasRouting(field.key) {
+                return names.contains("ROUTING") && (8 ... 9).contains(word.count) && number ? "[ROUTING]" : nil
+            }
+            // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
+            let quote = field.secret && !word.contains("\"") ? "\"" : ""
+            return tokenTexts(keyed.redact(field.key + ": " + quote + word + quote), names: names).first
+        }
+        /// The first token of a slot that shows nothing beside its tokens.
+        func hidden(_ slot: Int) -> String? {
+            let parts = pieces(lines[slot], names: names)
+            guard parts.allSatisfy({ $0.literal.allSatisfy(\.isWhitespace) }) else { return nil }
+            return parts.lazy.compactMap(\.token).first.map { "[\($0)]" }
+        }
+        func write(_ found: String, _ slots: [Int]) {
+            for slot in slots {
+                let lead = indent(lines[slot]), body = String(lines[slot].dropFirst(lead.count))
+                // A reading that already shows only tokens stays as it is.
+                guard !body.allSatisfy(\.isWhitespace), hidden(slot) == nil else { continue }
+                // The whole box, as the painters hide it: a value can hold a space. A token already in
+                // the box stays, so the counts still match the text.
+                lines[slot] = lead + ([found] + tokenTexts(body, names: names)).joined(separator: " ")
+                report.counts[String(found.dropFirst().dropLast()), default: 0] += 1
+                marked.insert(slot)
+            }
+        }
+        // A line of more than three words under a secret's name is not a cell of a column but a log or a listing,
+        // under a `Password:` prompt.
+        let long = lines.map { $0.split(separator: " ").count > 3 }
         for k in lines.indices {
             guard let field = keys[k] else { continue }
-            func token(_ slot: Int) -> String? {
-                let body = lines[slot].dropFirst(indent(lines[slot]).count)
-                // An account number may be printed in groups: its digits are read as one number.
-                let digits = body.filter { !$0.isWhitespace }
-                let grouped = !field.secret && digits.allSatisfy { $0.isASCII && $0.isNumber }
-                let word = grouped ? digits : String(body.prefix { !$0.isWhitespace })
-                guard looksGenerated(word), tokenTexts(word, names: names).isEmpty else { return nil }
-                if !field.secret, hasRouting(field.key) {
-                    return names.contains("ROUTING") && (8 ... 9).contains(word.count) && grouped ? "[ROUTING]" : nil
-                }
-                // In quotes a value is read to its end, whatever `,` `;` or `&` it holds.
-                let quote = field.secret && !word.contains("\"") ? "\"" : ""
-                return tokenTexts(keyed.redact(field.key + ": " + quote + word + quote), names: names).first
-            }
-            /// What a slot shows beside its tokens.
-            func shown(_ slot: Int) -> String {
-                pieces(lines[slot], names: names).map(\.literal).joined().trimmingCharacters(in: .whitespaces)
-            }
-            func write(_ found: String, _ slots: [Int]) {
-                for slot in slots {
-                    // A reading that already shows only tokens stays as it is.
-                    guard !shown(slot).isEmpty else { continue }
-                    let lead = indent(lines[slot]), body = String(lines[slot].dropFirst(lead.count))
-                    // The whole box, as the painters hide it: a value can hold a space. A token already in
-                    // the box stays, so the counts still match the text.
-                    lines[slot] = lead + ([found] + tokenTexts(body, names: names)).joined(separator: " ")
-                    report.counts[String(found.dropFirst().dropLast()), default: 0] += 1
-                    marked.insert(slot)
-                }
-            }
-            // A heading over a column: every cell under it that reads as a value. A line of more than three words
-            // under a secret's name is not a cell but a log or a listing, under a `Password:` prompt.
-            func cell(_ c: Int) -> String? { field.secret && lines[c].split(separator: " ").count > 3 ? nil : token(c) }
-            let cells = columnSlots(k, boxes: boxes, fences: fences)
-            func hit(_ c: Int) -> String? {
-                keys[c] == nil ? cell(c) ?? (shown(c).isEmpty ? tokenTexts(lines[c], names: names).first : nil) : nil
-            }
-            // The next name the rules know has a column of its own, so the two values must stand above it. Once they do,
-            // such a name is a cell like any other: `No account` in the middle of a list does not end the list.
-            var hits = cells.prefix { keys[$0] == nil }.map(hit)
-            // A form sets name, value, name, value: two values in a row make a column. A page can hold two readings
-            // of one place, so the second value must stand on a line of its own.
-            func next(_ i: Int) -> Int? { hits.indices[(i + 1)...].first { !sameRow(boxes[cells[i]]!, boxes[cells[$0]]!) } }
-            if let i = hits.indices.first(where: { i in hits[i] != nil && next(i).map { hits[$0] != nil } ?? false }) {
-                hits += cells.dropFirst(hits.count).map(hit)
-                for (c, hit) in zip(cells, hits) {
-                    // In a column of numbers, one that lost digits in the reading, or whose last digits were read as
-                    // letters, is still one.
-                    let body = lines[c].filter { !$0.isWhitespace }, rest = body.drop { $0.isASCII && $0.isNumber }
-                    let short = !field.secret && ["[BANK_ACCT]", "[ROUTING]"].contains(hits[i])
-                        && body.count - rest.count >= 6 && rest.count <= 5 && rest.allSatisfy(\.isLetter)
-                    guard let found = hit ?? (short ? hits[i] : nil) else { continue }
-                    // Every reading of the place goes, as below.
-                    write(found, [c] + cells.filter { $0 != c && keys[$0] == nil && Bands.overlapsHalf(boxes[$0]!, boxes[c]!) })
-                }
-            }
             for place in valueSlots(k, boxes: boxes, fences: fences) where keys[place[0]] == nil {
                 let slots = place.filter { keys[$0] == nil }
                 var found: String?
-                for slot in slots where found == nil { found = token(slot) }
+                for slot in slots where found == nil { found = token(slot, field) }
                 // A reading an earlier pass hid whole is a hit too.
-                for slot in slots where found == nil && shown(slot).isEmpty { found = tokenTexts(lines[slot], names: names).first }
+                for slot in slots where found == nil { found = hidden(slot) }
                 if let found { write(found, slots) }
+            }
+        }
+        // A heading over a column: every cell under it that reads as a value. The lowest heading goes first, so its
+        // values get its own token. One above it then reads on over them: a name can also be a cell (`No account`),
+        // so it never ends a list. Cells hidden by then cost it nothing: what a slot shows is looked up, not read again.
+        var done = lines.indices.map { hidden($0) }
+        var likely: [Bool: [Int: Bool]] = [:]
+        for k in lines.indices.reversed() {
+            guard let field = keys[k] else { continue }
+            let cells = columnSlots(k, boxes: boxes, fences: fences)
+            /// Whether a cell may be a hit, without the rules: most columns end here.
+            func may(_ c: Int) -> Bool {
+                if keys[c] != nil || field.secret && long[c] { return false }
+                if done[c] != nil { return true }
+                if let known = likely[field.secret]?[c] { return known }
+                let generated = made(value(c, secret: field.secret).word)
+                likely[field.secret, default: [:]][c] = generated
+                return generated
+            }
+            func hit(_ c: Int) -> String? { may(c) ? done[c] ?? token(c, field) : nil }
+            // A form sets name, value, name, value: two values in a row make a column. A page can hold two readings
+            // of one place, so the second value must stand on a line of its own.
+            func next(_ i: Int) -> Int? { cells.indices[(i + 1)...].first { !sameRow(boxes[cells[i]]!, boxes[cells[$0]]!) } }
+            var pair: String?
+            for i in cells.indices where pair == nil && may(cells[i]) {
+                if let n = next(i), may(cells[n]), hit(cells[n]) != nil { pair = hit(cells[i]) }
+            }
+            guard let first = pair else { continue }
+            for c in cells where keys[c] == nil && done[c] == nil {
+                // In a column of numbers, one that lost digits in the reading, or whose last digits were read as
+                // letters, is still one.
+                func short() -> Bool {
+                    let body = lines[c].filter { !$0.isWhitespace }, rest = body.drop { $0.isASCII && $0.isNumber }
+                    return !field.secret && ["[BANK_ACCT]", "[ROUTING]"].contains(first)
+                        && body.count - rest.count >= 6 && rest.count <= 5 && rest.allSatisfy(\.isLetter)
+                }
+                guard let found = hit(c) ?? (short() ? first : nil) else { continue }
+                // Every reading of the place goes, as above.
+                let slots = [c] + cells.filter { $0 != c && keys[$0] == nil && Bands.overlapsHalf(boxes[$0]!, boxes[c]!) }
+                write(found, slots)
+                for slot in slots { done[slot] = hidden(slot) }
             }
         }
         return (report, marked)

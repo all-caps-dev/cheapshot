@@ -171,13 +171,19 @@ final class RowRedactionLabelsTests: XCTestCase {
         assertHides([Self.password, Self.hex, "Tr0ub4dor3x", slip], twice)
     }
 
-    /// A name the rules know under another one reads its own column, with its own token; inside a list it is a cell.
+    /// A name the rules know under another one reads its own column, with its own token. Inside a list such a name
+    /// is a cell and ends nothing, also right after the first value.
     func testANameUnderAnotherName() {
-        let numbers = ["48215" + "90377", "61022" + "84519"]
-        let stacked = table([["Password"], [Self.password], ["Account number"], [numbers[0]], [numbers[1]], ["Shipment"], ["482193"]])
-        XCTAssertEqual(read(stacked).crossed.report.counts, ["SECRET": 1, "BANK_ACCT": 3])
-        assertHides([Self.password, Self.hex, "Tr0ub4dor3x"],
-                    table([["Password"], [Self.password], [Self.hex], ["No account"], ["never set"], ["Tr0ub4dor3x"]]))
+        let accounts = [["Account number"], ["48215" + "90377"], ["61022" + "84519"], ["Shipment"], ["482193"]]
+        XCTAssertEqual(read(table([["Password"], [Self.password]] + accounts)).crossed.report.counts, ["SECRET": 1, "BANK_ACCT": 3])
+        XCTAssertEqual(read(table([["Password"], [Self.password], [Self.hex]] + accounts)).crossed.report.counts,
+                       ["SECRET": 2, "BANK_ACCT": 3])
+        let values = [Self.password, Self.hex, "Tr0ub4dor3x"]
+        for at in 2 ... 3 {
+            var rows = ["Password"] + values
+            rows.insert("No account", at: at)
+            assertHides(values, table(rows.map { [$0] }))
+        }
     }
 
     /// Harmless numbers in tables and forms: an invoice, an order list, a sheet of ledger accounts.
