@@ -61,6 +61,7 @@ enum Setup {
                 the `claude` command is not on this Mac, so nothing was changed.
                 Terminal: install Claude Code (https://code.claude.com/docs/en/setup), then run `cheapshot setup` again.
                 Only the desktop app: add the plugins inside it, https://all-caps-dev.github.io/cheapshot/install/
+                Another app, such as Cursor or Codex: https://all-caps-dev.github.io/cheapshot/mcp/
                 """)
         }
         let claude = { (arguments: [String]) in tools.claude(path, arguments) }
@@ -130,8 +131,11 @@ enum Setup {
             Now restart Claude. Sessions already open are not protected.
               Terminal: start a new session with `claude`.
               Desktop app: quit with Command-Q, reopen it, and start a new session in the Code tab.
-            To check, paste a screenshot with nothing private in it, in each app you use.
+            To check, copy a screenshot with nothing private in it (Control-Shift-Command-4) and
+            paste it in each app you use. In Terminal, paste with Control-V, not Command-V.
             A line such as "cheapshot -63% (198→72 tok), 0 secrets" under your message means it works.
+            On a work Mac, do this check first: company settings can stop the plugins, and setup
+            cannot see all of them. No cheapshot line under your message means not protected.
 
             Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, a PDF you
             attach as a file, pictures other tools take, and any project whose own settings turn

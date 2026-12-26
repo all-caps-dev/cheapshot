@@ -44,7 +44,7 @@ test("run: a bare cheapshot missing from PATH rejects with the PATH message", as
   const savedPath = process.env.PATH;
   process.env.PATH = path.resolve(here, "no-such-dir");
   try {
-    await assert.rejects(runCheapshot(["--version"]), /not found on PATH\. Install it: brew install/);
+    await assert.rejects(runCheapshot(["--version"]), /not found on PATH\. Install it: brew install .*\. Already installed\? Set CHEAPSHOT_BIN/);
   } finally {
     process.env.PATH = savedPath;
   }

@@ -18,6 +18,7 @@ class Cheapshot < Formula
       a pasted screenshot still goes to Claude as a picture. To connect it, or to
       check that it is connected, run:
         cheapshot setup
+      Another app, such as Cursor or Codex: https://all-caps-dev.github.io/cheapshot/mcp/
     EOS
   end
 
