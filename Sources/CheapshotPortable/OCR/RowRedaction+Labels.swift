@@ -220,7 +220,20 @@ extension RowRedaction {
                 if let n = next(i), may(cells[n]), hit(cells[n]) != nil { pair = hit(cells[i]) }
             }
             guard let first = pair else { continue }
-            for c in cells where keys[c] == nil && done[c] == nil {
+            /// The token of a cell hidden already that is another reading of the place of cell `i`. The cells stand top to
+            /// bottom, so it is a neighbour on the same row.
+            func twin(_ i: Int) -> String? {
+                let box = boxes[cells[i]]!
+                func find(_ near: some Sequence<Int>) -> String? {
+                    for j in near {
+                        guard sameRow(boxes[cells[j]]!, box) else { return nil }
+                        if let token = done[cells[j]], Bands.overlapsHalf(boxes[cells[j]]!, box) { return token }
+                    }
+                    return nil
+                }
+                return find(cells.indices[..<i].reversed()) ?? find(cells.indices[(i + 1)...])
+            }
+            for (i, c) in cells.enumerated() where keys[c] == nil && done[c] == nil {
                 // In a column of numbers, one that lost digits in the reading, or whose last digits were read as
                 // letters, is still one.
                 func short() -> Bool {
@@ -228,7 +241,7 @@ extension RowRedaction {
                     return !field.secret && ["[BANK_ACCT]", "[ROUTING]"].contains(first)
                         && body.count - rest.count >= 6 && rest.count <= 5 && rest.allSatisfy(\.isLetter)
                 }
-                guard let found = hit(c) ?? (short() ? first : nil) else { continue }
+                guard let found = hit(c) ?? twin(i) ?? (short() ? first : nil) else { continue }
                 // Every reading of the place goes, as above.
                 let slots = [c] + cells.filter { $0 != c && keys[$0] == nil && Bands.overlapsHalf(boxes[$0]!, boxes[c]!) }
                 write(found, slots)

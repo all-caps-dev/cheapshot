@@ -169,6 +169,12 @@ final class RowRedactionLabelsTests: XCTestCase {
         let slip = "Tr0u b4dor3x"
         twice.lines.append(slip); twice.boxes.append(twice.boxes[3]!.insetBy(dx: -6, dy: -4))
         assertHides([Self.password, Self.hex, "Tr0ub4dor3x", slip], twice)
+        // The same when the rules know the values by themselves, so the clean reading is hidden before this step.
+        let known = ["M4TNP2WRKD6H", "B8VLC3XSJF5G", "H2WQY6RZTN7K"].map { "AKIA" + "Q7ZX" + $0 }
+        var keys = table([["API key"]] + known.map { [$0] })
+        let slipped = known[2].prefix(7) + " " + known[2].dropFirst(7)
+        keys.lines.append(String(slipped)); keys.boxes.append(keys.boxes[3]!.insetBy(dx: -6, dy: -4))
+        XCTAssertEqual(read(keys).crossed.text, "API key" + String(repeating: "\n[AWS_KEY]", count: 4))
     }
 
     /// A name the rules know under another one reads its own column, with its own token. Inside a list such a name
