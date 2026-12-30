@@ -608,13 +608,11 @@ plugin still writes it. When you upgrade, update the plugin before the binary
 `allow` and `mask` find nothing and are denied, while an entry an agent forged
 there is still used until the plugin is updated.
 
-For a PDF, the entry binds the path, not the content: the next Read of that
-exact path passes through, whatever is at that path by then, and the entry is
-consumed.
-
-For an image, `allow` writes a
-stripped copy (pixels only, no location, camera or date metadata) and the entry
-carries that copy's hash. The hook copies the stripped file to a fresh private
+The approval covers the file as it was when you ran `allow`, not whatever is at
+its path later. For an image, `allow` writes a stripped copy (pixels only, no
+location, camera or date metadata); for a PDF, an exact copy of the whole file,
+its metadata included. The entry
+carries that copy's hash. The hook copies the file to a fresh private
 folder, hashes that copy, and when the hash matches it answers `allow` with
 `updatedInput` pointing the Read at the copy, so a copy swapped before the
 check is refused. That fresh copy is made in `read-copies` in the cheapshot
@@ -627,23 +625,27 @@ outside every path the agent's sandbox may write, `$TMPDIR` included: a
 The hook makes `read-copies` with mode 700 and uses it
 only while it is a plain folder you own with mode 700; anything else and no
 allow entry or masked copy is used (the entry is kept) and you are told how to
-fix it. Copies there are removed by the next image Read once they are two
+fix it. Copies there are removed by the next image or PDF Read once they are two
 minutes old; unlike `$TMPDIR`, that folder is not cleared at restart and may be
 backed up. A `Read` deny rule that covers the cheapshot folder blocks these
-copies too: set `CHEAPSHOT_HOME` to an absolute path outside it. The entry is consumed. `allow` keeps the stripped
-copy in `grants/allowed`, next to the grants file, so whichever hook uses or
+copies too: set `CHEAPSHOT_HOME` to an absolute path outside it. The other way
+round, a `Read` deny or ask rule for the original's own path does not stop a
+file you allowed: Claude Code checks its rules against the copy's path. The
+entry is consumed. `allow` keeps the copy in `grants/allowed`, next to the grants file, so whichever hook uses or
 expires the entry deletes the copy, whatever its `$TMPDIR`.
 
-A hashless entry is honoured only for a PDF; a hashless
-entry for an image is refused as stale and the Read falls through to the normal
-redacted deny. An entry also matches a Read of the copy itself, and a path with
+An entry with no hash comes from an older binary; it is refused as stale and the
+Read falls through to the normal redacted deny. Up to 0.7.3 `allow` wrote one for
+a PDF, so update the binary with the plugin. An entry also matches a Read of the copy itself, and a path with
 or without a leading `/private` matches an entry spelled the other way.
 `allow`, `mask` and the hook take one lock, the folder
 `grants/allow.lock` next to it, before they change the file, so an entry added
 while the hook rewrites it is not lost and a used entry cannot come back. If the
 lock stays busy for 5 seconds, `allow` and `mask` allow nothing and say so (run
 them again), and the hook leaves the file alone, so the Read gets the normal
-redacted handling and the entry is kept. A lock older than 3 minutes is left
+redacted handling and the entry is kept. Before it uses an entry, a hook also claims it
+with a file in `grants` that only one process can make, so an entry is used once
+even if the lock is lost. A lock older than 3 minutes is left
 from a crash and is cleared, by one process at a time (it holds
 `grants/allow.lock.break` while it checks and removes the old lock).
 `allow` refuses to run unless stdin and stdout are a terminal

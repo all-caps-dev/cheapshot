@@ -460,12 +460,11 @@ nl='
 # (x.png -> big.pdf) is read as a PDF. $tgt_pdf gives it the page probe and the PDF budget, and
 # nothing else: the target's name says nothing sure about its bytes (a.pdf can hold a PNG), so
 # every failure, a missing binary and a spent budget keep the image's fail-closed deny, and it
-# never gets the PDF leniency or a plain allow entry's pass. A dangling link, or a readlink without
+# never gets the PDF leniency. A dangling link, or a readlink without
 # -f, keeps the name.
 # CHE-356: the other way round, a .pdf-named link to an image-named file (doc.pdf -> shot.png) is
 # read by the binary as an image, so $tgt_img takes away everything a .pdf name gets: the ask on
-# a failure or a spent budget, the plain allow entry's pass (it would
-# hand over the original, metadata and all), the page probe and the PDF budget. $pdf_name is the
+# a failure or a spent budget, the page probe and the PDF budget. $pdf_name is the
 # one test for that leniency: a .pdf name whose target is not image-named. What only a .pdf name
 # decides (mask refuses one, Runner.swift) still reads $ext.
 # Every target not named .pdf counts (review): the binary types by UTType, so scan.jp2, pic.avif
@@ -893,7 +892,17 @@ errf_where="${readdir:-the cheapshot folder} (a plain folder you own with mode 7
 locked=0
 allow_lock=/dev/null
 keep=""
-trap '[ -n "$run_d" ] && rm -rf "${run_d:?}"; [ -n "$keep" ] && rm -f "$keep"; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
+# claimed lists the entries this hook has claimed (below). give_back frees them while they are still in
+# the allow file, so a hook that was stopped, or whose rewrite failed, leaves them for the next try.
+# The list is cleared first: a claim is never given back twice, which could free a peer's.
+# $keep is moved over the allow file, so once it is gone the entry is spent and its claim stays.
+claimed=""
+give_back() {
+  gb=$claimed; claimed=""
+  [ -e "$keep" ] || return 0
+  for gb_h in $gb; do rm -f "$grants/used.$gb_h"; done
+}
+trap '[ -n "$run_d" ] && rm -rf "${run_d:?}"; [ -n "$keep" ] && { give_back; rm -f "$keep"; }; [ "$locked" = 1 ] && { rm -f "$allow_lock/owner"; rmdir "$allow_lock"; } 2>/dev/null; :' EXIT
 # dash runs no EXIT trap when a signal kills it, so a cancelled Read would leave the lock for 3
 # minutes (PR #303 review): a signal exits through the EXIT trap instead, with the usual 128+n.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -1155,11 +1164,11 @@ if ! command -v cheapshot >/dev/null 2>&1; then
 fi
 
 # One-shot allowlist written by `cheapshot allow <path>` and `cheapshot mask`, one entry per line:
-#   "<expiry epoch>\t<path>"                    allow of a PDF (or an older binary): the file itself
+#   "<expiry epoch>\t<path>"                    allow from an older binary: never honoured
 #   "<expiry>\t<path>\t<sha256>"                 mask: <path> is the masked copy, <sha256> its hash
-#   "<expiry>\t<path>\t<sha256>\t<copy>"         allow of an image (NOV-117): <copy> is a stripped
-#                                               copy (pixels only, no GPS, camera or date metadata)
-#                                               and <sha256> is the copy's hash
+#   "<expiry>\t<path>\t<sha256>\t<copy>"         allow: <copy> is a stripped copy of an image (NOV-117:
+#                                               pixels only, no GPS, camera or date metadata) or an
+#                                               exact copy of a PDF, and <sha256> is the copy's hash
 # Expired lines are dropped; the first live match for this path is consumed. `cheapshot allow`
 # standardises paths, which strips a leading /private, while Read may pass /private/tmp/...,
 # so an entry also matches the path with that prefix removed. An entry also matches the resolved
@@ -1169,11 +1178,11 @@ fi
 # itself matches its entry too (a HEIC the hook does not intercept: the person can hand the agent
 # the copy path).
 #
-# A hashed image allow is never read in place. The hook copies the source to a
+# An allowed file is never read in place. The hook copies the source to a
 # fresh private folder (in "<home>/read-copies" since CHE-847, read_copies below), hashes that copy, and on a match rewrites the Read to it with
 # `updatedInput` (Claude Code PreToolUse: it replaces the whole tool_input, so every other field
 # is kept). The hashed bytes are then the bytes read, which closes the gap between check and Read
-# that NOV-95's Known limits named, and an image allow shows the stripped copy, never the original.
+# that NOV-95's Known limits named, and an allow shows the copy made when the user approved it, never what is at the path now.
 # jq filter for the person-facing terminal hint (CHANGELOG 0.6.1 Security): reads
 # {"version": ...} and prints 1 when it is a plain X.Y.Z of at least 0.6.1, else 0. The rules
 # are explained where mask_ok is set, below.
@@ -1454,6 +1463,18 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     [ -f "$copy_root/$dc_name" ] && [ ! -L "$copy_root/$dc_name" ] && rm -f "$copy_root/$dc_name"
     return 0
   }
+  # claim: takes this entry for this hook, and fails when another hook has had it or it has expired.
+  # The lock alone cannot promise one use: it can be cleared as stale under a hook that was paused.
+  # noclobber makes the shell create the file with O_EXCL, so one hook gets each entry. The expiry
+  # is read after the claim and claims are swept after 6 minutes, longer than an entry lives, so an
+  # entry whose claim is gone has expired, or was given back unused (give_back, above).
+  find "$grants" -mindepth 1 -maxdepth 1 -type f -name 'used.*' -mmin +6 -exec rm -f {} + 2>/dev/null
+  claim() {
+    seal_of "$exp$tab$p$tab$sum$tab$copy" || return 1
+    ( set -C; : > "$grants/used.$so_h" ) 2>/dev/null || return 1
+    claimed="$claimed $so_h"
+    [ "$exp" -ge "$(date +%s)" ] 2>/dev/null
+  }
   # The entries to keep are gathered here and written in one go after the loop, so the write can
   # be checked once and read back (PR #319 Astra review).
   kept=""
@@ -1486,7 +1507,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
         # CHE-855: and at most copy_cap, with the copy and the hash under bounded, so a huge or
         # growing file cannot hold the hook (and the grants lock) past its budget; a refused or
         # timed-out copy is used up like a changed one.
-        if [ -f "$src" ] && [ ! -L "$src" ] && small_file "$src" "$copy_cap" &&
+        if claim && [ -f "$src" ] && [ ! -L "$src" ] && small_file "$src" "$copy_cap" &&
            rd=$(mktemp -d "$readdir/cheapshot-read.XXXXXX"); then
           f="$rd/$(basename "$src")"
           if bounded cp "$src" "$f" 2>/dev/null && chmod 600 "$f" &&
@@ -1505,11 +1526,13 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
 "
         continue
       fi
-      # A plain (hashless) entry is honoured for a PDF only. The current binary always writes a
-      # hashed entry for an image, so a plain image line is from an older binary or hand-made,
-      # and would pass the original with its GPS and camera metadata (PR #19 review). Used up
-      # either way; an image falls through to the normal redacted deny.
-      if [ -n "$pdf_name" ]; then hit=1; else stale=1; fi
+      # A plain (hashless) entry is never honoured. The current binary always writes a hashed one,
+      # so this is from an older binary or hand-made, and says nothing about what the file holds
+      # (PR #19 review). Used up; the Read falls through to the normal handling. A PDF's note goes
+      # out with every reply, since a long PDF is answered before it is read.
+      if [ -n "$pdf_name" ]; then
+        mask_note="(The allow entry for this PDF came from an older cheapshot binary and was not honoured; update cheapshot, then run allow again.)"
+      else stale=1; fi
       continue
     fi
     line="$exp$tab$p"
@@ -1537,6 +1560,7 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
     keep=""
     printf '%s' "$spent_copies" | while IFS= read -r c; do [ -n "$c" ] && drop_copy "$c"; done
   else
+    give_back
     rm -f "$keep"; keep=""
     [ -n "$fresh" ] && rm -rf "${fresh%/*}"
     # Nothing was used up: the entries are still in the file, so no "not honoured" note either
@@ -1549,22 +1573,22 @@ if [ "$locked" = 1 ] && keep=$(mktemp "$grants/allow.XXXXXX"); then
   # closed, never a second rmdir that could free a peer's fresh lock (PR #303 second review).
   locked=0; drop_dir "$allow_lock"
   if [ "$hit" = 1 ]; then
-    [ -z "$fresh" ] && note allow
-    if [ -n "$fresh" ]; then
-      m="cheapshot: showing the agent a checked copy of $path (pixels only, no location or camera metadata)."
-      # If jq fails here, an empty reply would send the Read to the original, unstripped path.
-      # Deny instead, with a reply built without jq (PR #19 review).
-      if ! printf '%s' "$input" | jq --arg f "$fresh" --arg m "$m" \
-        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-          permissionDecisionReason: "cheapshot: allowed once by the user",
-          updatedInput: (.tool_input | .file_path = $f)}, systemMessage: $m}'; then
-        echo "cheapshot: could not hand over the checked copy; denied the Read instead of passing the original." >&2
-        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over the checked copy, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over the checked copy, so the Read was denied instead of passing the original."}'
-      else
-        # Log and announce only once the allow reply was actually sent (PR #19 second review).
-        echo "$m" >&2
-        note allow
-      fi
+    case "$fresh" in
+      *.pdf) m="cheapshot: showing the agent a checked copy of $path, the whole PDF as it was when you allowed it." ;;
+      *) m="cheapshot: showing the agent a checked copy of $path (pixels only, no location or camera metadata)." ;;
+    esac
+    # If jq fails here, an empty reply would send the Read to the original, unstripped path.
+    # Deny instead, with a reply built without jq (PR #19 review).
+    if ! printf '%s' "$input" | jq --arg f "$fresh" --arg m "$m" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+        permissionDecisionReason: "cheapshot: allowed once by the user",
+        updatedInput: (.tool_input | .file_path = $f)}, systemMessage: $m}'; then
+      echo "cheapshot: could not hand over the checked copy; denied the Read instead of passing the original." >&2
+      printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over the checked copy, so the Read was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over the checked copy, so the Read was denied instead of passing the original."}'
+    else
+      # Log and announce only once the allow reply was actually sent (PR #19 second review).
+      echo "$m" >&2
+      note allow
     fi
     exit 0
   fi
@@ -2175,8 +2199,8 @@ fi
 # A plain allow line for an image was refused above: it came from an older binary, so another
 # `cheapshot allow` from that binary would loop. Say so (PR #19 second review).
 if [ "${stale:-0}" = 1 ] && [ -n "$tgt_img" ]; then
-  # CHE-356: `cheapshot allow` on a .pdf name writes a plain entry (no stripped copy), whatever the
-  # name links to, so a newer binary would loop too: point the user at the image itself.
+  # CHE-356: `cheapshot allow` on a .pdf name that links to an image wrote a plain entry in 0.7.3 and
+  # earlier, and is refused since, so updating would not help: point the user at the image itself.
   user_line="$user_line (The allow entry for this file was not honoured: an allow made through a .pdf name keeps the image's location and camera metadata.)"
 elif [ "${stale:-0}" = 1 ] && [ -n "$noext_img" ]; then
   # CHE-399: the note itself comes from with_img_allow below.

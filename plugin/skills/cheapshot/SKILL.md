@@ -108,7 +108,7 @@ Settings the user controls (never set or unset them yourself):
    you Read the same path again. For an image, that Read returns a copy: the pixels re-encoded as
    an 8-bit sRGB PNG, first frame only (an animated GIF or multi-page TIFF loses the rest), turned
    upright, with no GPS position, camera make or model, capture date, IPTC or XMP. A PDF arrives
-   as the file itself. The allowance lasts five minutes and is used once. The same
+   as a copy of the whole file as it was when the user allowed it. The allowance lasts five minutes and is used once. The same
    applies when the hook denied a Read because OCR found no text in what looks like a
    screenshot, or because cheapshot failed or is missing: the text may have been missed or never
    read, so tell the user and let them look first; do not retry or read it another way. The MCP
@@ -171,11 +171,10 @@ not a hostile agent.
   sweep of that folder holds the lock. `read-copies` is only as
   private as the cheapshot home: anything that can write the home can swap a copy there, so the
   hook refuses a home inside `$TMPDIR` (CHE-920).
-- `allow` of a PDF still passes the file itself, including its document metadata and any EXIF
+- `allow` of a PDF passes a copy of the whole file, including its document metadata and any EXIF
   inside embedded photos.
-- An older cheapshot binary writes a plain allow line for images. This hook refuses a plain
-  line for anything but a PDF, so that Read gets the normal redacted deny (fails closed).
-  Install the binary and the plugin together.
+- An older cheapshot binary (0.7.3 and earlier for a PDF) writes a plain allow line with no hash.
+  This hook refuses it, so that Read gets the normal redacted deny (fails closed). Install the binary and the plugin together.
 - An older hook does not understand the new image entry. For png, jpg, jpeg, webp and gif it
   denies the Read (fails closed), but it does not intercept heic, heif, tif, tiff or bmp at all,
   so on an old plugin those Reads go to the raw file, metadata included.
@@ -208,7 +207,7 @@ not a hostile agent.
 
 ## Who approves the Read of a copy
 
-The hook auto-approves a checked image grant or redeemed ticket by rewriting
+The hook auto-approves a checked image or PDF grant, or a redeemed ticket, by rewriting
 the Read to a fresh copy. This skips the normal permission prompt for that Read.
 A prompt can come from a peer or schedule. An unsandboxed shell running as the
 same user is not stopped by tickets. The ledger records each redemption as `masked`.

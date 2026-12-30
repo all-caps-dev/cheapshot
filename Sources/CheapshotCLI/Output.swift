@@ -39,7 +39,8 @@ public enum Output {
                                            needs a foreground terminal; a speed bump, not a sandbox).
                                            An image is shown as a copy: pixels re-encoded as an
                                            8-bit sRGB PNG, first frame, upright, no metadata
-                                           (no GPS, camera or date); a PDF as the file itself
+                                           (no GPS, camera or date); a PDF as a copy of the
+                                           whole file, its metadata included
           cheapshot mask [--out <f.png>] <image>  write a copy with every redacted or low-confidence
                                            line painted black, allow only that copy (5 minutes),
                                            print its path. The copy, default or --out, is mode 0600.

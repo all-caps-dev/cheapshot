@@ -277,6 +277,7 @@ final class RedactPDFGapTests: XCTestCase {
         let cases: [(Redact.PDFFailure, String, String)] = [
             (.missing, "missing", "no such file"),
             (.unreadable, "unreadable", "not a PDF this engine can read"),
+            (.notPDF, "unreadable", "not a PDF this engine can read"),
             (.tooLarge, "too_large", "the PDF is over the size limit (256 MB)"),
             (.locked, "locked_pdf", "the PDF is password protected"),
             (.overPageCap(pages: 3, cap: 2), "over_page_cap", "3 pages is over the 2-page limit; choose fewer with --pages"),
