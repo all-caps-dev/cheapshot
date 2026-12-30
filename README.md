@@ -30,7 +30,7 @@ claude plugin install cheapshot@all-caps-dev
 claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
-Then start a new session. Sessions already open are not protected. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working. Next: [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it).
+Then start a new session. Sessions already open are not protected. Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working. Next: [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it).
 
 You need a Mac on macOS 13 or newer (it does not run on Linux or Windows), [Homebrew](https://brew.sh), Claude Code 2.1.346 or newer, and a paid Claude plan or a Claude Console account. The plugin's MCP tools need Node 22 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://docs.cheapturn.app/install/#after-updates).
 

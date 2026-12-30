@@ -80,8 +80,7 @@ disk, have Claude read it by path, then send this by itself.
 
 Claude gets a copy of the image with secrets covered. Send `#pixels` within
 five minutes of the Read (each image has its own five-minute window). You need
-plugin 0.2.1 and cheapturn 0.7.2 or later; plugin 0.3.1 needs cheapturn
-0.7.3 or later.
+plugin 0.3.10 and cheapturn 0.8.0 or later.
 
 - **Several images.** One `#pixels` shows up to four images, newest first. It
   lists their names and says how many are left. Send `#pixels` again for the
@@ -116,7 +115,7 @@ See [redaction limits](/redaction/#masked-images), including what a shell outsid
 
 `#originals` sends Claude the unredacted image, once, after two prompts you type.
 Claude Code only (the terminal, the desktop app and T3 Code); not Codex, not MCP.
-It needs plugin 0.3.1 and cheapturn 0.7.3 or later.
+It needs plugin 0.3.10 and cheapturn 0.8.0 or later.
 
 1. After Claude reads an image, type `#originals` and nothing else. Claude gets
    nothing. You see what cheapturn held back in each recent image (up to four,
@@ -421,7 +420,7 @@ pixels. The text does not say which frame it came from, and frames after it
 are not read. A file with more frames than that after a blank first one (a
 long animation that starts on an empty frame), or with a frame that cannot be
 decoded, is an error, which the hook denies like any failed image read. This
-needs a binary later than 0.7.3: an older one reads only the first frame.
+needs cheapturn 0.8.0 or later: an older one reads only the first frame.
 A read from the clipboard still reads the first frame only, the one it would
 mask.
 

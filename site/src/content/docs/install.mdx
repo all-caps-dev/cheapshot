@@ -11,7 +11,7 @@ reads screenshots you paste or drag into a prompt. Both work in the terminal
 and in a local session in the Claude desktop app's **Code** tab. See [what is
 covered](#what-is-covered) before you paste anything private.
 
-The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working.
+Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working.
 
 ## Requirements
 
@@ -83,7 +83,7 @@ both, and is quicker.
 
    You are not protected yet. Step 3 connects cheapturn to Claude.
 
-   Check that it worked. This prints version 0.7.3 or later.
+   Check that it worked. This prints version 0.8.0 or later.
 
    ```bash
    cheapturn --version
@@ -191,7 +191,7 @@ brew install all-caps-dev/tap/cheapturn
 brew install ffmpeg
 ```
 
-Check that it worked. This prints version 0.7.3 or later.
+Check that it worked. This prints version 0.8.0 or later.
 
 ```bash
 cheapturn --version
@@ -522,9 +522,8 @@ cheapturn setup
 ```
 
 Start a new session after updating. In the desktop app, quit with **Command-Q**
-and reopen it first. Masked copies need the `cheapshot`
-plugin 0.2.1 and cheapturn 0.7.2 or later. Plugin 0.3.1 needs cheapturn 0.7.3
-or later for them, for `cheapturn allow` and for `#originals`.
+and reopen it first. Masked copies, `cheapturn allow`
+and `#originals` need the `cheapshot` plugin 0.3.10 and cheapturn 0.8.0 or later.
 
 ## After updates
 
@@ -534,7 +533,7 @@ Updates to other tools can switch protection off. After one, do this:
   a checkout older than #397 (2026-12-21), update your cheapturn checkout and
   [make the launcher again](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md#generate-the-launcher).
   The old launcher stops working when Homebrew upgrades Node. The fix (#397) is
-  in v0.7.3 and on `main`, not in v0.7.2.
+  in v0.7.3 and later, not in v0.7.2.
 - **Codex CLI:** [make the image guard's model list
   again](/codex-image-guard/#install) and restart the Codex daemon.
 - **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a

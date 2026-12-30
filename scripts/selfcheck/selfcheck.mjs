@@ -48,7 +48,7 @@ Environment (lists are colon-separated):
   CHEAPSHOT_SELFCHECK_PROXY_CLONES   other checkouts a proxy runs from (the codex desktop launcher's)
   CHEAPSHOT_SELFCHECK_CODEX_PROXY    codex proxy.ts for the live checks (default: the repo's)
   CHEAPSHOT_SELFCHECK_CODEX_BIN      real codex executable (default: codex on PATH)
-  CHEAPSHOT_BIN                      cheapturn executable (default: cheapturn on PATH)
+  CHEAPSHOT_BIN                      cheapturn executable (default: found on PATH)
   CHEAPSHOT_VISION_LOCK              Vision lock file, passed to scripts/vision-lock.sh`;
 
 // ---------- small helpers ----------
