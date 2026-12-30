@@ -53,7 +53,7 @@ final class AllowWriteFailureTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: allowPath)), before,
                        "a failed write must leave no part of the new record in the allow file")
-        XCTAssertEqual(errs, ["cheapshot: short write to \(allowPath)\n"])
+        XCTAssertEqual(errs, ["cheapturn: short write to \(allowPath)\n"])
         XCTAssertEqual(try strayNames(), [], "no temp file and no lock may be left behind")
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath), "the lock must be released")
     }
@@ -64,7 +64,7 @@ final class AllowWriteFailureTests: XCTestCase {
 
         let left = (try? Data(contentsOf: URL(fileURLWithPath: allowPath))) ?? Data()
         XCTAssertEqual(left, Data(), "a failed first write must not leave a partial record")
-        XCTAssertEqual(errs, ["cheapshot: short write to \(allowPath)\n"])
+        XCTAssertEqual(errs, ["cheapturn: short write to \(allowPath)\n"])
         XCTAssertEqual(try strayNames(), [], "no temp file and no lock may be left behind")
     }
 
@@ -119,7 +119,7 @@ final class AllowWriteFailureTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), targetBytes, "the link's target must not be written")
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: allowPath), target.path,
                        "the link must not be replaced")
-        XCTAssertEqual(errs, ["cheapshot: cannot open \(allowPath): \(String(cString: strerror(ELOOP)))\n"])
+        XCTAssertEqual(errs, ["cheapturn: cannot open \(allowPath): \(String(cString: strerror(ELOOP)))\n"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: lockPath))
     }
 }

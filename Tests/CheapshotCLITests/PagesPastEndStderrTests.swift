@@ -44,7 +44,7 @@ final class PagesPastEndStderrTests: XCTestCase {
                                              "--json", "--stats", "--pages", "2-9", pdf.path], io: io)
         XCTAssertNotEqual(code, 0, box.err)
         // The same pattern as the hook's sed, anchored at the start of a line.
-        let pattern = try NSRegularExpression(pattern: #"^cheapshot: --pages [0-9]*-[0-9]* is outside 1-([0-9]+)"#)
+        let pattern = try NSRegularExpression(pattern: #"^cheapturn: --pages [0-9]*-[0-9]* is outside 1-([0-9]+)"#)
         let counts = box.err.split(separator: "\n").compactMap { line -> String? in
             let s = String(line)
             guard let m = pattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),

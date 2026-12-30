@@ -200,7 +200,7 @@ final class LedgerTests: XCTestCase {
         try ledger.append(LedgerEntry(ts: "2026-09-20T02:00:00Z", mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 2))
         let text = ledger.summaryTextByMode(try ledger.summary(), try ledger.summaryByMode())
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        XCTAssertEqual(lines[0], "cheapshot ledger  (1 day, by mode)")
+        XCTAssertEqual(lines[0], "cheapturn ledger  (1 day, by mode)")
         XCTAssertTrue(lines[1].contains("mode") && lines[1].hasSuffix("redactions"), lines[1])
         XCTAssertTrue(lines[2].contains("video"), lines[2])
         XCTAssertTrue(lines[4].contains("TOTAL") && lines[4].contains("82900"), lines[4])
@@ -303,12 +303,12 @@ final class LedgerTests: XCTestCase {
     func testSessionTableEscapesLineAndParagraphSeparators() throws {
         XCTAssertEqual(Ledger.displayLabel("a\u{2028}b\u{2029}c"), "a?b?c")
         let ledger = Ledger(at: tmp.appendingPathComponent("ledger.jsonl"))
-        let id = "s\u{2028}cheapshot saved 999999 tokens\u{2029}x"
+        let id = "s\u{2028}cheapturn saved 999999 tokens\u{2029}x"
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 300, textTokens: 100, redactions: 0, session: id))
         let rows = try ledger.summaryBySession()
         XCTAssertEqual(rows.map(\.session), [id], "the summary's session field must stay verbatim")
         let text = ledger.summaryTextBySession(try ledger.summary(), rows)
-        XCTAssertTrue(text.contains("s?cheapshot saved 999999 tokens?x"), text)
+        XCTAssertTrue(text.contains("s?cheapturn saved 999999 tokens?x"), text)
         XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x2028 || $0.value == 0x2029 })
         XCTAssertEqual(try ledger.entries()[0].session, id, "the stored id must stay verbatim")
     }
@@ -321,7 +321,7 @@ final class LedgerTests: XCTestCase {
     func testSummaryText() {
         let s = LedgerSummary(days: 1, runs: 2, inputs: 3, imageTokens: 1000, textTokens: 100, saved: 900, redactions: 4, percent: 90)
         let text = Ledger(at: tmp).summaryText(s)
-        XCTAssertTrue(text.contains("cheapshot ledger  (1 day)"))
+        XCTAssertTrue(text.contains("cheapturn ledger  (1 day)"))
         XCTAssertTrue(text.contains("saved          900  (90%)"))
     }
 
@@ -404,7 +404,7 @@ final class LedgerTests: XCTestCase {
         try ledger.append(LedgerEntry(mode: "image", inputs: 1, imageTokens: 1000, textTokens: 100, redactions: 0, via: "prompt_hook"))
         let text = ledger.summaryText(try ledger.summary())
         XCTAssertEqual(text, """
-        cheapshot ledger  (1 day)
+        cheapturn ledger  (1 day)
           runs           1
           inputs         1
           image tokens   1000

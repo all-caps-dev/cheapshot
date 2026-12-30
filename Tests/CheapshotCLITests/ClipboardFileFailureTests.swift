@@ -40,7 +40,7 @@ final class ClipboardFileFailureTests: XCTestCase {
 
         let r = await run(["--clipboard"], clipboard: clip)
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: cannot read the PDF copied to the clipboard\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read the PDF copied to the clipboard\n")
         XCTAssertFalse(r.err.contains(fakeKey), "the corrupt file's bytes must not be echoed")
         XCTAssertFalse(r.err.contains("corrupt.pdf"), "a copied file's path is never printed")
         XCTAssertEqual(r.out, "", "nothing was read, so nothing is printed")
@@ -56,7 +56,7 @@ final class ClipboardFileFailureTests: XCTestCase {
 
         let r = await run(["--clipboard"], clipboard: clip)
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: cannot read the file copied to the clipboard as an image\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read the file copied to the clipboard as an image\n")
         XCTAssertFalse(r.err.contains("file copied to the clipboard: "), "the generic read-error branch must not catch this")
         XCTAssertFalse(r.err.contains(fakeKey), "the text file's bytes must not be echoed")
         XCTAssertFalse(r.err.contains("notes.png"), "a copied file's path is never printed")

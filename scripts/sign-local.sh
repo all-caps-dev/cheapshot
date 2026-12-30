@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -le 1 ] || { echo "usage: sign-local.sh [--notarize <keychain-profile>] [binary]" >&2; exit 2; }
-bin="${1:-./cheapshot}"
+bin="${1:-./cheapturn}"
 test -f "$bin" || { echo "sign-local.sh: no binary at $bin (run make build first)" >&2; exit 1; }
 test ! -L "$bin" || { echo "sign-local.sh: $bin is a symlink; pass the binary itself" >&2; exit 1; }
 
@@ -80,7 +80,7 @@ fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp:?}"' EXIT
-zip="$tmp/cheapshot-local.zip"
+zip="$tmp/cheapturn-local.zip"
 ditto -c -k --norsrc "$bin" "$zip"
 # notarytool exits 0 even for Invalid, so the status line decides, as in release.yml.
 xcrun notarytool submit "$zip" --keychain-profile "$profile" --wait --timeout 30m \

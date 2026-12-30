@@ -54,7 +54,7 @@ elif [ "$timeout" -le "$pdf_budget" ] 2>/dev/null; then bad "hook timeout $timeo
 c=$d/mcp_config.json
 jq -e '.mcpServers | keys == ["ocr"]' "$c" >/dev/null 2>&1 || bad "mcp_config.json must define one server, ocr (agy names it cheapshot_ocr)"
 test "$(jq -r '.mcpServers.ocr.command' "$c")" = npx || bad "mcp_config.json must launch npx"
-want="cheapshot-mcp@$(jq -r .version mcp/package.json)"
+want="cheapturn-mcp@$(jq -r .version mcp/package.json)"
 jq -e --arg w "$want" '.mcpServers.ocr.args == ["-y", $w]' "$c" >/dev/null 2>&1 ||
   bad "mcp_config.json args must be [\"-y\", \"$want\"], got $(jq -c '.mcpServers.ocr.args' "$c" 2>/dev/null)"
 jq -e '.mcpServers.ocr.timeoutSeconds == 600 and .mcpServers.ocr.tools.cheapshot_ocr.eager == true and .mcpServers.ocr.tools.cheapshot_video.eager == true' "$c" >/dev/null 2>&1 ||
@@ -76,11 +76,11 @@ if test -f "$r"; then
 else bad "$r missing"; fi
 
 # Skill frontmatter: name and description.
-k=$d/skills/cheapshot/SKILL.md
+k=$d/skills/cheapturn/SKILL.md
 if test -f "$k"; then
   head -1 "$k" | grep -q '^---$' || bad "SKILL.md needs frontmatter"
   fm=$(sed -n '2,/^---$/p' "$k")
-  printf '%s\n' "$fm" | grep -q '^name: cheapshot$' || bad "SKILL.md name must be cheapshot"
+  printf '%s\n' "$fm" | grep -q '^name: cheapturn$' || bad "SKILL.md name must be cheapturn"
   printf '%s\n' "$fm" | grep -q '^description: .\{40,\}' || bad "SKILL.md needs a description"
   for t in read_file run_command cheapshot_ocr cheapshot_video cheapshot_ledger; do
     grep -q "$t" "$k" || bad "SKILL.md must name $t"

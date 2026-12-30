@@ -1,57 +1,57 @@
 ---
 title: Use
-description: The cheapshot command in the terminal, its options, and the exit codes.
+description: The cheapturn command in the terminal, its options, and the exit codes.
 ---
 
-This page is for the `cheapshot` command in a terminal. If you use the plugin in
+This page is for the `cheapturn` command in a terminal. If you use the plugin in
 the Claude desktop app, you do not need it: give Claude the path of a screenshot,
 as on the [install page](/install/#try-it).
 
 Most runs are one command and a file:
 
 ```bash
-cheapshot shot.png                 # OCR one file, redacted
-cheapshot report.pdf               # PDF, text layer or OCR per page
-cheapshot --pages 3-5 report.pdf   # a page range
-cheapshot --cleanshot              # newest CleanShot capture (falls back to ~/Desktop)
-cheapshot --cleanshot 3            # newest three
-cheapshot --newest ~/Desktop 2     # newest two in any folder
-cheapshot --raw shot.png           # skip redaction for this run
-cheapshot redaction off            # skip it for every run, until: cheapshot redaction on
-cheapshot --json shot.png          # structured output: text, lines with boxes, redaction counts
-cheapshot --stats shot.png         # token savings to stderr
-cheapshot --rules my-rules.json shot.png   # extra redaction rules
-cheapshot --preset secrets-only shot.png   # only keys, tokens and passwords
-cheapshot --list-rules            # the built-in rules, on or off
-cheapshot mask shot.png           # a copy with redacted lines painted black
-cheapshot redact --beside shot.png # the same for images and PDFs, next to the original
-cat notes.txt | cheapshot --text - # redact text with no OCR at all
-cheapshot --clipboard             # the copied file or image
-cheapshot --clipboard --clipboard-out   # and put the redacted result back
+cheapturn shot.png                 # OCR one file, redacted
+cheapturn report.pdf               # PDF, text layer or OCR per page
+cheapturn --pages 3-5 report.pdf   # a page range
+cheapturn --cleanshot              # newest CleanShot capture (falls back to ~/Desktop)
+cheapturn --cleanshot 3            # newest three
+cheapturn --newest ~/Desktop 2     # newest two in any folder
+cheapturn --raw shot.png           # skip redaction for this run
+cheapturn redaction off            # skip it for every run, until: cheapturn redaction on
+cheapturn --json shot.png          # structured output: text, lines with boxes, redaction counts
+cheapturn --stats shot.png         # token savings to stderr
+cheapturn --rules my-rules.json shot.png   # extra redaction rules
+cheapturn --preset secrets-only shot.png   # only keys, tokens and passwords
+cheapturn --list-rules            # the built-in rules, on or off
+cheapturn mask shot.png           # a copy with redacted lines painted black
+cheapturn redact --beside shot.png # the same for images and PDFs, next to the original
+cat notes.txt | cheapturn --text - # redact text with no OCR at all
+cheapturn --clipboard             # the copied file or image
+cheapturn --clipboard --clipboard-out   # and put the redacted result back
 
-cheapshot --video screen.mp4       # screen recording to a timestamped transcript
-cheapshot --ledger                 # cumulative savings across every run
-cheapshot --ledger --days 7        # savings for the last week
+cheapturn --video screen.mp4       # screen recording to a timestamped transcript
+cheapturn --ledger                 # cumulative savings across every run
+cheapturn --ledger --days 7        # savings for the last week
 ```
 
-`cheapshot allow <path>` lets the next Read of that image or PDF through the
+`cheapturn allow <path>` lets the next Read of that image or PDF through the
 [Claude Code](/claude-code/) plugin's hook for five minutes.
 
 Two forms are plumbing for the plugin's `#pixels` hooks, not for typing:
-`cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
+`cheapturn prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]` reads a
 prompt on stdin, writes a masked copy and a one-time ticket for each image it
-names after `#pixels`, and prints one JSON line; `cheapshot mask --redeem <path>
+names after `#pixels`, and prints one JSON line; `cheapturn mask --redeem <path>
 [--via <how>] [--session <id>] [--sha256] [--sealed]` uses that ticket once and prints the copy's
 path (with `--sha256`, the ticket's hash of the copy on a second line). It uses only a ticket
-that carries cheapshot's seal; `--sealed` makes a binary too old to check that refuse. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
-`cheapshot warm` is the plugin's too: it loads Vision's models ahead of a read.
+that carries cheapturn's seal; `--sealed` makes a binary too old to check that refuse. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
+`cheapturn warm` is the plugin's too: it loads Vision's models ahead of a read.
 
-`cheapshot setup` connects cheapshot to Claude Code ([install page](/install/)). It exits
+`cheapturn setup` connects cheapturn to Claude Code ([install page](/install/)). It exits
 0 when you are protected and 1 when you are not yet, with the reason.
 
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
 3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a `--clipboard-out` masked
-copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a
+copy OCR could not prove safe, a copy `cheapturn redact` refused, a failed `cheapturn warm`, or a
 `--text --cost-of` run that could not be priced (the text still prints).
 
 Screenshots of code keep their shape: lines in a fixed-width font are wrapped in a code fence
@@ -65,19 +65,19 @@ object that switches built-in rules off; see [Redaction](/redaction/#rules-file-
 ## Input modes
 
 Every run starts by naming what to read. Pass one or more files directly
-(`cheapshot <file.png|file.pdf> [more ...]`), or let cheapshot find them:
-`cheapshot --newest [dir] [n]` takes the newest `n` PNG, JPEG, WebP, GIF or PDF
-files in a folder and `cheapshot --cleanshot [n]` takes the newest `n` CleanShot
+(`cheapturn <file.png|file.pdf> [more ...]`), or let cheapturn find them:
+`cheapturn --newest [dir] [n]` takes the newest `n` PNG, JPEG, WebP, GIF or PDF
+files in a folder and `cheapturn --cleanshot [n]` takes the newest `n` CleanShot
 captures of those types. Two modes
-skip image OCR entirely: `cheapshot --video <file.mp4>` walks a screen
-recording, and `cheapshot --text <file|->` redacts text that is already text
+skip image OCR entirely: `cheapturn --video <file.mp4>` walks a screen
+recording, and `cheapturn --text <file|->` redacts text that is already text
 (`-` reads stdin); `--cost-of <file>` with it names the image or PDF the text came
 from and writes one ledger line pricing that file from its sizes alone (see
-[Ledger](/ledger/#text-with-a-known-source---cost-of)). A text file named like any other input (`cheapshot notes.txt`,
+[Ledger](/ledger/#text-with-a-known-source---cost-of)). A text file named like any other input (`cheapturn notes.txt`,
 or any extension macOS types as text) is read the same way, with no OCR; a
 name that is not a PDF or text still goes to the image decoder. macOS types
 `.ts` as an MPEG-2 transport stream, so a TypeScript file named `.ts` goes to
-the image decoder and fails; use `cheapshot --text` for it. Text is read as
+the image decoder and fails; use `cheapturn --text` for it. Text is read as
 NUL-free UTF-8, or as UTF-16 when the file opens with a byte order mark, as Windows
 tools write it, and `--text <file>` and `--text -` read it the same way. Input
 with no UTF-16 mark that contains a NUL byte or invalid UTF-8 is refused with exit 1: stdin
@@ -89,37 +89,37 @@ separators, as from `env -0` or `find -print0`, into line breaks with `tr '\0' '
 (deleting them glues records together, which can hide a key from rules that match whole words).
 A symlink is typed by the file it points at, not by its own name.
 A text file over 50 MB is refused before it is read (`text file too
-large`, exit 1); pass it to `cheapshot --text` instead. An RTF, HTML or XML
+large`, exit 1); pass it to `cheapturn --text` instead. An RTF, HTML or XML
 file read by name (either way) is also redacted as decoded text: when a secret
 in it is written with a character reference or an RTF escape, or split by a
 tag, comment, CDATA section or RTF group, the output is the redacted decoded
 text (for HTML and XML with an escape only, the source with its references
 decoded); otherwise it is the source, redacted as before. Stdin (`--text -`)
 has no name and reads as plain text. `--no-text-files`
-sends text names to the image decoder as well (cheapshot-mcp passes it, so its
-tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]` reports instead of
-reading anything. `cheapshot --clipboard` reads what you copied
-(below), and `cheapshot --list-rules` lists the built-in rules.
+sends text names to the image decoder as well (cheapturn-mcp passes it, so its
+tool reads images and PDFs only). `--clipboard` keeps its own reader. `cheapturn --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]` reports instead of
+reading anything. `cheapturn --clipboard` reads what you copied
+(below), and `cheapturn --list-rules` lists the built-in rules.
 
 ### Clipboard
 
-`cheapshot --clipboard` reads the one file copied in Finder (an
+`cheapturn --clipboard` reads the one file copied in Finder (an
 image or a PDF), else the image on the clipboard (PNG, TIFF, JPEG or HEIC), and
 prints the redacted text with the same counts, JSON and ledger line as a file
 read. In `--json` the entry has `"file": "clipboard"` and `"source": "image"`
 or `"file_url"`; a copied PDF puts its hash and page count under `"document"`,
 never its path. macOS only.
 
-Clipboard text is never read: use `pbpaste | cheapshot --text -` for that.
+Clipboard text is never read: use `pbpaste | cheapturn --text -` for that.
 `--raw` is a usage error with it (only
-[`cheapshot redaction off`](/redaction/#turn-redaction-off) turns its redaction off), and so are files,
+[`cheapturn redaction off`](/redaction/#turn-redaction-off) turns its redaction off), and so are files,
 `--pages` and the other input modes. Blank text is a failure, stricter than a
 file read: exit 1, or exit 3 when a screenshot-like image is still blank after
 the retry (likely a cold start, so try again).
 
 Add `--clipboard-out` to put the result back as the clipboard's only item, the
 same type as the input. An image, copied bytes or a copied image file, goes
-back as a masked PNG from the same masker as [`cheapshot mask`](#masked-copy).
+back as a masked PNG from the same masker as [`cheapturn mask`](#masked-copy).
 A copied PDF goes back as its redacted text. Without `--clipboard-out` the
 clipboard is never written.
 
@@ -179,14 +179,14 @@ differently: see [savings by vendor](/introduction/#savings-by-vendor).
 A PDF page counts by Anthropic's rule for PDFs
 ([PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs), pages read 2026-12-21):
 the page's image, at most 1,568 tokens on every model, plus the text extracted
-from the page. Cheapshot estimates that text from the PDF's own text layer, at
+from the page. Cheapturn estimates that text from the PDF's own text layer, at
 four characters per token; a page with no text layer adds only its image. The
 image is an estimate too: Anthropic says pages are drawn "at dimensions you don't
 control" ([source](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#oversized-image-error)),
-so cheapshot assumes twice the page's size in points, which puts a Letter
+so cheapturn assumes twice the page's size in points, which puts a Letter
 page at 1,496 tokens. If the API renders pages smaller, the real saving is lower.
 `CHEAPSHOT_IMAGE_TIER` does not change PDF figures. This rule came in
-cheapshot 0.7.3 (#398); 0.7.2 and earlier count a page as an image alone.
+cheapturn 0.7.3 (#398); 0.7.2 and earlier count a page as an image alone.
 
 ### JSON output
 
@@ -194,7 +194,7 @@ The payload is one object: `version`, `results[]`, the run totals
 `image_tokens` and `text_tokens`, each the sum over `results[]`, and
 `redacted`: `true` when redaction ran, `false` for a `--raw` run, whose `text`
 is the OCR text as recognized. While
-[`cheapshot redaction off`](/redaction/#turn-redaction-off) is in
+[`cheapturn redaction off`](/redaction/#turn-redaction-off) is in
 effect, `redacted` is `false` and `redaction_switch` is `"off"`; the key is
 absent otherwise. `redacted` is on every payload, so treat a
 payload without it (a binary older than 0.7.1) as unknown, not as redacted.
@@ -223,7 +223,7 @@ Image results can also carry four more fields:
 - `screenshot_like`: the image heuristic that gated that retry.
 - `thin`: true when the page printed left too much of the text a fast probe
   saw unread. Some lines are missing. Read it on its own: it can be true with
-  `retried` false, when a tall image's banded read was full but cheapshot
+  `retried` false, when a tall image's banded read was full but cheapturn
   printed the unbanded page instead. Newer than the other three: a result
   without it comes from an older binary.
 
@@ -295,7 +295,7 @@ the redaction hid.
 
 The converse is not true. `redactions: {}` does not make the pixels safe.
 Lines under `--min-conf` are dropped before redaction, so they are never
-checked, and neither is text that OCR did not see. `cheapshot mask` paints lines
+checked, and neither is text that OCR did not see. `cheapturn mask` paints lines
 under the floor as well as redacted ones, but it finds them with the same OCR,
 so it cannot cover text OCR missed, and on an image that read blank it paints
 nothing. Have a person look at the masked copy before it is shared.
@@ -306,7 +306,7 @@ In Claude Code, type `#pixels` after Claude reads an image, or `#pixels shot.png
 to pick one. Claude gets a masked copy, once, within five minutes. The steps are
 on the [Claude Code page](/claude-code/#masked-images).
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapturn redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -315,8 +315,8 @@ on the [Claude Code page](/claude-code/#masked-images).
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
-> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapturn recorded: `cheapturn allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapturn finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapturn mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
@@ -324,15 +324,15 @@ See [redaction limits](/redaction/#masked-images), including what a shell outsid
 
 ## Masked copy
 
-`cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
+`cheapturn mask [--out <f.png>] <image>` writes a copy of the image with every
 redacted or low-confidence line painted black and prints its path. The default folder
-is `cheapshot-masked/` in the cheapshot folder (`$CHEAPSHOT_HOME`, else
+is `cheapshot-masked/` in the cheapturn folder (`$CHEAPSHOT_HOME`, else
 `~/Library/Application Support/cheapshot`); before 0.7.2 it was
 `$TMPDIR/cheapshot-masked/`. An agent shell whose sandbox may write only
-`$TMPDIR` can no longer run `cheapshot mask` without `--out`: run it in your own
+`$TMPDIR` can no longer run `cheapturn mask` without `--out`: run it in your own
 terminal. Mask always runs every built-in rule, whatever
 the rules file's preset or switches say. It does not take PDFs; use
-[`cheapshot redact`](#redacted-copies) for those.
+[`cheapturn redact`](#redacted-copies) for those.
 
 - The copy is mode 0600, in the default folder and at `--out` alike.
 - Each run without `--out` deletes copies in the default folder older than 1
@@ -344,7 +344,7 @@ the rules file's preset or switches say. It does not take PDFs; use
   folder, owned by another user, or not mode 0700. The error gives the `chmod`
   that fixes it.
 - Mask and allow refuse to add an entry when the grants folder
-  (`grants/` in the cheapshot folder, where the entries live) fails the same
+  (`grants/` in the cheapturn folder, where the entries live) fails the same
   checks, and write nothing anywhere else.
 - Mask refuses to write a copy or add an allow entry when a screenshot-like
   image, or one OCR had to retry, reads blank with nothing to
@@ -365,7 +365,7 @@ the rules file's preset or switches say. It does not take PDFs; use
   digit, that the full read leaves less than half covered is painted, and so
   is every rule hit in the fast pass's text.
 
-`cheapshot mask` paints every line a hit touches, including a custom rule
+`cheapturn mask` paints every line a hit touches, including a custom rule
 whose match spans three or more lines, a rule that names a blank line, and a
 two-line secret with a blank OCR line between its halves, or with a line OCR
 read under the confidence floor between them (the text output drops that line
@@ -401,20 +401,20 @@ also paints the lines on both sides of that fence.
 
 ## Redacted copies
 
-`cheapshot redact` writes a copy of each image or PDF with every redacted line
+`cheapturn redact` writes a copy of each image or PDF with every redacted line
 painted black. The original is never changed.
 
 ```bash
-cheapshot redact --beside shot.png
+cheapturn redact --beside shot.png
 ```
 
 ```bash
-cheapshot redact --out-dir ~/Desktop/redacted report.pdf
+cheapturn redact --out-dir ~/Desktop/redacted report.pdf
 ```
 
 Say where the copies go: `--beside` puts each one next to its original, and
 `--out-dir <dir>` puts them all in one folder. `shot.png` becomes
-`shot-redacted.png`. A type cheapshot can read but not write, such as WebP, comes
+`shot-redacted.png`. A type cheapturn can read but not write, such as WebP, comes
 out as PNG.
 
 A PDF copy is pictures of the pages. Search, copy and screen readers find no text
@@ -432,7 +432,7 @@ in it.
   `--min-conf` can only raise the floor.
 
 Look at a copy before you share it: text OCR missed is not covered. The run exits
-3 when cheapshot refused a copy, and nothing is written for that file.
+3 when cheapturn refused a copy, and nothing is written for that file.
 
 ## Recognition
 
@@ -446,7 +446,7 @@ confident. A copy shifted by a pixel or two stays, and redaction covers both.
 
 ### Speed and memory
 
-On an image taller than 512 px, cheapshot starts a helper copy of itself, and
+On an image taller than 512 px, cheapturn starts a helper copy of itself, and
 the two read the bands side by side. The pages of a PDF with four pages or more
 are shared out the same way. A helper takes 105 to 310 MB while the read
 runs, more on a larger image. The setting has three values, and none of them
@@ -461,7 +461,7 @@ changes the text or what is redacted:
 Set it for one run:
 
 ```bash
-CHEAPSHOT_SPEED=low-memory cheapshot shot.png
+CHEAPSHOT_SPEED=low-memory cheapturn shot.png
 ```
 
 To set it for every run, the plugins' included, put this in

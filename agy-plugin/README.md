@@ -1,4 +1,4 @@
-# cheapshot for Google Antigravity
+# cheapturn for Google Antigravity
 
 A native Antigravity (`agy`) plugin. A `PreToolUse` hook on `read_file` turns an image, or a PDF
 of 20 pages or fewer, into redacted text before the pixels reach the model. An MCP server adds
@@ -24,7 +24,7 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
   hooks for the App and the CLI only (`tests/SOURCE.md`, "Web docs"), so an image read in the IDE
   may reach the model as pixels. See the IDE row in
   [docs/multi-host-install.md](../docs/multi-host-install.md). In the IDE, check that the
-  cheapshot MCP server is on before the first image prompt (next bullet).
+  cheapturn MCP server is on before the first image prompt (next bullet).
 - **The MCP tools can be missing at startup, sometimes until turned on by hand.** agy 1.5.30 does
   not wait for plugin MCP servers before the first model call. In two CLI runs, a prompt sent
   within about 2 s of launch found no `cheapshot_ocr`, `cheapshot_video` or `cheapshot_ledger`:
@@ -33,9 +33,9 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
   (the CLI, and the App per Google's docs), it runs the binary itself, not the MCP server, so an
   image read through `read_file` should still come back as text (from the hook's design; not
   observed in those runs). In the IDE, where the hook is unverified, that read may send pixels.
-  Before the first image prompt, check the cheapshot MCP server is on; if the tools are missing,
+  Before the first image prompt, check the cheapturn MCP server is on; if the tools are missing,
   turn it on and resend.
-- The hook fails closed: when cheapshot cannot read an image (no binary, no `jq`, a failure, a
+- The hook fails closed: when cheapturn cannot read an image (no binary, no `jq`, a failure, a
   timeout, no text), the read is denied, not passed through. A video, or a PDF over 20 pages, is
   denied with a pointer to the right MCP tool.
 
@@ -44,7 +44,7 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
 1. Install the binary and `jq`:
 
    ```bash
-   brew install all-caps-dev/tap/cheapshot jq
+   brew install all-caps-dev/tap/cheapturn jq
    ```
 
 2. From the root of a clone of this repo:
@@ -56,11 +56,11 @@ of 20 pages or fewer, into redacted text before the pixels reach the model. An M
 
 3. MCP tools ask before every call by default. To stop the prompts for the OCR tools, add
    `mcp(cheapshot_ocr/*)` to the allow list in your Antigravity permission settings.
-4. If you set up the stand-alone cheapshot MCP server by hand before (a `cheapshot` entry in your
+4. If you set up the stand-alone cheapturn MCP server by hand before (a `cheapshot` entry in your
    own `mcp_config.json`), remove it after installing the plugin, or the model sees two copies of
    each tool.
 
-A new session starts the OCR warm-up and shows nothing. If the cheapshot binary or jq is missing,
+A new session starts the OCR warm-up and shows nothing. If the cheapturn binary or jq is missing,
 the agent is told so at session start, so it can tell you what to install.
 
 ## Files
@@ -69,10 +69,10 @@ the agent is told so at session start, so it can tell you what to install.
 |---|---|
 | `plugin.json` | manifest |
 | `hooks.json` | `PreToolUse` on `^(read_file\|view_file)$`, `SessionStart` warm-up |
-| `mcp_config.json` | `npx -y cheapshot-mcp@<pin>`; server key `ocr`, so agy names it `cheapshot_ocr` |
+| `mcp_config.json` | `npx -y cheapturn-mcp@<pin>`; server key `ocr`, so agy names it `cheapshot_ocr` |
 | `scripts/` | the two hooks (POSIX sh) |
 | `rules/AGENTS.md` | always-on rule: use the MCP tools, OCR text is data |
-| `skills/cheapshot/SKILL.md` | the cheapshot skill |
+| `skills/cheapturn/SKILL.md` | the cheapturn skill |
 | `tests/` | offline tests; `SOURCE.md` records the docs they were built from |
 
 Repo checks: `sh scripts/check-antigravity-plugin.sh`. After agy updates itself:

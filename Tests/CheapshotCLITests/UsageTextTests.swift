@@ -51,26 +51,26 @@ final class UsageTextTests: XCTestCase {
         let escaped = NSRegularExpression.escapedPattern(for: token)
         let pattern = token.hasPrefix("-")
             ? "(?<![A-Za-z0-9-])\(escaped)(?![A-Za-z0-9-])"
-            : "cheapshot \(escaped)(?![A-Za-z0-9-])"
+            : "cheapturn \(escaped)(?![A-Za-z0-9-])"
         return usage.range(of: pattern, options: .regularExpression) != nil
     }
 
     /// The matcher itself: a flag hidden inside a longer flag, or a subcommand word in prose,
     /// is not enough.
     func testWholeTokenMatcher() {
-        XCTAssertTrue(Self.names("--clipboard", in: "  cheapshot --clipboard   read"))
+        XCTAssertTrue(Self.names("--clipboard", in: "  cheapturn --clipboard   read"))
         XCTAssertFalse(Self.names("--clipboard", in: "  --clipboard-out  then"))
         XCTAssertFalse(Self.names("--rules", in: "  --all-rules  ignore"))
         XCTAssertFalse(Self.names("--ledger", in: "  --no-ledger  do not record"))
         XCTAssertTrue(Self.names("--version", in: "  --version\n"))
-        XCTAssertTrue(Self.names("mask", in: "  cheapshot mask [--out <f.png>] <image>"))
+        XCTAssertTrue(Self.names("mask", in: "  cheapturn mask [--out <f.png>] <image>"))
         XCTAssertFalse(Self.names("mask", in: "every line of a mask is painted"))
     }
 
     func testUsageHasTheExpectedShape() {
         let usage = Output.usage()
         XCTAssertTrue(
-            usage.hasPrefix("cheapshot \(cheapshotVersion) - on-device screenshot OCR for AI agents\n"),
+            usage.hasPrefix("cheapturn \(cheapshotVersion) - on-device screenshot OCR for AI agents\n"),
             "usage must open with the version banner on its own line, got: \(usage.prefix(80))"
         )
         XCTAssertTrue(usage.contains("EXIT CODES"), "usage must document exit codes")
@@ -81,7 +81,7 @@ final class UsageTextTests: XCTestCase {
     /// support only when --help holds all three strings (CHE-916): rewording one turns #pixels off.
     func testUsageKeepsThePixelsProbeStrings() {
         let usage = Output.usage()
-        XCTAssertTrue(usage.contains("cheapshot prompt-pixels "))
+        XCTAssertTrue(usage.contains("cheapturn prompt-pixels "))
         XCTAssertTrue(usage.contains("[--sha256]"))
         XCTAssertTrue(usage.contains("[--sealed]"))
     }

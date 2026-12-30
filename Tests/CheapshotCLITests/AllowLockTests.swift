@@ -56,7 +56,7 @@ final class AllowLockTests: XCTestCase {
         XCTAssertLessThan(waited, 3, "and then gives up")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowPath), "busy must write nothing")
         XCTAssertEqual(errs.count, 1, errs.joined())
-        XCTAssertEqual(errs.first, "cheapshot: the allow file \(allowPath) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
+        XCTAssertEqual(errs.first, "cheapturn: the allow file \(allowPath) is busy (another cheapturn is reading it); nothing was allowed. Run the command again.\n")
         var isDir: ObjCBool = false
         XCTAssertTrue(FileManager.default.fileExists(atPath: lockPath, isDirectory: &isDir) && isDir.boolValue,
                       "the holder's lock must stay")

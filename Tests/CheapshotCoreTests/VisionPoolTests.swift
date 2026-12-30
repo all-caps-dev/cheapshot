@@ -80,7 +80,7 @@ final class VisionPoolTests: XCTestCase {
     /// much longer than `grace` once its own work is done, and are not tried again. What this process read itself is kept.
     func testABrokenHelperGivesNoAnswer() throws {
         let image = try Self.image(300, 1800)            // tall enough for two helpers
-        let broken = ["missing": "/nonexistent/cheapshot", "exits": "/usr/bin/false",
+        let broken = ["missing": "/nonexistent/cheapturn", "exits": "/usr/bin/false",
                       "nonsense": try script("head -c 64 /dev/zero; sleep 1"),
                       "echo": "/bin/cat", "hangs": try script("exec sleep 30")]
         for (name, path) in broken {
@@ -385,7 +385,7 @@ final class VisionPoolTests: XCTestCase {
     /// The built binary, ready to be started as a helper.
     private func helperBinary() throws -> String {
         let built = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("cheapshot")
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: built.path), "no cheapshot binary beside the test bundle")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: built.path), "no cheapturn binary beside the test bundle")
         // macOS keeps compiled Vision models per program name (~/Library/Caches/<name>), and two different
         // builds using one name at once fail each other's reads. So the helpers run as a copy with a name
         // of its own, away from an installed cheapshot.
@@ -397,7 +397,7 @@ final class VisionPoolTests: XCTestCase {
         // Under a new name macOS prepares its models again, and a helper is given up after 3 seconds.
         let warm = try Process.run(copy, arguments: ["warm"])
         warm.waitUntilExit()
-        XCTAssertEqual(warm.terminationStatus, 0, "cheapshot warm")
+        XCTAssertEqual(warm.terminationStatus, 0, "cheapturn warm")
         return copy.path
     }
 

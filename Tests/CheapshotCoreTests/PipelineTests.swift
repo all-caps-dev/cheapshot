@@ -671,7 +671,7 @@ final class PipelineTests: XCTestCase {
         XCTAssertThrowsError(try Pipeline.readTextFile(path: link.path, redaction: .raw)) { error in
             // The size is unknown here, so the case carries nil and the message gives none (CHE-354).
             XCTAssertEqual(error as? Pipeline.ReadError, .textTooLarge(bytes: nil))
-            XCTAssertEqual("\(error)", "text file too large (over the 50 MB limit); use cheapshot --text")
+            XCTAssertEqual("\(error)", "text file too large (over the 50 MB limit); use cheapturn --text")
         }
     }
 

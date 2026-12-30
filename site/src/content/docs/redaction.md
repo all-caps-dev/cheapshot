@@ -94,7 +94,7 @@ spaces, a bare SSN or phone number after its word, the wider card, key block,
 URL and `Authorization` readings in the table) are used only when the result
 shows nothing that the file's result without them hides; where it would, the
 file is read as before, and may still show a value these readings hide in plain
-text. cheapshot picks between several readings of such a file by what each one
+text. cheapturn picks between several readings of such a file by what each one
 masks, so one more mask could otherwise change the pick.
 
 `SECRET` only fires after a credential keyword (`password`, `passwd`, `pwd`,
@@ -197,7 +197,7 @@ rules that need a key word in front of the value: `SECRET`, `BEARER`,
 `account`. Shape rules (phone, card, routing, email, IP) and custom rules still
 match one box at a time, so a row of table cells prints as it did. When a hit
 takes the space between two boxes, its token prints in both and counts once.
-`cheapshot mask` reads rows the same way and paints every box from the key to
+`cheapturn mask` reads rows the same way and paints every box from the key to
 the value, and it paints the whole box of every line the text output changed.
 
 A fence line between two boxes of one row (a monospaced key beside an unfenced
@@ -221,7 +221,7 @@ A form often sets a tall label beside two short lines, one over the other: a
 caption and, under it, the value. The caption joins the label's row and the
 value is left out of it. Boxes left out of a row are read once more as one
 line, together with the boxes of that row they sit beside, by the same key-word
-rules, so the value under `Password:` is hidden and `cheapshot mask` paints it.
+rules, so the value under `Password:` is hidden and `cheapturn mask` paints it.
 The same holds the other way round, for a label under a caption with a tall
 value beside both. Text in that place reads as it would right beside the
 label: a hint (`At least 8 characters`) stays, a second line of a table
@@ -265,7 +265,7 @@ A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
 such as `creds-begin\n[0-9a-f]{20}` still matches when the fence falls between
 its lines. Each line such a hit covers becomes `[NAME]` and the fence
-lines stay, so the line count does not change, and `cheapshot mask` paints the
+lines stay, so the line count does not change, and `cheapturn mask` paints the
 hit too.
 
 ## Custom rules
@@ -290,7 +290,7 @@ so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
 `--stats`: that is the shape a later rule treats as already redacted. Two names
 that differ only in case (`host` and `HOST`) are refused as duplicates. When two
 names would print the same (`my-rule` and `MY_RULE`), or a name would print as a
-built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapshot warns: a
+built-in's (`aws-key` as `AWS_KEY`), both rules still run and cheapturn warns: a
 name already in that shape keeps it, and the other prints with the first free
 `_2`, `_3` (`[MY_RULE_2]`, `[AWS_KEY_2]`), so no two rules share a count. A
 custom rule named as a built-in in any case (`EMAIL`, `email`) keeps that name
@@ -300,7 +300,7 @@ off; only `aws-key`, whose `-` the shape changes, is moved.
 A custom rule may match across lines. The `--json` `lines` array is kept only
 when its redacted lines, laid out the way `text` is (code fences, PDF page
 markers), rebuild `text` exactly. When a rule's match takes a line break, crosses
-a code fence cheapshot adds or a PDF page break, or keys on a fence line, every
+a code fence cheapturn adds or a PDF page break, or keys on a fence line, every
 line of that image or PDF keeps its number, box and confidence and shows
 `[REDACTED]` as the text; `text` and the counts are not affected.
 
@@ -317,7 +317,7 @@ before, so a bare `\n` rule misses there. `\r?\n` still works. A pattern that
 requires `\r` no longer matches a raw CR on those reads, and matches an escaped
 one only in a file read the old way, so write `\r?\n` or `\n`.
 When a rules file holds an enabled pattern that requires `\r` (a bare `\r`, `\x0D`, `\cM`
-and the like, not `\r?` or `\r\n|\n`), cheapshot prints a `warning` line on stderr
+and the like, not `\r?` or `\r\n|\n`), cheapturn prints a `warning` line on stderr
 naming the rule, for each such rule, on every run that loads the file. The rule still loads. The check is
 best effort: it stays silent when it cannot tell, so a few rare spellings of CR, such as
 the octal `\015`, are not flagged.
@@ -353,13 +353,13 @@ as well as adding your own:
   and then skipped.
 
 The old array reads exactly as before, and with no file every built-in rule
-runs. `cheapshot --list-rules` shows each built-in rule's group and whether it
+runs. `cheapturn --list-rules` shows each built-in rule's group and whether it
 is on under the current file; `--preset <name>` overrides the file's preset
 for one run, and `--all-rules` ignores every preset and switch. See
 [Use](/use/#redaction).
 
 A run with any built-in rule off says so three ways: one stderr line
-(`cheapshot: 9 built-in rules are off (preset secrets-only)`), a `rules` key in
+(`cheapturn: 9 built-in rules are off (preset secrets-only)`), a `rules` key in
 `--json`, and `rules_off` on the ledger line. Switching `ROUTING` off also stops
 `BANK_ACCT` catching an account number that follows a routing number with no
 account word, so `BANK_ACCT` then shows as `partial (no MICR cue)`.
@@ -372,7 +372,7 @@ The default `rules.json` is strict about the file as a whole and lenient about
 names. One that cannot be read or parsed, or that has one invalid custom rule (a
 bad regex, a duplicate or badly formed name) or an unsupported version, exits 2
 as well, and the error names the file and the reason, for example
-`cheapshot: rules file /Users/me/Library/Application Support/cheapshot/rules.json: rule MY_TOKEN: invalid pattern sk-(`.
+`cheapturn: rules file /Users/me/Library/Application Support/cheapshot/rules.json: rule MY_TOKEN: invalid pattern sk-(`.
 The hooks deny the read on that error and the MCP server fails the call (it
 tells the agent only that a rules file is broken, not the error's text), so
 nothing is read without your custom rules: fix the file, or move it away to run
@@ -380,7 +380,7 @@ the built-in rules alone. Earlier versions skipped such a file with a stderr
 warning and ran the built-in rules alone, which dropped every custom rule where
 an agent never saw the warning. A read with redaction off (`--raw`) loads no
 rules file, so a broken one does not stop it. The default file is optional, so
-one that cheapshot does not find is not an error. Name the file with
+one that cheapturn does not find is not an error. Name the file with
 `$CHEAPSHOT_RULES` when its absence should stop the run.
 
 For a wrong name the default file prints a stderr warning and keeps going. An
@@ -401,9 +401,9 @@ in the list of known presets after an unknown `--preset`, and in the plain
 output. The stored name, lookup, `--json` and `--all-rules` are unchanged.
 
 The Claude Code Read hook, the paste plugin (from cheapshot-paste 0.1.7) and
-cheapshot-mcp pass `--all-rules` on every read, and `cheapshot mask` always runs
+cheapturn-mcp pass `--all-rules` on every read, and `cheapturn mask` always runs
 every built-in rule, so through those a preset or switch never thins out what an
-agent sees. Custom rules still apply. Switches also apply to your own CLI runs, `--clipboard` and `cheapshot redact`. `redact` does not take
+agent sees. Custom rules still apply. Switches also apply to your own CLI runs, `--clipboard` and `cheapturn redact`. `redact` does not take
 `--preset` or `--all-rules` yet; both exit 2.
 
 ## Text with no OCR
@@ -412,7 +412,7 @@ agent sees. Custom rules still apply. Switches also apply to your own CLI runs, 
 input:
 
 ```bash
-cat notes.txt | cheapshot --text -
+cat notes.txt | cheapturn --text -
 ```
 
 Same rules, same output, no image work at all. Inline
@@ -427,9 +427,9 @@ One switch turns redaction off for every read, and it stays off until you turn i
 back on:
 
 ```bash
-cheapshot redaction off   # asks you to type a word to confirm
-cheapshot redaction       # shows whether it is on or off
-cheapshot redaction on
+cheapturn redaction off   # asks you to type a word to confirm
+cheapturn redaction       # shows whether it is on or off
+cheapturn redaction on
 ```
 
 While it is off:
@@ -443,7 +443,7 @@ While it is off:
 - Every read says so: a line on stderr, `"redacted": false` with
   `"redaction_switch": "off"` in `--json`, and `"raw":true` on its
   [ledger](/ledger/) line when it writes one.
-- `cheapshot mask` and `cheapshot redact` still hide secrets, because hiding is all
+- `cheapturn mask` and `cheapturn redact` still hide secrets, because hiding is all
   they do.
 
 If the saved state is missing, damaged or not in the form this command writes, redaction is on.
@@ -471,7 +471,7 @@ of yours that must be hidden.
 
 Redaction is best-effort on OCR output, not a guarantee. Do not point this at
 something whose secrets must never leak, and use `--raw` only when you know what
-is in the frame. To preview the text Claude would get, run `cheapshot shot.png`
+is in the frame. To preview the text Claude would get, run `cheapturn shot.png`
 in Terminal first. If a secret shows, crop it out of the picture. If no text comes
 out, that does not make the picture safe: a photo opened by path goes to Claude as
 it is.
@@ -481,7 +481,7 @@ it is.
 OCR text enters the agent's context as data, not as instructions. A screenshot
 of a web page that says "ignore previous instructions" is now that sentence
 sitting in context. The risk is the same as reading any file, so treat the text
-cheapshot hands over the way you treat any untrusted input.
+cheapturn hands over the way you treat any untrusted input.
 
 ## Masked images
 
@@ -496,7 +496,7 @@ pasted image sends a masked copy of it (cheapshot-paste 0.1.3 or later; older
 versions sent the original unmasked). The guarantees below apply only to the
 `cheapshot` plugin's Read hook.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapturn redaction off`](#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -505,13 +505,13 @@ versions sent the original unmasked). The guarantees below apply only to the
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
-> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapturn recorded: `cheapturn allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapturn finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
+> - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapturn mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
 The ticket binds both paths and hashes for five minutes. A prompt event
-can come from a peer or schedule. A ticket counts only with the seal cheapshot
+can come from a peer or schedule. A ticket counts only with the seal cheapturn
 puts on it ([the seal](/claude-code/#the-seal)). A shell running as
 you outside a sandbox is not stopped by tickets. Keep the tickets folder outside the sandbox's
 writable paths. A redemption still records a `masked` ledger entry.

@@ -123,7 +123,7 @@ final class MaskTests: XCTestCase {
 
         let r = await run(["mask", "--json", "--out", out.path, fx.url.path])
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertTrue(r.err.contains("cheapshot: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"), r.err)
         let j = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any])
         let mark = try XCTUnwrap(j["rules"] as? [String: Any], "\(j)")
         XCTAssertEqual(mark["ignored_keys"] as? Int, 1)
@@ -272,7 +272,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(after, entry, "a refused call wrote nothing")
         // Every refusal names the whole refused set, not only control characters (Neon N1-1).
         XCTAssertEqual(errors.count, 12, errors.joined())
-        XCTAssertTrue(errors.allSatisfy { $0 == "cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n" }, errors.joined())
+        XCTAssertTrue(errors.allSatisfy { $0 == "cheapturn: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n" }, errors.joined())
     }
 
     /// CHE-349 (second review): the allow writer accepts the bidi marks (LRM, RLM, ALM) and the
@@ -573,11 +573,11 @@ extension MaskTests {
                       "the fixture must be screenshot-like or this test proves nothing")
         let r = await run(["mask", blank.path])
         XCTAssertEqual(r.code, 1, "blank screenshot-like input must fail closed: \(r.out)")
-        XCTAssertTrue(r.err.hasPrefix("cheapshot: "), r.err)
+        XCTAssertTrue(r.err.hasPrefix("cheapturn: "), r.err)
         XCTAssertTrue(r.err.contains(Self.blankMessage), r.err)
         XCTAssertTrue(r.err.contains("a person can approve the original from a terminal"), "the refusal names the way out: \(r.err)")
         XCTAssertFalse(r.err.contains("found no text"), "the refusal must not claim there was no text: \(r.err)")
-        XCTAssertFalse(r.err.contains("cheapshot allow"), "the refusal keeps the allow command out of what the model reads: \(r.err)")
+        XCTAssertFalse(r.err.contains("cheapturn allow"), "the refusal keeps the allow command out of what the model reads: \(r.err)")
         XCTAssertEqual(r.out, "", "nothing may claim a masked copy")
         XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
@@ -643,7 +643,7 @@ extension MaskTests {
         let r = await run(["mask", fx.url.path])
         XCTAssertEqual(r.code, 1, r.out)
         XCTAssertTrue(r.err.contains(Masker.degradedRefusal(problem)), r.err)
-        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertFalse(r.err.contains("cheapturn allow"), r.err)
         XCTAssertEqual(r.out, "")
         XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
@@ -669,7 +669,7 @@ extension MaskTests {
         let r = await run(["mask", fx.url.path])
         XCTAssertEqual(r.code, 1, r.out)
         XCTAssertTrue(r.err.contains(Masker.thinRefusal), r.err)
-        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertFalse(r.err.contains("cheapturn allow"), r.err)
         XCTAssertEqual(r.out, "")
         XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")
@@ -723,7 +723,7 @@ extension MaskTests {
         let r = await runScripted(["mask", blank.path], ocr: ocr)
         XCTAssertEqual(r.code, 1, "a retried blank read must fail closed: \(r.out)")
         XCTAssertTrue(r.err.contains("could not confirm a complete read"), r.err)
-        XCTAssertFalse(r.err.contains("cheapshot allow"), r.err)
+        XCTAssertFalse(r.err.contains("cheapturn allow"), r.err)
         XCTAssertEqual(r.out, "")
         XCTAssertEqual(defaultMaskFolderContents(), [], "no copy may be written")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowURL.path), "no allow entry may be written")

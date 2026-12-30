@@ -1,13 +1,13 @@
 ---
-title: cheapshot
+title: cheapturn
 description: On-device OCR via Apple Vision frameworks lets any LLM read screenshots, PDFs and screen recordings, vision or not, with secrets redacted before the text leaves your Mac.
 template: splash
 head:
   - tag: title
-    content: cheapshot
+    content: cheapturn
 hero:
   title: "Save tokens on screenshots, PDFs and recordings, with secrets redacted on your Mac"
-  tagline: When you paste an image into chat, the words are usually all your agent needs. Cheapshot turns screenshots, PDFs and screen recordings into text on your Mac so you stop paying for pixels on every turn, then redacts secrets before the text leaves your Mac.
+  tagline: When you paste an image into chat, the words are usually all your agent needs. Cheapturn turns screenshots, PDFs and screen recordings into text on your Mac so you stop paying for pixels on every turn, then redacts secrets before the text leaves your Mac.
   actions:
     - text: Get started
       link: /install/
@@ -15,7 +15,7 @@ hero:
       attrs:
         class: hero-btn-start
     - text: View on GitHub
-      link: https://github.com/all-caps-dev/cheapshot
+      link: https://github.com/all-caps-dev/cheapturn
       icon: github
       variant: secondary
       attrs:
@@ -31,10 +31,10 @@ import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 **Set up Claude Code and the Claude desktop app's Code tab.** If you have Homebrew and the `claude` command, paste this in Terminal, then start a new Claude session (quit the desktop app with **Command-Q** first):
 
 ```bash
-brew install all-caps-dev/tap/cheapshot && cheapshot setup
+brew install all-caps-dev/tap/cheapturn && cheapturn setup
 ```
 
-Homebrew alone protects nothing; `cheapshot setup` connects cheapshot to Claude and says when you are protected. New to this, or only using the desktop app? Follow the [install page](/install/).
+Homebrew alone protects nothing; `cheapturn setup` connects cheapturn to Claude and says when you are protected. New to this, or only using the desktop app? Follow the [install page](/install/).
 
 Still not protected: the desktop app's **Chat** tab, claude.ai, the mobile app, and a PDF you attach as a file. [What is covered](/install/#what-is-covered).
 
@@ -42,7 +42,7 @@ Still not protected: the desktop app's **Chat** tab, claude.ai, the mobile app, 
 
 <div class="home-intro">
 
-Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapshot cut image tokens by **82%** on the screenshots and PDFs it read: 5,462,472 down to 980,699, over 4,159 runs (83% on screenshots, 68% on PDFs). Images it let through whole are not counted. Video, counted separately, saved 96%. Because every pasted image is resent on every later turn, savings compound across a conversation. In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. Once the text is extracted on your Mac, Cheapshot [redacts secrets](/redaction/) before the text leaves it. The [introduction](/introduction/) explains the numbers and when text saves little.
+Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapturn cut image tokens by **82%** on the screenshots and PDFs it read: 5,462,472 down to 980,699, over 4,159 runs (83% on screenshots, 68% on PDFs). Images it let through whole are not counted. Video, counted separately, saved 96%. Because every pasted image is resent on every later turn, savings compound across a conversation. In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. Once the text is extracted on your Mac, Cheapturn [redacts secrets](/redaction/) before the text leaves it. The [introduction](/introduction/) explains the numbers and when text saves little.
 
 </div>
 
@@ -58,7 +58,7 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapshot
   </Card>
   <Card title="Redaction on your Mac, no LLMs" icon="seti:lock">
     Upload a screenshot and every key in it goes to the provider with it.
-    Cheapshot replaces API keys, tokens, passwords, emails and IP addresses with
+    Cheapturn replaces API keys, tokens, passwords, emails and IP addresses with
     `[AWS_KEY]` style labels on your Mac, before any text leaves it.
 
     [How redaction works](/redaction/).
@@ -76,7 +76,7 @@ Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapshot
 </div>
 
 <Aside type="caution" title="Redaction is best-effort, not a guarantee">
-OCR can garble a secret and the rules can miss it, so don't point Cheapshot at
+OCR can garble a secret and the rules can miss it, so don't point Cheapturn at
 anything that must never leak.
 [What redaction does not promise](/redaction/#what-redaction-does-not-promise).
 </Aside>

@@ -1,17 +1,17 @@
 ---
 title: T3 Code with Claude
-description: Use the cheapshot plugin in T3 Code's Claude threads, what happens to attached images, and how to type #pixels there.
+description: Use the cheapturn plugin in T3 Code's Claude threads, what happens to attached images, and how to type #pixels there.
 ---
 
 [T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code installed
 on your Mac, along with your login, skills, and plugins ([T3
 docs](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md)).
-Once you install cheapshot and its two plugins for Claude Code, they work in
+Once you install cheapturn and its two plugins for Claude Code, they work in
 T3 Code's Claude threads too.
 
 ## Set up
 
-1. Install Claude Code, cheapshot, and both plugins. Follow the **Terminal** tab
+1. Install Claude Code, cheapturn, and both plugins. Follow the **Terminal** tab
    on the [install page](/install/). Already have them in Terminal or
    the desktop app? Skip to step 2, because T3 Code shares the same install.
 2. Check your Claude provider. In T3 Code, open **Settings → Providers** and
@@ -22,7 +22,7 @@ If a thread was already open, open the command palette (**Command-K**) and run
 **Restart agent session**. Your next message then has the plugin.
 
 If T3 Code runs your threads on another computer, that machine must be a Mac
-with cheapshot and the plugin installed. Use file paths on that Mac.
+with cheapturn and the plugin installed. Use file paths on that Mac.
 
 ## Read a screenshot
 
@@ -36,7 +36,7 @@ Claude gets the words, with secrets replaced by labels. A notice in the thread
 shows what it saved:
 
 ```text wrap
-PreToolUse:Read says: cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+PreToolUse:Read says: cheapturn: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
 After several images, the end of the line names the two newest and counts
@@ -87,11 +87,11 @@ cancels. See [Originals](/claude-code/#originals) for the limits.
 ## A second Claude account
 
 A Claude provider in T3 Code can have its own **CLAUDE_CONFIG_DIR path**. Plugins
-belong to one config folder, so install cheapshot in that one too. Put your
+belong to one config folder, so install cheapturn in that one too. Put your
 folder in place of `~/.claude-work`:
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/cheapshot
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/cheapturn
 ```
 
 ```bash
@@ -107,8 +107,8 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-
 The Claude Code plugin works only in Claude threads. `#pixels` is not available in
 the others.
 
-- **Antigravity:** make cheapshot's
-  [agy-proxy launcher](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md)
+- **Antigravity:** make cheapturn's
+  [agy-proxy launcher](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md)
   and set it as the **Binary path** in **Settings → Providers → Antigravity**.
   Pasted and dragged images then arrive as redacted text.
 - **Codex:** install the [Codex image guard](/codex-image-guard/). Pasted
@@ -117,7 +117,7 @@ the others.
   a file path instead of attaching the image.
 
 **In Antigravity and Codex threads, send text first.** T3 can send the first
-message's attachments to the model that writes the thread title, and cheapshot
+message's attachments to the model that writes the thread title, and cheapturn
 can't stop that. [Supported apps](/install/#supported-apps) has the test
 results.
 

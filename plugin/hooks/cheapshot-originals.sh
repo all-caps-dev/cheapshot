@@ -16,13 +16,13 @@ o_block() {
   # $1: the reason the person sees. The prompt itself is left out of it.
   jq -cn --arg r "$1" '{decision: "block", reason: $r,
     hookSpecificOutput: {hookEventName: "UserPromptSubmit", suppressOriginalPrompt: true}}' 2>/dev/null ||
-    printf '%s\n' '{"decision":"block","reason":"cheapshot: something failed, so nothing was sent. Type #originals for a new list.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}'
+    printf '%s\n' '{"decision":"block","reason":"cheapturn: something failed, so nothing was sent. Type #originals for a new list.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}'
   replied=1
 }
 o_exit() {
   if [ "$replied" != 1 ]; then
     [ "$approved" = 1 ] && batch revoke
-    printf '%s\n' '{"decision":"block","reason":"cheapshot: something failed, so nothing was sent. Type #originals for a new list.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}'
+    printf '%s\n' '{"decision":"block","reason":"cheapturn: something failed, so nothing was sent. Type #originals for a new list.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}'
   fi
   # Claude Code reads a hook's JSON only on exit 0; any other status is a
   # non-blocking error that lets the prompt through. Every path here has
@@ -35,21 +35,21 @@ trap 'exit 1' HUP INT TERM
 # Strict mode promises that only a terminal allow or CHEAPSHOT_PASSTHROUGH=1
 # releases pixels, and a hook cannot prove a person typed this.
 if [ "${CHEAPSHOT_STRICT:-0}" = 1 ]; then
-  o_block "cheapshot: #originals is off under CHEAPSHOT_STRICT=1. To send an original, run cheapshot allow <path> in a terminal."
+  o_block "cheapturn: #originals is off under CHEAPSHOT_STRICT=1. To send an original, run cheapturn allow <path> in a terminal."
   exit 0
 fi
 if [ "${CHEAPSHOT_PASSTHROUGH:-0}" = 1 ]; then
-  o_block "cheapshot: CHEAPSHOT_PASSTHROUGH=1 is on, so images already go out unredacted; #originals has nothing to do."
+  o_block "cheapturn: CHEAPSHOT_PASSTHROUGH=1 is on, so images already go out unredacted; #originals has nothing to do."
   exit 0
 fi
-no_image="cheapshot: no recent image to list. Ask the agent to read it again, then type #originals."
-command -v cheapshot >/dev/null 2>&1 || { o_block "cheapshot: the cheapshot binary is not on PATH, so nothing was listed or sent."; exit 0; }
+no_image="cheapturn: no recent image to list. Ask the agent to read it again, then type #originals."
+command -v cheapshot >/dev/null 2>&1 || { o_block "cheapturn: the cheapturn binary is not on PATH, so nothing was listed or sent."; exit 0; }
 o_base=${TMPDIR:-/tmp}
 o_dir="${o_base%/}/cheapshot-$(id -u)"
 [ -d "$o_dir" ] && [ ! -L "$o_dir" ] && [ -O "$o_dir" ] &&
   [ -n "$(find "$o_dir" -maxdepth 0 -type d -perm 700 2>/dev/null)" ] &&
   [ -f "$o_dir/pixels.$sid" ] && [ ! -L "$o_dir/pixels.$sid" ] || {
-    old_binary && no_image="cheapshot: this cheapshot binary is older than the plugin, so nothing was listed or sent. Update it: brew upgrade all-caps-dev/tap/cheapshot, then start a new session."
+    old_binary && no_image="cheapturn: this cheapturn binary is older than the plugin, so nothing was listed or sent. Update it: brew update && brew upgrade all-caps-dev/tap/cheapturn, then start a new session."
     o_block "$no_image"; exit 0; }
 
 if [ "$originals" != list ]; then
@@ -62,15 +62,15 @@ if [ "$originals" != list ]; then
   if [ "$status" != ok ]; then
     approved=0
     if [ "$status" = expired ]; then
-      o_block "cheapshot: that code expired, so nothing was sent. Type #originals for a new list."
+      o_block "cheapturn: that code expired, so nothing was sent. Type #originals for a new list."
     else
-      o_block "cheapshot: that code does not match, so nothing was sent. Type #originals for a new list."
+      o_block "cheapturn: that code does not match, so nothing was sent. Type #originals for a new list."
     fi
     exit 0
   fi
   out=$(printf '%s' "$res" | jq -ce '
     .paths as $p | select(($p | length) > 0) |
-    {systemMessage: ("cheapshot: the agent can see \($p | length) original" + (if ($p | length) > 1 then "s" else "" end) + " once."),
+    {systemMessage: ("cheapturn: the agent can see \($p | length) original" + (if ($p | length) > 1 then "s" else "" end) + " once."),
      hookSpecificOutput: {hookEventName: "UserPromptSubmit",
        additionalContext: ("The person approved one unredacted view of each of these images. Use the Read tool once on each path, within 5 minutes: "
          + ($p | map(tojson) | join(" ")))}}' 2>/dev/null) || exit 1
@@ -87,7 +87,7 @@ if [ "$count" = 0 ]; then o_block "$no_image"; exit 0; fi
 listing=$(printf '%s' "$page" | jq -c '{paths}' | cheapshot prompt-originals --list 2>/dev/null)
 rc=$?
 if [ "$rc" = 2 ]; then
-  o_block "cheapshot: this cheapshot binary is older than the plugin and cannot list originals. Update it: brew upgrade all-caps-dev/tap/cheapshot"
+  o_block "cheapturn: this cheapturn binary is older than the plugin and cannot list originals. Update it: brew update && brew upgrade all-caps-dev/tap/cheapturn"
   exit 0
 fi
 [ "$rc" = 0 ] || exit 1
@@ -113,7 +113,7 @@ reason=$(printf '%s' "$listing" | jq -er --argjson page "$page" --argjson offer 
   | (if $code == "" then [] else $offer.offered end) as $offered
   | [.files[] |
       (.path | name) + ": " +
-      if .status != "checked" then "[UNCHECKED] cheapshot could not read all of it, so it may hold more"
+      if .status != "checked" then "[UNCHECKED] cheapturn could not read all of it, so it may hold more"
       elif $h[.path] != .sha256 or (.path | IN($offer.changed[])) then "changed or expired since the agent read it, so it is not offered"
       elif (.path | IN($offered[]) | not) then "nothing was held back"
       else
@@ -128,11 +128,11 @@ reason=$(printf '%s' "$listing" | jq -er --argjson page "$page" --argjson offer 
   | ([.files[] | select(.path | IN($offered[])) | .tags[] | select(.key)] | length > 0) as $keys
   | if $n == 0 and ([.files[] | select(.status != "checked")] | length) == 0
       and ([.files[] | select($h[.path] != .sha256)] | length) == 0 and ($offer.changed | length) == 0 then
-      "cheapshot: nothing was held back. Type #pixels to show the agent the picture."
+      "cheapturn: nothing was held back. Type #pixels to show the agent the picture."
     elif $n == 0 then
-      (["cheapshot: nothing can be sent:"] + ($lines | map("  " + .))) | join("\n")
+      (["cheapturn: nothing can be sent:"] + ($lines | map("  " + .))) | join("\n")
     else
-      (["cheapshot: these would be sent out:"] + ($lines | map("  " + .))
+      (["cheapturn: these would be sent out:"] + ($lines | map("  " + .))
        + (if $keys then ["This list includes keys or passwords."] else [] end)
        + ["To send \(if $n == 1 then "this image" else "these \($n) images" end) once, type #originals \($code) within 5 minutes. Any other message cancels."])
       | join("\n")

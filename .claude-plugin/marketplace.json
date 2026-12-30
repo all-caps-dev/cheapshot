@@ -2,20 +2,22 @@
   "name": "all-caps-dev",
   "owner": { "name": "ALL CAPS RESEARCH & DESIGN LLC" },
   "metadata": {
-    "description": "Plugins from all-caps-dev. cheapshot: on-device OCR for coding agents with secrets redacted before the text leaves your Mac. cheapshot-paste: pasted images reach the model as that redacted text instead of pixels."
+    "description": "Plugins from all-caps-dev. cheapturn: on-device OCR for coding agents with secrets redacted before the text leaves your Mac. cheapshot-paste: pasted images reach the model as that redacted text instead of pixels."
   },
   "plugins": [
     {
       "name": "cheapshot",
+      "displayName": "cheapturn",
       "source": "./plugin",
-      "description": "Read the words in a screenshot or PDF instead of the pixels. A PreToolUse hook on Read, SessionStart and UserPromptSubmit warm-up hooks, a skill, and the cheapshot MCP server.",
-      "version": "0.3.9"
+      "description": "Read the words in a screenshot or PDF instead of the pixels. A PreToolUse hook on Read, SessionStart and UserPromptSubmit warm-up hooks, a skill, and the cheapturn MCP server.",
+      "version": "0.3.10"
     },
     {
       "name": "cheapshot-paste",
+      "displayName": "cheapturn paste",
       "source": "./paste-plugin",
-      "description": "Pasted images reach the model as cheapshot's on-device OCR text, secrets redacted, instead of pixels. A hooks module that drops the prompt and resubmits it as text; type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapshot binary; the cheapshot plugin is recommended beside it.",
-      "version": "0.1.6"
+      "description": "Pasted images reach the model as cheapturn's on-device OCR text, secrets redacted, instead of pixels. A hooks module that drops the prompt and resubmits it as text; type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapturn binary; the cheapturn plugin is recommended beside it.",
+      "version": "0.1.7"
     }
   ]
 }

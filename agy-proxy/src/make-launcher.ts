@@ -17,7 +17,7 @@ function findCheapshot(): string {
     const file = resolve(dir, 'cheapshot')
     if (executable(file)) return file
   }
-  throw new Error('cheapshot not found on PATH. Supply --cheapshot <bin>.')
+  throw new Error('cheapturn not found on PATH. Supply --cheapshot <bin>.')
 }
 
 // process.execPath is the resolved binary. Under Homebrew that sits in a versioned folder which the

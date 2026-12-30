@@ -28,7 +28,7 @@ errs=$(awk -v pkg="$pkg" '
     if (!cmd) err("no command under [mcp_servers.cheapshot]")
     if (!st) err("no numeric startup_timeout_sec under [mcp_servers.cheapshot]")
     if (!tt) err("no numeric tool_timeout_sec under [mcp_servers.cheapshot]")
-    if (pins != 1) err("want one cheapshot-mcp pin in args, found " pins)
+    if (pins != 1) err("want one cheapturn-mcp pin in args, found " pins)
   }
   function done_file() {
     if (inf && toml) print prev ": toml block " n ": no closing fence"
@@ -64,15 +64,15 @@ errs=$(awk -v pkg="$pkg" '
   tbl == "mcp_servers.cheapshot" && /^[ \t]*command[ \t]*=[ \t]*"[^"]+"[ \t]*$/ { cmd = 1 }
   tbl == "mcp_servers.cheapshot" && /^[ \t]*startup_timeout_sec[ \t]*=[ \t]*[0-9]+(\.[0-9]+)?[ \t]*$/ { st = 1 }
   tbl == "mcp_servers.cheapshot" && /^[ \t]*tool_timeout_sec[ \t]*=[ \t]*[0-9]+(\.[0-9]+)?[ \t]*$/ { tt = 1 }
-  tbl == "mcp_servers.cheapshot" && /cheapshot-mcp/ {
+  tbl == "mcp_servers.cheapshot" && /cheapturn-mcp/ {
     s = $0
-    while (match(s, /cheapshot-mcp[^"]*"/)) {
+    while (match(s, /cheapturn-mcp[^"]*"/)) {
       m = substr(s, RSTART, RLENGTH - 1); s = substr(s, RSTART + RLENGTH)
       pins++
-      if (m != "cheapshot-mcp@" pkg) err(m " is not cheapshot-mcp@" pkg)
+      if (m != "cheapturn-mcp@" pkg) err(m " is not cheapturn-mcp@" pkg)
     }
   }
   END { done_file() }
 ' $files)
 test -z "$errs" || { echo "$errs"; exit 1; }
-echo "ok: Codex config blocks in codex.md and mcp.md, cheapshot-mcp pin $pkg"
+echo "ok: Codex config blocks in codex.md and mcp.md, cheapturn-mcp pin $pkg"

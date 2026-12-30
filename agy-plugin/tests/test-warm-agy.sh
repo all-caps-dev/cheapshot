@@ -83,7 +83,7 @@ fresh
 run
 want_ok "session start replies {}"
 await_calls 1
-grep -qx warm "$FAKE_LOG" && pass "warm-up ran cheapshot warm in the background" || fail "warm-up argv: $(cat "$FAKE_LOG")"
+grep -qx warm "$FAKE_LOG" && pass "warm-up ran cheapturn warm in the background" || fail "warm-up argv: $(cat "$FAKE_LOG")"
 [ -s "$stamp" ] && pass "stamp written" || fail "no stamp"
 
 run
@@ -152,7 +152,7 @@ want_ok "CHEAPSHOT_BIN is used"
 fresh
 cp "$fake/cheapshot" "$T/cheapshot"
 here_was=$PWD; cd "$T" || exit 1
-run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN=cheapshot
+run_with "$jqdir:/usr/bin:/bin" CHEAPSHOT_BIN=cheapturn
 cd "$here_was" || exit 1
 want_problem "a relative CHEAPSHOT_BIN is ignored" "binary was not found"
 

@@ -253,7 +253,7 @@ final class RedactCommandTests: XCTestCase {
         XCTAssertEqual(listing(out), ["Shot 1-redacted.png", "Shot 2-redacted.jpg"])
         let outPNG = out.appendingPathComponent("Shot 1-redacted.png"), outJPG = out.appendingPathComponent("Shot 2-redacted.jpg")
         XCTAssertEqual(r.out, "wrote: \(outPNG.path)\nwrote: \(outJPG.path)\n")
-        XCTAssertTrue(r.err.contains("cheapshot: 2 written, 0 refused, 0 failed"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: 2 written, 0 refused, 0 failed"), r.err)
 
         for (fx, output, format) in [(png, outPNG, ImageFormat.png), (jpg, outJPG, ImageFormat.jpeg)] {
             try assertNoCanary(output)

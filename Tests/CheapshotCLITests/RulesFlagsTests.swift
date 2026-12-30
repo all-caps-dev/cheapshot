@@ -102,7 +102,7 @@ final class RulesFlagsTests: XCTestCase {
 
         let t = await run(["--rules", rules, "--json", "--text", "-"], stdin: sample)
         XCTAssertEqual(t.code, 0)
-        XCTAssertEqual(t.err, "cheapshot: \(n) built-in rules are off (preset secrets-only)\n")
+        XCTAssertEqual(t.err, "cheapturn: \(n) built-in rules are off (preset secrets-only)\n")
         let j = try json(t.out)
         let mark = try XCTUnwrap(j["rules"] as? [String: Any])
         XCTAssertEqual(mark["preset"] as? String, "secrets-only")
@@ -134,7 +134,7 @@ final class RulesFlagsTests: XCTestCase {
         // Preset plus two toggles: those two credentials pass through as well, the rest still mask.
         let t = await run(["--rules", toggled, "--json", "--text", "-"], stdin: input)
         XCTAssertEqual(t.code, 0)
-        XCTAssertEqual(t.err, "cheapshot: \(n + 2) built-in rules are off (preset secrets-only)\n")
+        XCTAssertEqual(t.err, "cheapturn: \(n + 2) built-in rules are off (preset secrets-only)\n")
         let j = try json(t.out)
         let text = try XCTUnwrap((j["results"] as? [[String: Any]])?.first?["text"] as? String)
         XCTAssertEqual(text, "mail ryan@example.com password=hunter2x9q db https://bob:pw4x9@db.example.com ref [OP_REF]")
@@ -161,7 +161,7 @@ final class RulesFlagsTests: XCTestCase {
     func testOneRuleOffIsSingular() async throws {
         let rules = try file("r.json", #"{"disabled": ["IPV4"]}"#)
         let r = await run(["--rules", rules, "--text", "-"], stdin: "x")
-        XCTAssertEqual(r.err, "cheapshot: 1 built-in rule is off (preset everything)\n")
+        XCTAssertEqual(r.err, "cheapturn: 1 built-in rule is off (preset everything)\n")
     }
 
     func testPresetFlagOverridesFilePreset() async throws {
@@ -213,7 +213,7 @@ final class RulesFlagsTests: XCTestCase {
             let r = await run(["--rules", rules, "--text", "-"], stdin: "x")
             XCTAssertEqual(r.code, 2, body)
             // The Read hook recognises a broken rules file by this prefix (cheapshot-read.sh, failed()).
-            XCTAssertTrue(r.err.hasPrefix("cheapshot: rules file"), "\(body): \(r.err)")
+            XCTAssertTrue(r.err.hasPrefix("cheapturn: rules file"), "\(body): \(r.err)")
         }
     }
 
@@ -236,7 +236,7 @@ final class RulesFlagsTests: XCTestCase {
     /// built-in on but dropped the file's custom rules with nothing shown to an agent.
     func testDefaultFileThatCannotBeParsedExits2AndNamesTheFile() async throws {
         let cases: [(body: String, reason: String)] = [
-            (#"{"version": 3, "preset": "secrets-only"}"#, "/rules.json version 3 is newer than this cheapshot understands"),
+            (#"{"version": 3, "preset": "secrets-only"}"#, "/rules.json version 3 is newer than this cheapturn understands"),
             ("not json", "/rules.json must be a JSON array of "),
             (#"{"preset": "secrets-only", "disabled": "IPV4"}"#, "/rules.json object is malformed: "),
             (#"[{"name": "bad name", "pattern": "x"}]"#, #"/rules.json: rule name "bad name" must be letters"#),
@@ -252,7 +252,7 @@ final class RulesFlagsTests: XCTestCase {
                 let r = await run(args, stdin: sample)
                 XCTAssertEqual(r.code, 2, "\(c.body) \(args)")
                 XCTAssertEqual(r.out, "", "\(c.body) \(args)")
-                XCTAssertTrue(r.err.hasPrefix("cheapshot: rules file /"), "\(c.body) \(args): \(r.err)")
+                XCTAssertTrue(r.err.hasPrefix("cheapturn: rules file /"), "\(c.body) \(args): \(r.err)")
                 XCTAssertTrue(r.err.contains(c.reason), "\(c.body) \(args): \(r.err)")
                 XCTAssertFalse(r.err.contains("ryan@example.com"), "the error quotes none of the input")
             }
@@ -283,7 +283,7 @@ final class RulesFlagsTests: XCTestCase {
                 let r = await run(args, stdin: sample)
                 XCTAssertEqual(r.code, 2, "\(kind) \(args): \(r.err)")
                 XCTAssertEqual(r.out, "", "\(kind) \(args)")
-                XCTAssertTrue(r.err.hasPrefix("cheapshot: cannot read rules file /"), "\(kind) \(args): \(r.err)")
+                XCTAssertTrue(r.err.hasPrefix("cheapturn: cannot read rules file /"), "\(kind) \(args): \(r.err)")
                 XCTAssertTrue(r.err.contains("/rules.json: "), "\(kind) \(args): \(r.err)")
                 XCTAssertFalse(r.err.contains("ryan@example.com"), "the error quotes none of the input")
             }
@@ -312,7 +312,7 @@ final class RulesFlagsTests: XCTestCase {
         let named = try file("r.json", body)
         let n = await run(["--rules", named, "--text", "-"], stdin: sample)
         XCTAssertEqual(n.code, 2, n.err)
-        XCTAssertTrue(n.err.hasPrefix("cheapshot: rules file"), n.err)
+        XCTAssertTrue(n.err.hasPrefix("cheapturn: rules file"), n.err)
     }
 
     /// CHE-492 (review of PR #309): --preset naming a built-in preset the default file also
@@ -353,7 +353,7 @@ final class RulesFlagsTests: XCTestCase {
             let r = await run(args, stdin: sample)
             XCTAssertEqual(r.code, 2, "\(args)")
             XCTAssertEqual(r.out, "", "\(args)")
-            XCTAssertTrue(r.err.hasPrefix("cheapshot: --preset cannot be combined with --raw"), "\(args): \(r.err)")
+            XCTAssertTrue(r.err.hasPrefix("cheapturn: --preset cannot be combined with --raw"), "\(args): \(r.err)")
         }
         let raw = await run(["--raw", "--text", "-"], stdin: sample)
         XCTAssertEqual(raw.code, 0, raw.err)
@@ -374,7 +374,7 @@ final class RulesFlagsTests: XCTestCase {
     static let misspelt = #"{"version": 2, "Rules": [{"name": "acme", "pattern": "acme-[0-9]{6}"}]}"#
     /// The stderr notice for that file. It must not start "cheapshot: rules file" or "cheapshot: rule ":
     /// the Read hook reads those as a broken rules file and denies the Read.
-    static let notice = "cheapshot: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"
+    static let notice = "cheapturn: custom rules may be missing: rules file key \"Rules\" was ignored, so nothing under it is loaded\n"
 
     /// A misspelt `rules` key in the default rules.json drops every custom rule. The run still
     /// goes ahead (an unknown key is a problem the default file only warns about), but it is marked the three ways a weakened
@@ -426,7 +426,7 @@ final class RulesFlagsTests: XCTestCase {
         let r = await run(["--json", "--text", "-"], stdin: "x")
         XCTAssertEqual(r.code, 0, r.err)
         let last = try XCTUnwrap(r.err.split(separator: "\n").last.map(String.init))
-        XCTAssertEqual(last, "cheapshot: 1 built-in rule is off (preset everything); custom rules may be missing: rules file keys \"Rules\", \"rule\" were ignored, so nothing under them is loaded")
+        XCTAssertEqual(last, "cheapturn: 1 built-in rule is off (preset everything); custom rules may be missing: rules file keys \"Rules\", \"rule\" were ignored, so nothing under them is loaded")
         let mark = try XCTUnwrap(try json(r.out)["rules"] as? [String: Any])
         XCTAssertEqual(mark["disabled"] as? [String], ["IPV4"])
         XCTAssertEqual(mark["ignored_keys"] as? Int, 2)
@@ -459,7 +459,7 @@ final class RulesFlagsTests: XCTestCase {
     func testIgnoredKeyNoticeStaysOneLine() {
         for (key, shown) in [("a\nb", #"a\nb"#), ("a\u{2028}b", #"a\u{2028}b"#), ("a\u{85}b", #"a\u{0085}b"#)] {
             let mark = RulesMark(preset: "everything", disabled: [], ignoredKeys: [key])
-            XCTAssertEqual(mark.notice, "cheapshot: custom rules may be missing: rules file key \"\(shown)\" was ignored, so nothing under it is loaded\n")
+            XCTAssertEqual(mark.notice, "cheapturn: custom rules may be missing: rules file key \"\(shown)\" was ignored, so nothing under it is loaded\n")
             XCTAssertTrue(mark.notice.unicodeScalars.allSatisfy { $0.isASCII }, shown)
         }
     }
@@ -468,7 +468,7 @@ final class RulesFlagsTests: XCTestCase {
     /// this pattern (plugin/hooks/cheapshot-read.sh, failed()). The ignored-key notice must not,
     /// alone or after the built-in part.
     func testIgnoredKeyNoticeIsNotABrokenRulesLine() throws {
-        let hook = try NSRegularExpression(pattern: "^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)")
+        let hook = try NSRegularExpression(pattern: "^cheapturn: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)")
         for mark in [RulesMark(preset: "everything", disabled: [], ignoredKeys: ["Rules"]),
                      RulesMark(preset: "everything", disabled: ["IPV4"], ignoredKeys: ["Rules", "rule"])] {
             let n = mark.notice
@@ -479,21 +479,21 @@ final class RulesFlagsTests: XCTestCase {
     /// CHE-861: a preset name from a rules file stays one ASCII line in the weakened-run notice
     /// and in the --list-rules header, and so does a --preset argument in the unknown-preset error.
     func testPresetNameIsOneLineInNoticeAndListRules() async throws {
-        let raw = "x\ncheapshot: forged"
+        let raw = "x\ncheapturn: forged"
         let mark = RulesMark(preset: raw, disabled: ["EMAIL"], ignoredKeys: [])
         XCTAssertEqual(mark.notice.split(separator: "\n").count, 1, mark.notice)
-        XCTAssertTrue(mark.notice.contains(#"(preset x\ncheapshot: forged)"#), mark.notice)
+        XCTAssertTrue(mark.notice.contains(#"(preset x\ncheapturn: forged)"#), mark.notice)
 
-        let rules = try file("r.json", #"{"version": 2, "presets": {"x\ncheapshot: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapshot: forged"}"#)
+        let rules = try file("r.json", #"{"version": 2, "presets": {"x\ncheapturn: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapturn: forged"}"#)
         let r = await run(["--list-rules", "--rules", rules])
         XCTAssertEqual(r.code, 0, r.err)
         let lines = r.out.split(separator: "\n").map(String.init)
-        XCTAssertTrue(lines[0].hasPrefix(#"preset: x\ncheapshot: forged  ("#), lines[0])
-        XCTAssertFalse(lines.contains { $0.hasPrefix("cheapshot: forged") }, r.out)
+        XCTAssertTrue(lines[0].hasPrefix(#"preset: x\ncheapturn: forged  ("#), lines[0])
+        XCTAssertFalse(lines.contains { $0.hasPrefix("cheapturn: forged") }, r.out)
 
-        let e = await run(["--preset", "nope\ncheapshot: forged", "--text", "-"], stdin: "x")
+        let e = await run(["--preset", "nope\ncheapturn: forged", "--text", "-"], stdin: "x")
         XCTAssertEqual(e.code, 2)
-        XCTAssertFalse(e.err.split(separator: "\n").contains { $0.hasPrefix("cheapshot: forged") }, e.err)
+        XCTAssertFalse(e.err.split(separator: "\n").contains { $0.hasPrefix("cheapturn: forged") }, e.err)
     }
 
     // MARK: - --list-rules
@@ -547,7 +547,7 @@ final class RulesFlagsTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0["partial"] != nil }.count, 1)
 
         let r = await run(["--rules", rules, "--json", "--text", "-"], stdin: "x")
-        XCTAssertEqual(r.err, "cheapshot: 1 built-in rule is off (preset everything); BANK_ACCT is partial (no MICR cue)\n")
+        XCTAssertEqual(r.err, "cheapturn: 1 built-in rule is off (preset everything); BANK_ACCT is partial (no MICR cue)\n")
         let mark = try XCTUnwrap(try json(r.out)["rules"] as? [String: Any])
         XCTAssertEqual(mark["partial"] as? [String: String], ["BANK_ACCT": "no MICR cue"])
 

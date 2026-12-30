@@ -9,7 +9,7 @@ m=.agents/plugins/marketplace.json
 p=codex-plugin/plugin.json
 h=codex-plugin/hooks/hooks.json
 c=codex-plugin/mcp.json
-s=codex-plugin/skills/cheapshot/SKILL.md
+s=codex-plugin/skills/cheapturn/SKILL.md
 hook=codex-plugin/hooks/cheapshot-view-image.sh
 for f in "$m" "$p" "$h" "$c"; do
   test -f "$f" || { echo "$f missing"; exit 1; }
@@ -48,16 +48,16 @@ if grep -n '"ask"' "$hook"; then echo "$hook must not contain \"ask\""; exit 1; 
 
 # MCP server: an exact published version, the one mcp/package.json is at (as plugin/.mcp.json).
 test "$(jq -r '.mcpServers.cheapshot.command' "$c")" = "npx" || { echo "$c must launch npx"; exit 1; }
-want="cheapshot-mcp@$(jq -r .version mcp/package.json)"
+want="cheapturn-mcp@$(jq -r .version mcp/package.json)"
 jq -e --arg w "$want" '.mcpServers.cheapshot.args == ["-y", $w]' "$c" >/dev/null \
   || { echo "$c args must be [-y, $want], got $(jq -c '.mcpServers.cheapshot.args' "$c")"; exit 1; }
 test "$(jq -r '.mcpServers.cheapshot.args[1]' "$c")" = "$(jq -r '.mcpServers.cheapshot.args[1]' plugin/.mcp.json)" \
-  || { echo "$c and plugin/.mcp.json must pin the same cheapshot-mcp"; exit 1; }
+  || { echo "$c and plugin/.mcp.json must pin the same cheapturn-mcp"; exit 1; }
 
 # Skill: named cheapshot, tells the user to trust the hook in /hooks, and never tells the model
 # to run cheapshot allow or mask itself.
 test -f "$s" || { echo "$s missing"; exit 1; }
-sed -n 2p "$s" | grep -qx 'name: cheapshot' || { echo "$s frontmatter must start with name: cheapshot"; exit 1; }
+sed -n 2p "$s" | grep -qx 'name: cheapturn' || { echo "$s frontmatter must start with name: cheapturn"; exit 1; }
 grep -q '/hooks' "$s" || { echo "$s must tell the user to trust the hook in /hooks"; exit 1; }
 grep -q 'cheapshot_ocr' "$s" || { echo "$s must name the cheapshot_ocr MCP tool"; exit 1; }
 

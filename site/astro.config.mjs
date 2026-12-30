@@ -21,9 +21,9 @@ export default defineConfig({
     starlight({
       // The title is the product name and the description is a plain string in
       // Starlight 0.42 (it cannot be localized), so both stay English here.
-      title: 'cheapshot',
+      title: 'cheapturn',
       description: 'On-device OCR for coding agents: the words on your screen, not the pixels, with secrets redacted before the text leaves your Mac.',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/all-caps-dev/cheapshot' }],
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/all-caps-dev/cheapturn' }],
       // Plausible analytics, self-hosted at stats.ilano.fyi. No cookies. The footer in
       // src/i18n/ui/en.json tells readers.
       head: [

@@ -5,12 +5,12 @@ description: Screen recordings to a timestamped transcript, the ffmpeg filter ch
 
 `--video` is the same idea aimed at screen recordings. Agents normally read a
 video by sampling frames and sending each one as an image, which costs thousands
-of tokens per frame. Cheapshot instead asks ffmpeg for only the frames where the
+of tokens per frame. Cheapturn instead asks ffmpeg for only the frames where the
 screen actually changed, OCRs those locally, drops any screen nearly identical
 to the one before it, and emits a timestamped transcript.
 
 ```bash
-cheapshot --video screen.mp4
+cheapturn --video screen.mp4
 ```
 
 Measured on a 13 minute, 2.9 GB screen recording at 2560x1440: 12 scene frames,
@@ -26,16 +26,16 @@ tokens, 96% saved.
 <details>
 <summary>Play the recording (9 seconds, repeats until you close it)</summary>
 
-![Terminal recording of cheapshot --video on a 40 second screen capture of a Tailscale policy note. The transcript scrolls with every IP address replaced by an IPV4 token and the owner's email by an EMAIL token, then the stats line reports 5 scene frames, 9,220 image tokens to 6,151 text tokens, 33% saved.](/tailnet-demo.gif)
+![Terminal recording of cheapshot --video, the old name of the same command, on a 40 second screen capture of a Tailscale policy note. The transcript scrolls with every IP address replaced by an IPV4 token and the owner's email by an EMAIL token, then the stats line reports 5 scene frames, 9,220 image tokens to 6,151 text tokens, 33% saved.](/tailnet-demo.gif)
 
 </details>
 
 A 40 second CleanShot capture at 2560x1440 of an editor showing a tailnet
 policy note: a 49 node inventory with IP addresses, the owner's email, and the
-tailnet name. Cheapshot kept 5 scene frames, and `--stats` printed this line:
+tailnet name. Cheapturn kept 5 scene frames, and `--stats` printed this line:
 
 ```
-cheapshot: 5 scene frames, 5 distinct screens  9220 image tokens -> 6151 text tokens  (saved 3069, 33%)
+cheapturn: 5 scene frames, 5 distinct screens  9220 image tokens -> 6151 text tokens  (saved 3069, 33%)
 ```
 
 With `--json`, `redactions` for the run reads `{"EMAIL": 4, "IPV4": 11}`.
@@ -43,7 +43,7 @@ With `--json`, `redactions` for the run reads `{"EMAIL": 4, "IPV4": 11}`.
 Two honest notes. A screen full of dense text saves less than the 95% above,
 because the words are the payload; 33% is what a wall of prose gets. And the
 GIF is an excerpt rendered from the real output with the node names and the
-tailnet name swapped by hand, because cheapshot redacts emails and IP
+tailnet name swapped by hand, because cheapturn redacts emails and IP
 addresses, not hostnames. The recording itself is not published: its pixels show
 everything the transcript redacts.
 
@@ -53,7 +53,7 @@ Plain output is one stamped block per distinct screen:
 
 ```
 [00:00]
-cheapshot --video demo.mp4
+cheapturn --video demo.mp4
 
 [00:14]
 12 scene frames, 9 distinct screens
@@ -88,7 +88,7 @@ frames.
 ## Tuning
 
 ```bash
-cheapshot --video screen.mp4 --scene 0.2 --max-frames 400 --dedupe 0.95
+cheapturn --video screen.mp4 --scene 0.2 --max-frames 400 --dedupe 0.95
 ```
 
 `--scene <f>` is the change threshold that decides when a new frame is worth
@@ -109,8 +109,8 @@ image tokens and missed 93 seconds of a scrolled summary page. The same file
 read at chapter midpoints kept 14 frames for 25,816 image tokens and caught it.
 
 ```bash
-cheapshot --video talk.mp4 --frames-at 2:00,13:20,14:20     # read exactly these times
-cheapshot --video talk.mp4 --chapters meta.json             # one frame per chapter, at its midpoint
+cheapturn --video talk.mp4 --frames-at 2:00,13:20,14:20     # read exactly these times
+cheapturn --video talk.mp4 --chapters meta.json             # one frame per chapter, at its midpoint
 ```
 
 `--frames-at` takes `SS`, `MM:SS` or `HH:MM:SS`, comma separated.
@@ -125,7 +125,7 @@ rather than failing the run.
 
 ## Requirements
 
-Requires ffmpeg. Cheapshot looks on your PATH first, then in `/opt/homebrew/bin`,
+Requires ffmpeg. Cheapturn looks on your PATH first, then in `/opt/homebrew/bin`,
 `/usr/local/bin`, `~/.local/bin` and `/usr/bin`, and uses the first one it finds.
 
 ```bash

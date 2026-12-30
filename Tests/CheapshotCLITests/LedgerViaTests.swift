@@ -216,7 +216,7 @@ final class LedgerViaTests: XCTestCase {
         let r = await run(["--ledger"])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(r.out, """
-        cheapshot ledger  (1 day)
+        cheapturn ledger  (1 day)
           runs           2
           inputs         2
           image tokens   3000
@@ -235,7 +235,7 @@ final class LedgerViaTests: XCTestCase {
         let r = await run(["--ledger"])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(r.out, """
-        cheapshot ledger  (1 day)
+        cheapturn ledger  (1 day)
           runs           1
           inputs         1
           image tokens   1000

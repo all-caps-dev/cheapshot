@@ -44,7 +44,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["pages"] == 2 and m["picture_links"] == 1 and m["picture_files"] == 1, m
 assert len(m["sha256"]) == 64 and m["source_file"] == "My Deck & Notes.pdf", m
-assert m["page_text"] is None, m   # cheapshot is off PATH in this run
+assert m["page_text"] is None, m   # cheapturn is off PATH in this run
 EOF
 
 # 3. An existing folder is never replaced without --force.

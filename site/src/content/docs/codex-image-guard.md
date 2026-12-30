@@ -1,10 +1,10 @@
 ---
 title: Codex image guard
-description: Install a text-only model catalog and managed cheapshot hooks for local Codex sessions on macOS.
+description: Install a text-only model catalog and managed cheapturn hooks for local Codex sessions on macOS.
 ---
 
 The guard asks local Codex clients to refuse image attachments. When a
-Finder drop inserts a **text path** in the terminal, cheapshot reads the
+Finder drop inserts a **text path** in the terminal, cheapturn reads the
 image on your Mac and adds redacted text to the prompt. The original prompt
 and its path remain visible. Native image paste is blocked.
 
@@ -12,7 +12,7 @@ For an image on the clipboard, run this in Terminal. Review the printed
 text and copy just the lines you want into Codex.
 
 ```sh
-cheapshot --clipboard
+cheapturn --clipboard
 ```
 
 This leaves the clipboard unchanged. Pasting immediately would paste the
@@ -25,8 +25,8 @@ Codex CLI 0.178.0 and 0.179.0 ([results by app](/install/#codex-and-chatgpt)
 on 0.179.0). The CLI attaches to a managed background
 daemon (`codex app-server`) that updates on its own schedule, so its
 version can differ from the CLI's. The policy needs an administrator, a
-trusted [cheapshot checkout](https://github.com/all-caps-dev/cheapshot),
-cheapshot 0.7.1 or later, jq, and Python 3 at `/usr/bin/python3` (Apple Command Line
+trusted [cheapturn checkout](https://github.com/all-caps-dev/cheapturn),
+cheapturn 0.7.1 or later, jq, and Python 3 at `/usr/bin/python3` (Apple Command Line
 Tools). The example uses Homebrew on Apple silicon. On Intel, replace
 every `/opt/homebrew/bin` in the staged requirements with `/usr/local/bin`.
 Check that the binaries and their directories are trusted by everyone
@@ -106,7 +106,7 @@ CLI, reinstall the new models file, quit both clients, and have each
 person restart their daemon again.
 To roll back, quit both clients, restore the previous policy (or remove
 the requirements file created solely for this guard), then remove only
-the three files installed in the cheapshot folder. Each person restarts
+the three files installed in `/etc/codex/cheapshot`. Each person restarts
 their daemon, then the clients.
 
 ## Check the setup
@@ -156,7 +156,7 @@ updates. A model's answer alone cannot establish what the client uploaded.
   files, URLs, PDFs and text names add no context. A recognized file must
   be a regular file, pass the image type check and return a result marked
   as redacted, unless you ran
-  [`cheapshot redaction off`](/redaction/#turn-redaction-off): the
+  [`cheapturn redaction off`](/redaction/#turn-redaction-off): the
   text then goes on unredacted and says so. An image with no words on the first pass adds “no text found”.
   A failed read or a blank result after a retry blocks the whole submission.
   A prompt that names an image and holds the `#pixels` marker (the Claude

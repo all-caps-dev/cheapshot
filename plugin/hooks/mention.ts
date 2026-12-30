@@ -28,7 +28,7 @@ const NOT_A_PICTURE = /^(?!image\/)[\w-]+\/\S+\s*$|\(No such file or directory\)
 /** What the model reads in place of the picture. */
 export function note(path: string): string {
   return (
-    `[cheapshot: this file was named with @ and is not attached. Open it with the Read tool: \`${path}\`. ` +
+    `[cheapturn: this file was named with @ and is not attached. Open it with the Read tool: \`${path}\`. ` +
     'If a masked copy of it is named in this prompt, open that copy instead.]'
   )
 }

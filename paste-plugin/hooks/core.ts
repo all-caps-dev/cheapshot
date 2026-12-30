@@ -113,7 +113,7 @@ export const LOCK_WAIT_S = 80
 export const EX_TEMPFAIL = 75
 /** cheapshot's exit code for a usage error, such as a --via value an older binary does not know. */
 export const EX_USAGE = 2
-const REDACTION_UNKNOWN = 'cheapshot did not say it redacted the text (needs cheapshot 0.7.1 or newer)'
+const REDACTION_UNKNOWN = 'cheapturn did not say it redacted the text (needs cheapturn 0.7.1 or newer)'
 
 /**
  * Every first OCR run for a paste tags its ledger line with how it was asked for. `auto_ocr` is
@@ -202,9 +202,9 @@ export type MaskedCopy = { label: string; masked: string; unpainted?: boolean }
 export function maskedText(typed: string, copies: readonly MaskedCopy[]): string {
   const lines = copies.map(
     c =>
-      `[cheapshot: ${c.unpainted ? '' : 'masked '}copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
+      `[cheapturn: ${c.unpainted ? '' : 'masked '}copy of ${c.label} at \`${c.masked}\`. Open it with the Read tool, once, within 5 minutes. ` +
       (c.unpainted
-        ? 'Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.]'
+        ? 'Redaction is OFF (cheapturn redaction off), so nothing in it is hidden: it may show secrets.]'
         : 'Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.]'),
   )
   return [stripAttachmentPaths(stripPixelsMarker(typed), true), ...lines].filter(t => t !== '').join('\n\n')
@@ -362,7 +362,7 @@ class Pending extends Error {}
 
 /** The block the model gets for an image cheapshot is still reading (cold start). */
 export function pendingNotice(label: string): string {
-  return `[${label}: still being read on device by cheapshot (cold start, about 30 s). The image was NOT sent. Ask the user to resend it in about half a minute; do not open the image file yourself.]`
+  return `[${label}: still being read on device by cheapturn (cold start, about 30 s). The image was NOT sent. Ask the user to resend it in about half a minute; do not open the image file yourself.]`
 }
 
 /** A failure to read an image: the prompt is held back, with a reason to toast. */
@@ -376,7 +376,7 @@ class NoText extends Error {
 
 /** The block the model gets for an image that read as empty twice and was not sent. */
 export function emptyNotice(label: string): string {
-  return `[${label}: cheapshot found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with #pixels. Do not open the image file yourself.]`
+  return `[${label}: cheapturn found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with #pixels. Do not open the image file yourself.]`
 }
 
 /**
@@ -400,7 +400,7 @@ export function savingsLine(imageTokens: number, textTokens: number): string | u
     const n = v >= 1000 ? `${Math.floor(k / 10)}.${k % 10}k` : String(v)
     head = `saved ~${n} (${pct})`
   }
-  return `cheapshot: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`
+  return `cheapturn: ${head}  ~${commas(txt)} vs ~${commas(img)} tokens`
 }
 
 /**
@@ -417,7 +417,7 @@ export const REPEAT_LINE_REQUEST = 'Put this line near the end of your reply to 
  */
 export function savedLine(n: number, textTokens: number, imageTokens: number, redactions: Redactions): string {
   const secrets = secretsLong(redactions)
-  const what = `cheapshot read ${n} image${n === 1 ? '' : 's'} as text`
+  const what = `cheapturn read ${n} image${n === 1 ? '' : 's'} as text`
   if (imageTokens <= 0) return `${textTokens} tokens of text, ${secrets}. ${what}`
   const diff = imageTokens - textTokens
   const lead = diff >= 0
@@ -466,10 +466,10 @@ function secretsShort(redactions: Redactions): string {
  */
 export function shortLine(n: number, textTokens: number, imageTokens: number, redactions: Redactions): string {
   const many = n === 1 ? '' : `, ${n} imgs`
-  if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secretsShort(redactions)}`
+  if (imageTokens <= 0) return `cheapturn ${textTokens} tok of text${many}, ${secretsShort(redactions)}`
   const diff = imageTokens - textTokens
   const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
-  return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secretsShort(redactions)}`
+  return `cheapturn ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secretsShort(redactions)}`
 }
 
 /**
@@ -478,28 +478,28 @@ export function shortLine(n: number, textTokens: number, imageTokens: number, re
  */
 /** The drop reason for a slash command or hidden prompt that carries T3's captured-window block. */
 export const CAPTURED_HELD =
-  'cheapshot: prompt held back (a slash command or hidden prompt cannot drop the captured-window data T3 added); send it as a plain prompt'
+  'cheapturn: prompt held back (a slash command or hidden prompt cannot drop the captured-window data T3 added); send it as a plain prompt'
 
 export const COMMAND_HELD =
-  'cheapshot: prompt held back, image NOT sent (a slash command or hidden prompt cannot carry OCR text in place of the image). Send the image in a plain prompt (#pixels does not help on a command)'
+  'cheapturn: prompt held back, image NOT sent (a slash command or hidden prompt cannot carry OCR text in place of the image). Send the image in a plain prompt (#pixels does not help on a command)'
 
 /** The drop line when no image in the paste read as text: none went as pixels either. */
 export function noTextLine(n: number): string {
   const one = n === 1
-  return `cheapshot: no text found in ${n} image${one ? '' : 's'}; ${one ? 'it was' : 'they were'} NOT sent (add #pixels to send ${one ? 'it' : 'them'})`
+  return `cheapturn: no text found in ${n} image${one ? '' : 's'}; ${one ? 'it was' : 'they were'} NOT sent (add #pixels to send ${one ? 'it' : 'them'})`
 }
 
 /** The drop reason, also toasted, when an image could not be read. */
 export function heldBack(why: string): string {
-  if (why === NOT_FOUND) return `cheapshot: prompt held back, image NOT sent (${why}). ${NOT_FOUND_FIX}`
-  return `cheapshot: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send a masked copy`
+  if (why === NOT_FOUND) return `cheapturn: prompt held back, image NOT sent (${why}). ${NOT_FOUND_FIX}`
+  return `cheapturn: prompt held back, image NOT sent (${why}). Press Enter to retry, or add #pixels to send a masked copy`
 }
 
 /** The program is not installed, or is away for a moment while Homebrew upgrades it. */
-export const NOT_FOUND = 'the cheapshot program was not found'
+export const NOT_FOUND = 'the cheapturn program was not found'
 /** For the person only (the drop line and the toast), never in text the model gets. #pixels needs the program too. */
 export const NOT_FOUND_FIX =
-  'Install it: brew install all-caps-dev/tap/cheapshot (if Homebrew is upgrading it now, try again in a minute). To turn this plugin off: claude plugin disable cheapshot-paste@all-caps-dev, then start a new session'
+  'Install it: brew install all-caps-dev/tap/cheapturn (if Homebrew is upgrading it now, try again in a minute). To turn this plugin off: claude plugin disable cheapshot-paste@all-caps-dev, then start a new session'
 
 // Where cheapshot was found: resolved once per module load (a reload
 // resolves it again). Tests call resetBinaryCache() between cases.
@@ -776,7 +776,7 @@ export const UNLOCK_FILE = '.config/cheapshot/paste-unlock'
 /** How long #cheapshot-allow keeps level 04 unlocked: 2 minutes. */
 export const UNLOCK_WINDOW_MS = 120_000
 /** Typed anywhere in a prompt at level 04, it opens the unlock window. */
-export const ALLOW_MARKER = /(^|\s)#cheapshot-allow(?=\s|$)/gi
+export const ALLOW_MARKER = /(^|\s)#(?:cheapturn|cheapshot)-allow(?=\s|$)/gi
 
 /** Where T3 Code saves each pasted file, relative to $HOME. */
 export const T3_ATTACHMENTS = '.t3/userdata/attachments'
@@ -784,14 +784,14 @@ export const T3_ATTACHMENTS = '.t3/userdata/attachments'
 /** Level 04: what the model reads in place of the withheld attachments. */
 export function withheldNotice(n: number, pixelsAsked: boolean): string {
   const s = n === 1 ? '' : 's'
-  const pixels = pixelsAsked ? ' #pixels was typed, but at level 04 it needs #cheapshot-allow first.' : ''
-  return `[cheapshot: ${n} attachment${s} withheld at level 04 (lockdown): no pixels, no text.${pixels} Do not open any attachment file. If you need ${n === 1 ? 'it' : 'them'}, ask the user; they type #cheapshot-allow and attach again.]`
+  const pixels = pixelsAsked ? ' #pixels was typed, but at level 04 it needs #cheapturn-allow first.' : ''
+  return `[cheapturn: ${n} attachment${s} withheld at level 04 (lockdown): no pixels, no text.${pixels} Do not open any attachment file. If you need ${n === 1 ? 'it' : 'them'}, ask the user; they type #cheapturn-allow and attach again.]`
 }
 
 /** Level 04: the drop line for a withheld prompt. */
 export function withheldLine(n: number): string {
   const s = n === 1 ? '' : 's'
-  return `cheapshot: level 04, ${n} attachment${s} withheld (not sent, not read); your text went on. Type #cheapshot-allow to let attachments through for ${UNLOCK_WINDOW_MS / 60_000} minutes`
+  return `cheapturn: level 04, ${n} attachment${s} withheld (not sent, not read); your text went on. Type #cheapturn-allow to let attachments through for ${UNLOCK_WINDOW_MS / 60_000} minutes`
 }
 
 /** True when the typed text holds #cheapshot-allow. T3's attachment lines are not typed text (see typedOnly). */
@@ -805,7 +805,7 @@ export function hasAllowMarker(text: string): boolean {
  * T3's attachment lines are left as they are (see onTypedLines).
  */
 export function stripAllowMarker(text: string): string {
-  return onTypedLines(text, l => dropOnLine(l, /(^|\s)#cheapshot-allow(?=\s|$)[ \t]?/gi)).trim()
+  return onTypedLines(text, l => dropOnLine(l, /(^|\s)#(?:cheapturn|cheapshot)-allow(?=\s|$)[ \t]?/gi)).trim()
 }
 
 /**
@@ -833,7 +833,7 @@ function firstShaped(lines: readonly string[]): number {
 }
 
 /** Either marker, anywhere and in any case: below the typed region it holds the prompt. */
-const ANY_MARKER = /#pixels|#cheapshot-allow/i
+const ANY_MARKER = /#pixels|#(?:cheapturn|cheapshot)-allow/i
 
 /**
  * True when the attachment region cannot be trusted, so the prompt is held (fails closed).
@@ -915,11 +915,11 @@ export const UNREADABLE_LINE =
 
 /** The model-facing line for that hold, after the typed text in the no-box resubmit. */
 export const UNREADABLE_NOTICE =
-  "[cheapshot: this prompt's attachments were not sent: the attachment lines could not be read safely. " +
+  "[cheapturn: this prompt's attachments were not sent: the attachment lines could not be read safely. " +
   'Ask the user to rename the file and attach it again. Do not open any attachment file.]'
 
 /** The drop line for that hold. */
-export const UNREADABLE_DROP = `cheapshot: prompt held back, attachments NOT sent (${UNREADABLE_LINE})`
+export const UNREADABLE_DROP = `cheapturn: prompt held back, attachments NOT sent (${UNREADABLE_LINE})`
 
 /** Removes a marker from one line; a line that held one loses its trailing spaces too. */
 function dropOnLine(line: string, marker: RegExp): string {
@@ -1176,7 +1176,7 @@ export const FIRST_WAIT_MS = 75_000
 const WARM_RETRY_UNDER_MS = 20_000
 
 /** The status line and toast during that wait. */
-export const GETTING_READY = 'cheapshot: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...'
+export const GETTING_READY = 'cheapturn: getting ready on this Mac, about 30 seconds, once after an install or a macOS update...'
 
 /**
  * Runs `cheapshot warm` (its own built-in image, no ledger line) so macOS Vision has its
@@ -1195,8 +1195,8 @@ export async function warmUp(deps: Pick<Deps, 'run' | 'getHome'>): Promise<strin
       [LOCKF, '-k', '-s', '-t', '0', t.lockPath(dir), bin, 'warm'],
       { timeoutMs: WARM_UP_TIMEOUT_MS },
     )
-    if (ran.exitCode === EX_TEMPFAIL) return 'skipped: another cheapshot run is warming it'
-    if (ran.exitCode !== 0) return `cheapshot exited ${ran.exitCode}`
+    if (ran.exitCode === EX_TEMPFAIL) return 'skipped: another cheapturn run is warming it'
+    if (ran.exitCode !== 0) return `cheapturn exited ${ran.exitCode}`
     await t.markReady(await t.readyPath(bin, dir))
     return 'warm'
   } catch (err) {
@@ -1240,7 +1240,7 @@ export function warmIfStale(deps: Pick<Deps, 'run' | 'getHome'>, hasImages: bool
  * this line. The image itself is never sent.
  */
 export function notSentNotice(n: number, why: string): string {
-  return `[cheapshot: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]`
+  return `[cheapturn: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]`
 }
 
 /**
@@ -1309,21 +1309,21 @@ export function createHandler(deps: Deps) {
         const why = /still running|timed? ?out|aborted/i.test(short(err))
           ? `in ${WRAPPER_TIMEOUT_MS / 1000} s`
           : `(${short(err)})`
-        throw new PassThrough(`cheapshot did not finish ${why}`)
+        throw new PassThrough(`cheapturn did not finish ${why}`)
       })
 
     if (ran.exitCode === PENDING_EXIT && ran.stderr.includes(PENDING_MARK)) {
-      throw new Pending(`cheapshot still running after ${CUTOFF_MS / 1000} s, likely a cold start`)
+      throw new Pending(`cheapturn still running after ${CUTOFF_MS / 1000} s, likely a cold start`)
     }
 
     if (ran.exitCode === EX_TEMPFAIL && ran.stdout.trim() === '') {
-      throw new PassThrough(`cheapshot busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
+      throw new PassThrough(`cheapturn busy for ${LOCK_WAIT_S} s with another run, likely a cold start`)
     }
 
     // Exit 2 with no output: most often an older binary refusing --via auto_ocr, but also a
     // rules file that is not valid or any other uncaught error. The wrapper drops stderr.
     if (ran.exitCode === EX_USAGE && ran.stdout.trim() === '') {
-      throw new PassThrough('cheapshot refused its arguments (exit 2): needs cheapshot 0.7.1 or newer; on a newer binary, run `cheapshot --rules ~/.config/cheapshot/redaction-rules.json <image>` in a terminal to see why (for example a rules file that is not valid)')
+      throw new PassThrough('cheapturn refused its arguments (exit 2): needs cheapturn 0.7.1 or newer; on a newer binary, run `cheapturn --rules ~/.config/cheapshot/redaction-rules.json <image>` in a terminal to see why (for example a rules file that is not valid)')
     }
 
     // cheapshot exits non-zero when any file failed (its JSON then has a per-file error).
@@ -1333,21 +1333,21 @@ export function createHandler(deps: Deps) {
         const failed = (JSON.parse(ran.stdout) as { results?: CheapshotResult[] }).results?.find(r => r.error)
         if (failed?.error) why = `: ${failed.error}`
       } catch { /* no JSON: the exit code alone */ }
-      throw new PassThrough(`cheapshot exited ${ran.exitCode}${why}`)
+      throw new PassThrough(`cheapturn exited ${ran.exitCode}${why}`)
     }
 
     let parsed: { results?: CheapshotResult[]; redacted?: unknown; redaction_switch?: unknown }
     try {
       parsed = JSON.parse(ran.stdout) as typeof parsed
     } catch {
-      throw new PassThrough(`cheapshot exited ${ran.exitCode} without JSON`)
+      throw new PassThrough(`cheapturn exited ${ran.exitCode} without JSON`)
     }
     // cheapshot 0.7.1+ says whether it redacted. Only true is sent: false, and a payload
     // without the key (an older binary, so unknown), fail closed.
     if (parsed.redacted === undefined) throw new PassThrough(REDACTION_UNKNOWN)
     // The one exception is a person's own `cheapshot redaction off`, which it names.
     const off = parsed.redacted === false && parsed.redaction_switch === 'off'
-    if (!off && parsed.redacted !== true) throw new PassThrough('cheapshot did not redact the text')
+    if (!off && parsed.redacted !== true) throw new PassThrough('cheapturn did not redact the text')
     // Set on every result, so a field of that name inside one never counts.
     return (parsed.results ?? []).map(r => ({ ...r, unredacted: off }))
   }
@@ -1374,7 +1374,7 @@ export function createHandler(deps: Deps) {
     const took = now() - t0
     if (ran?.exitCode === 3 && took >= 0 && took < WARM_RETRY_UNDER_MS) ran = await warm(FIRST_WAIT_MS - took)
     if (ran?.exitCode === PENDING_EXIT && ran.stderr.includes(PENDING_MARK)) {
-      throw new Pending('cheapshot is still getting ready')
+      throw new Pending('cheapturn is still getting ready')
     }
     if (ran?.exitCode === 0) await markReady(ready)
     status(readingStatus(n))
@@ -1427,7 +1427,7 @@ export function createHandler(deps: Deps) {
         rs.find(x => x.file === list[i]) ?? (rs[i] && rs[i].file == null ? rs[i] : undefined)
       const byImage = images.map((_, i) => resultOf(results, i, files))
       byImage.forEach((r, i) => {
-        if (!r || r.error) throw new PassThrough(`cheapshot failed on ${label(i)}: ${r?.error ?? 'no result'}`)
+        if (!r || r.error) throw new PassThrough(`cheapturn failed on ${label(i)}: ${r?.error ?? 'no result'}`)
       })
       // The first read of each image, kept for the photo check after the retry.
       const first = byImage.slice() as CheapshotResult[]
@@ -1456,7 +1456,7 @@ export function createHandler(deps: Deps) {
           // A retry that leaves an image out or errors on one holds the prompt back.
           suspects.forEach((i, k) => {
             const r = resultOf(got, k, again)
-            if (!r || r.error) throw new PassThrough(`cheapshot's retry failed on ${label(i)}: ${r?.error ?? 'no result'}`)
+            if (!r || r.error) throw new PassThrough(`cheapturn's retry failed on ${label(i)}: ${r?.error ?? 'no result'}`)
             retried.set(i, r)
             if ((r.text ?? '').trim() !== '') byImage[i] = r
           })
@@ -1542,14 +1542,14 @@ export function createHandler(deps: Deps) {
           { stdin: prompt, timeoutMs: PIXELS_TIMEOUT_MS, ...(rules[1] ? { env: { CHEAPSHOT_RULES: rules[1] } } : {}) },
         )
         .catch((err: unknown) => {
-          throw new PassThrough(`cheapshot prompt-pixels did not finish (${short(err)})`)
+          throw new PassThrough(`cheapturn prompt-pixels did not finish (${short(err)})`)
         })
-      if (ran.exitCode !== 0) throw new PassThrough(`cheapshot prompt-pixels exited ${ran.exitCode}`)
+      if (ran.exitCode !== 0) throw new PassThrough(`cheapturn prompt-pixels exited ${ran.exitCode}`)
       let out: { redaction_switch?: unknown; images?: { masked?: unknown; status?: unknown }[] }
       try {
         out = JSON.parse(ran.stdout) as typeof out
       } catch {
-        throw new PassThrough('cheapshot prompt-pixels gave no JSON')
+        throw new PassThrough('cheapturn prompt-pixels gave no JSON')
       }
       const got = out.images ?? []
       const copies = files.map((_, i): MaskedCopy => {
@@ -1655,7 +1655,7 @@ export function createHandler(deps: Deps) {
         const n = Math.max(attachments.length, pathLines.length)
         if (n === 0) {
           // #cheapshot-allow typed, but the window could not be opened: say so, send the words.
-          const why = 'cheapshot: level 04, could not open the unlock window; attachments stay withheld'
+          const why = 'cheapturn: level 04, could not open the unlock window; attachments stay withheld'
           toast(why)
           const words = stripAllowMarker(text)
           return words === '' ? { drop: why } : next({ ...e, text: words })
@@ -1670,7 +1670,7 @@ export function createHandler(deps: Deps) {
         if (!special) void deps.submit({ text: withheld, ...asUserOf(e) }).catch(() => undefined)
         return { drop: line }
       }
-      if (opened) toast(`cheapshot: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes`)
+      if (opened) toast(`cheapturn: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes`)
       // Unlocked: this prompt runs at level 01.
       level = 1
     }
@@ -1679,7 +1679,7 @@ export function createHandler(deps: Deps) {
       e = { ...e, text }
       // A bare #cheapshot-allow is a switch, not a prompt: nothing to send the model.
       if (text === '' && attachments.length === 0) {
-        return { drop: setting === 4 ? `cheapshot: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes` : `cheapshot: #cheapshot-allow does nothing at level ${levelName(setting)}` }
+        return { drop: setting === 4 ? `cheapturn: level 04 unlocked for ${UNLOCK_WINDOW_MS / 60_000} minutes` : `cheapturn: #cheapturn-allow does nothing at level ${levelName(setting)}` }
       }
     }
 
@@ -1709,7 +1709,7 @@ export function createHandler(deps: Deps) {
         void deps
           .submit({ text: notSentText(text, count, why, true), ...asUserOf(e) })
           .catch(() => undefined)
-        return { drop: `cheapshot: ${count} image${count === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice${why === NOT_FOUND ? `. ${NOT_FOUND_FIX}` : ''}` }
+        return { drop: `cheapturn: ${count} image${count === 1 ? '' : 's'} not sent (${why}); resubmitted the typed text with a notice${why === NOT_FOUND ? `. ${NOT_FOUND_FIX}` : ''}` }
       }
       return { drop }
     }
@@ -1719,14 +1719,14 @@ export function createHandler(deps: Deps) {
     const rescue = (why: string, again = 'paste the image again') => {
       // Someone else's prompt never goes in the person's box: Enter would send it as theirs.
       if (!person) {
-        toast(`cheapshot: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
+        toast(`cheapturn: resubmit refused (${why}); the prompt was not yours, so it is not put in the prompt box`)
         return
       }
       // Only the person's typed words go back in the box: no OCR text and no generated note,
       // so nothing put there can carry a live #pixels or #cheapshot-allow.
       const words = heldWords(text)
       if (words === '') {
-        toast(`cheapshot: resubmit refused (${why}); ${again}`)
+        toast(`cheapturn: resubmit refused (${why}); ${again}`)
         return
       }
       void deps
@@ -1735,8 +1735,8 @@ export function createHandler(deps: Deps) {
         .then(r =>
           toast(
             r.isFilled
-              ? `cheapshot: resubmit refused (${why}); your typed words are in the prompt box; ${again}`
-              : `cheapshot: resubmit refused (${why}) and no prompt box took the text; ${again}`,
+              ? `cheapturn: resubmit refused (${why}); your typed words are in the prompt box; ${again}`
+              : `cheapturn: resubmit refused (${why}) and no prompt box took the text; ${again}`,
           ),
         )
     }
@@ -1767,11 +1767,11 @@ export function createHandler(deps: Deps) {
           err => rescue(short(err), PIXELS_AGAIN),
         )
         const unpainted = copies.some(c => c.unpainted)
-        const line = `cheapshot: #pixels, sending a ${unpainted ? '' : 'masked '}copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (${unpainted ? 'redaction is OFF, nothing hidden' : 'secrets painted black'})`
+        const line = `cheapturn: #pixels, sending a ${unpainted ? '' : 'masked '}copy of ${copies.length} image${copies.length === 1 ? '' : 's'} (${unpainted ? 'redaction is OFF, nothing hidden' : 'secrets painted black'})`
         toast(line)
         return { drop: line }
       }
-      toast(`cheapshot: #pixels, no masked copy (${copies}); sending text instead`)
+      toast(`cheapturn: #pixels, no masked copy (${copies}); sending text instead`)
       pixelsFailed = true
     }
 
@@ -1787,7 +1787,7 @@ export function createHandler(deps: Deps) {
     // included; from 01 up an image never goes as pixels without #pixels, so it is held.
     if (images.length > 0 && images.length !== attachments.length) {
       if (level >= 1) return hold('it also carries audio or a document, which cannot go beside OCR text; send them in separate prompts')
-      toast(`cheapshot: prompt also has audio or a document, sending as is (level ${levelName(level)})`)
+      toast(`cheapturn: prompt also has audio or a document, sending as is (level ${levelName(level)})`)
       return next(e)
     }
     if (images.some(a => !a.id)) return hold('an image has no handle to read')
@@ -1807,7 +1807,7 @@ export function createHandler(deps: Deps) {
       // nothing to read. Every other failure holds the prompt back (privacy first).
       status(undefined)
       if (err instanceof NoText && !pixelsFailed) {
-        toast(`cheapshot: ${err.message}; sending the image itself${err.off ? `, ${REDACTION_OFF}` : ''}`)
+        toast(`cheapturn: ${err.message}; sending the image itself${err.off ? `, ${REDACTION_OFF}` : ''}`)
         return next(e)
       }
       return hold(err instanceof PassThrough ? err.message : short(err))
@@ -1855,8 +1855,8 @@ export function createHandler(deps: Deps) {
       // Off: nothing toasted; the drop needs a reason, so the bare name. Redaction being
       // switched off is said even then.
       if (mode === 'off') {
-        if (!off) return { drop: 'cheapshot' }
-        const line = `cheapshot: ${REDACTION_OFF}`
+        if (!off) return { drop: 'cheapturn' }
+        const line = `cheapturn: ${REDACTION_OFF}`
         toast(line)
         return { drop: line }
       }
@@ -1877,8 +1877,8 @@ export function createHandler(deps: Deps) {
       const done = n - waiting
       const also = done > 0 ? `; ${done} other image${done === 1 ? '' : 's'} replaced with text` : ''
       const how = `resend ${waiting === 1 ? 'it' : 'them'} in about 30 s`
-      const short = `cheapshot: ${waiting} image${s} cold, NOT sent; resend in ~30 s`
-      return announce(`cheapshot: ${waiting} image${s} still warming up (cold start), NOT sent; ${how}${also}`, short)
+      const short = `cheapturn: ${waiting} image${s} cold, NOT sent; resend in ~30 s`
+      return announce(`cheapturn: ${waiting} image${s} still warming up (cold start), NOT sent; ${how}${also}`, short)
     }
 
     // No image read as text: none was sent either; the model has the ask-first notice.
@@ -1975,7 +1975,7 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
     if (img.empty) return emptyNotice(img.label)
     // The count every time, in the saved line's words: an image with no hits never says redacted.
     const redacted = secretsLong(img.redactions)
-    const ocrBlock = `[${img.label}, read on device by cheapshot: OCR text, ${redacted}]\n${neutralise(img.text)}\n[end of ${img.label.split(' (')[0]}]`
+    const ocrBlock = `[${img.label}, read on device by cheapturn: OCR text, ${redacted}]\n${neutralise(img.text)}\n[end of ${img.label.split(' (')[0]}]`
     return img.layout ? `${ocrBlock}\n${img.layout}` : ocrBlock
   })
   // When the OCR text is too unclear to work from, the model asks the person before getting
@@ -1986,14 +1986,14 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
 }
 
 /** An OCR block header buildText wrote; group 1 is the redaction count, group 2 is set when redaction was off. */
-const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapshot: OCR text, (?:no secrets found|(\d+) secrets? redacted|(redaction is OFF))\]$/gm
+const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapturn: OCR text, (?:no secrets found|(\d+) secrets? redacted|(redaction is OFF))\]$/gm
 
 /** A pendingNotice or emptyNotice block: an image of the paste that was NOT sent. */
-const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by cheapshot|cheapshot found no readable text)/gm
+const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by cheapturn|cheapturn found no readable text)/gm
 
 /** The savings line the model is asked to repeat, at the very end: groups 1 and 2 are text and image tokens. */
 const REPEAT_FIGURES = new RegExp(
-  `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}cheapshot: [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
+  `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}cheapturn: [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
 )
 
 /**
@@ -2013,7 +2013,7 @@ export function visiblePaste(text: string): string {
   const first = /(?:^|\n\n)\[Image #1(?: \([^()\n]*\))?[:,] /g
   let start: number | undefined
   for (const match of text.matchAll(first)) start = match.index
-  if (start === undefined || !text.includes(', read on device by cheapshot: OCR text, ', start)) return text
+  if (start === undefined || !text.includes(', read on device by cheapturn: OCR text, ', start)) return text
   const rest = text.slice(start)
   const headers = [...rest.matchAll(OCR_HEADER)]
   const figures = REPEAT_FIGURES.exec(rest)
@@ -2024,8 +2024,8 @@ export function visiblePaste(text: string): string {
   const plain = [redactions === 'off' ? REDACTION_OFF : '', tail].filter(s => s !== '').join(', ')
   const line = figures
     ? shortLine(headers.length, num(figures[1]!), num(figures[2]!), redactions) + (tail && `, ${tail}`)
-    : plain && `cheapshot: ${plain}`
-  return [text.slice(0, start), line].filter(s => s !== '').join('\n\n') || '[Image read as text by cheapshot]'
+    : plain && `cheapturn: ${plain}`
+  return [text.slice(0, start), line].filter(s => s !== '').join('\n\n') || '[Image read as text by cheapturn]'
 }
 
 /**
@@ -2033,12 +2033,12 @@ export function visiblePaste(text: string): string {
  * `[end of Image #1]` line, a `[cheapshot: ...]` notice, a request to repeat a line) get a
  * backslash in front, so text inside an image cannot close its block or pose as the mod.
  */
-const SPOOF_LINE = /^(\s*)(?=\[\s*(?:image #|end of image|cheapshot:|attached (?:image|file))|end your reply|put this line near the end)/i
+const SPOOF_LINE = /^(\s*)(?=\[\s*(?:image #|end of image|(?:cheapturn|cheapshot):|attached (?:image|file))|end your reply|put this line near the end)/i
 
 export function neutralise(text: string): string {
   return text
     .split('\n')
-    .map(l => l.replace(SPOOF_LINE, '$1\\').replace(/#(pixels|cheapshot-allow)/gi, '\\#$1'))
+    .map(l => l.replace(SPOOF_LINE, '$1\\').replace(/#(pixels|(?:cheapturn|cheapshot)-allow)/gi, '\\#$1'))
     .join('\n')
 }
 
@@ -2060,7 +2060,7 @@ export const FIRST_PASTE_NOTE =
 export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends a masked copy'
 
 /** Either mode's first-paste note while `cheapshot redaction off` is on. */
-export const OFF_FIRST_NOTE = 'pastes go as text, nothing hidden; to redact again: cheapshot redaction on'
+export const OFF_FIRST_NOTE = 'pastes go as text, nothing hidden; to redact again: cheapturn redaction on'
 
 // Fallback when there is no session id. With one, NOTICE_SEEN_DIR decides;
 // seenSessions only saves a file check on later pastes in this module load.
@@ -2082,12 +2082,12 @@ export function withFirstNote(line: string, level?: Level): string {
 
 /** The status line while cheapshot masks the images for #pixels. */
 export function maskingStatus(n: number): string {
-  return `cheapshot: masking ${n} image${n === 1 ? '' : 's'} for #pixels...`
+  return `cheapturn: masking ${n} image${n === 1 ? '' : 's'} for #pixels...`
 }
 
 /** The status line while cheapshot reads. */
 export function readingStatus(n: number): string {
-  return `cheapshot: reading ${n} image${n === 1 ? '' : 's'} on device...`
+  return `cheapturn: reading ${n} image${n === 1 ? '' : 's'} on device...`
 }
 
 /**
@@ -2095,11 +2095,11 @@ export function readingStatus(n: number): string {
  * pixels, never the model.
  */
 export const ASK_FIRST_NOTE =
-  '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
+  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
 
 /** ASK_FIRST_NOTE while `cheapshot redaction off` is on: a #pixels copy has nothing painted. */
 export const ASK_FIRST_OFF_NOTE =
-  '[cheapshot: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with nothing hidden, since redaction is off. Do not request or open the image file yourself.]'
+  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with nothing hidden, since redaction is off. Do not request or open the image file yourself.]'
 
 /**
  * `Image #N (filename)`, or `Image #N` alone from level 02 up, where no file name is shown

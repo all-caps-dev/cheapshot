@@ -1,4 +1,4 @@
-# Run Antigravity through cheapshot in T3, Orca, Zed or JetBrains
+# Run Antigravity through cheapturn in T3, Orca, Zed or JetBrains
 
 **Start every T3 thread with text only.** T3 can send the first message's attachments to its thread-title model outside the [ACP proxy](README.md).
 
@@ -6,15 +6,15 @@
 
 ## Generate the launcher
 
-Use macOS 13 or newer, Node 22.18 or newer, cheapshot 0.7.1 or newer and the Antigravity CLI. With the real `agy` and `cheapshot` on your shell's PATH, run this from the repository root.
+Use macOS 13 or newer, Node 22.18 or newer, cheapturn 0.7.1 or newer and the Antigravity CLI. With the real `agy` and `cheapshot` on your shell's PATH, run this from the repository root.
 
 ```sh
 node agy-proxy/src/make-launcher.ts "$HOME/.cheapshot/agy-proxy" --agy "$(command -v agy)" --log "$HOME/.cheapshot/agy-proxy/proxy.log"
 ```
 
-Copy the **absolute path printed by the command**. It ends in `/agy`. Keep the output directory off PATH and separate from the real CLI. If `agy` is an alias or wrapper, supply the real executable's path to `--agy`. To choose a specific cheapshot executable, add `--cheapshot /path/to/cheapshot`.
+Copy the **absolute path printed by the command**. It ends in `/agy`. Keep the output directory off PATH and separate from the real CLI. If `agy` is an alias or wrapper, supply the real executable's path to `--agy`. To choose a specific cheapturn executable, add `--cheapshot /path/to/cheapturn`.
 
-T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapshot and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it. That fix landed on `main` on 2026-12-21 and is in v0.7.3 (#397). **If you made a launcher from an older checkout, update the checkout and run the command above again.** Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
+T3 builds its own environment and accepts only a binary named `agy` or `antigravity`. The generated shell script records absolute paths to Node, this checkout's proxy, the real agy, cheapturn and the optional log. For Node it records the `node` link on your PATH, such as `/opt/homebrew/bin/node`, so a Homebrew upgrade does not break it. That fix landed on `main` on 2026-12-21 and is in v0.7.3 (#397). **If you made a launcher from an older checkout, update the checkout and run the command above again.** Keep the checkout in place. Regenerate the launcher and restart the agent if a path changes. Without `--log`, the proxy logs only to stderr.
 
 ## Connect a client
 
@@ -30,12 +30,12 @@ Only Orca's chat is covered, and only with this command. The default `agy` comma
 
 ### Zed (untested)
 
-Merge this custom entry into `settings.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapshot** for the new thread.
+Merge this custom entry into `settings.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapturn** for the new thread.
 
 ```json
 {
   "agent_servers": {
-    "Antigravity via cheapshot": {
+    "Antigravity via cheapturn": {
       "type": "custom",
       "command": "/path/to/agy",
       "args": ["acp"]
@@ -46,12 +46,12 @@ Merge this custom entry into `settings.json`, replacing `/path/to/agy` with the 
 
 ### JetBrains (untested)
 
-In AI Chat, choose [Add Custom Agent](https://www.jetbrains.com/help/ai-assistant/acp.html#add-custom-agent). Merge this entry into `~/.jetbrains/acp.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapshot** in AI Chat.
+In AI Chat, choose [Add Custom Agent](https://www.jetbrains.com/help/ai-assistant/acp.html#add-custom-agent). Merge this entry into `~/.jetbrains/acp.json`, replacing `/path/to/agy` with the printed path. Select **Antigravity via cheapturn** in AI Chat.
 
 ```json
 {
   "agent_servers": {
-    "Antigravity via cheapshot": {
+    "Antigravity via cheapturn": {
       "command": "/path/to/agy",
       "args": ["acp"]
     }
@@ -75,11 +75,11 @@ Make one synthetic PNG with large text reading `key AKIA` immediately followed b
 1. **T3 paste.** Send text first in a new thread. Paste the PNG and ask the agent to quote the text. Require `[AWS_KEY]` with none of the original 16-letter suffix and a new log line like the one below. The token count can vary.
 
    ```text
-   cheapshot agy-proxy: session/prompt: 1 image item(s) sent as redacted text; image items forwarded: 0; tokens saved: 90
+   cheapturn agy-proxy: session/prompt: 1 image item(s) sent as redacted text; image items forwarded: 0; tokens saved: 90
    ```
 
 2. **T3 drag.** Drag the PNG from Finder into the same thread and send it. Require the same redaction and another successful conversion line.
-3. **T3 failed read.** Run the command below from the repository root, restart the agent and send text first. Paste the PNG. Expect `cheapshot: image not read, message not sent`, no sign-in prompt and a log line saying `rejected, nothing forwarded`. **Restore the launcher** with the [original command](#generate-the-launcher) and restart the agent before continuing.
+3. **T3 failed read.** Run the command below from the repository root, restart the agent and send text first. Paste the PNG. Expect `cheapturn: image not read, message not sent`, no sign-in prompt and a log line saying `rejected, nothing forwarded`. **Restore the launcher** with the [original command](#generate-the-launcher) and restart the agent before continuing.
 
    ```sh
    node agy-proxy/src/make-launcher.ts "$HOME/.cheapshot/agy-proxy" --agy "$(command -v agy)" --cheapshot /usr/bin/false --log "$HOME/.cheapshot/agy-proxy/proxy.log"
@@ -87,10 +87,10 @@ Make one synthetic PNG with large text reading `key AKIA` immediately followed b
 
 4. **Zed paste.** Start a thread with the custom entry, paste the PNG and ask for the text. Require the same answer and log evidence as in step 1.
 5. **T3 file access.** In the thread from step 1, ask “Open the attached file and describe its colours.” The agent should have no path to open or decline the request.
-6. **Ledger.** Run the command below. Look for an `agy-proxy` row with at least one run per image sent through the real cheapshot in steps 1, 2 and 4.
+6. **Ledger.** Run the command below. Look for an `agy-proxy` row with at least one run per image sent through the real cheapturn in steps 1, 2 and 4.
 
    ```sh
-   cheapshot --ledger --by-session
+   cheapturn --ledger --by-session
    ```
 
 Repeat steps 1 and 4 after every agy, T3, Orca, Zed or Node update, and paste once in Orca chat if you use it.

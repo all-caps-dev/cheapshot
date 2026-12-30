@@ -321,7 +321,7 @@ final class AllowGrantsFolderTests: XCTestCase {
         XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io { errs.append($0) }, lockWait: 0.2, lockPath: lock))
         XCTAssertEqual(errs.count, 1, errs.joined())
         let e = errs.first ?? ""
-        XCTAssertTrue(e.hasPrefix("cheapshot: cannot lock \(allowPath): \(String(cString: strerror(EACCES))); nothing was allowed. If an agent ran this in a sandboxed shell"), e)
+        XCTAssertTrue(e.hasPrefix("cheapturn: cannot lock \(allowPath): \(String(cString: strerror(EACCES))); nothing was allowed. If an agent ran this in a sandboxed shell"), e)
         XCTAssertTrue(e.hasSuffix("grants again\n"), e)
         XCTAssertFalse(fm.fileExists(atPath: allowPath), "no lock, no entry")
         XCTAssertFalse(fm.fileExists(atPath: lock))
@@ -334,7 +334,7 @@ final class AllowGrantsFolderTests: XCTestCase {
         try fm.createSymbolicLink(atPath: allowPath, withDestinationPath: target.path)
         var errs: [String] = []
         XCTAssertNil(CLI.writeAllowEntry("/a/shot.pdf", io { errs.append($0) }))
-        XCTAssertTrue(errs.first?.hasPrefix("cheapshot: cannot open \(allowPath)") ?? false, errs.joined())
+        XCTAssertTrue(errs.first?.hasPrefix("cheapturn: cannot open \(allowPath)") ?? false, errs.joined())
         XCTAssertFalse(fm.fileExists(atPath: target.path))
     }
 }

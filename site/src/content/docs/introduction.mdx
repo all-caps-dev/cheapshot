@@ -7,7 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 import CostRepeats from '../../components/CostRepeats.astro';
 import OnYourMac from '../../components/OnYourMac.astro';
 
-**Start here:** [Install cheapshot](/install/), step by step, for
+**Start here:** [Install cheapturn](/install/), step by step, for
 Claude Code in the Claude desktop app or the terminal. For terminal commands, see
 [Use](/use/).
 
@@ -17,7 +17,7 @@ of what the image costs. [Models without vision benefit
 too](#models-that-cant-read-images).
 
 Here is what that came to over the 60 days to 2026-12-21, from the maintainer's
-own cheapshot ledger:
+own cheapturn ledger:
 
 | 60 days to 2026-12-21 | Tokens saved |
 |---|---|
@@ -25,7 +25,7 @@ own cheapshot ledger:
 | PDFs, 111 runs | 68%, or 314,168 tokens |
 | Screenshots and PDFs, 4,159 runs | 82%, or 4,481,773 tokens |
 
-These are image tokens, on the images and PDFs cheapshot read. Images it let
+These are image tokens, on the images and PDFs cheapturn read. Images it let
 through whole are not counted. Video is counted separately: 96%, or 306,430
 tokens across 50 runs.
 
@@ -35,17 +35,17 @@ rule](/ledger/#what-the-numbers-cant-tell-you) that undercounts large
 images, and the ledger counts each image once, but an image in a conversation is
 sent again on every later turn, so the text saves that share again each time
 ([Savings grow with every turn](#savings-grow-with-every-turn)). The PDF figures
-were recorded before cheapshot counted PDF pages by Anthropic's rule for PDFs
+were recorded before cheapturn counted PDF pages by Anthropic's rule for PDFs
 ([how it counts now](/use/#output)), so newer runs can differ. All of
 these figures use Claude's image rates.
 
-<Aside type="tip" title="Cheapshot works best with knowledge work, code, and screenshots full of text">
+<Aside type="tip" title="Cheapturn works best with knowledge work, code, and screenshots full of text">
 Instead of sending thousands of pixels per sentence, it sends the text with
 secrets redacted. [Redaction](/redaction/) explains what gets
 redacted and what it can miss.
 </Aside>
 
-When Claude opens a photo by its path and cheapshot finds no text in it, the
+When Claude opens a photo by its path and cheapturn finds no text in it, the
 image loads normally. A screenshot that still reads blank after a retry is denied
 instead, since OCR likely failed. A pasted image with no text is not sent; try
 `#pixels` for a masked copy.
@@ -53,7 +53,7 @@ instead, since OCR likely failed. A pasted image with no text is not sent; try
 When an image has text and the picture matters too, type
 [`#pixels`](/claude-code/#masked-images) after Claude reads it to
 send a masked copy. For the original, run
-[`cheapshot allow`](/claude-code/#the-escape-hatch) in a terminal. A
+[`cheapturn allow`](/claude-code/#the-escape-hatch) in a terminal. A
 model with no vision still can't see the picture.
 
 It works as a [plugin](/claude-code/) in local sessions in the
@@ -62,7 +62,7 @@ Claude desktop app's **Code** tab, in Claude Code in the terminal and VS Code, i
 plugin, [`cheapshot-paste`](/claude-code/#pasted-images), for
 screenshots you paste or drag into a prompt.
 
-Cheapshot also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi through the
+Cheapturn also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi through the
 [MCP server](/mcp/). For pastes in Codex, ChatGPT and Antigravity, see
 [supported apps](/install/#supported-apps), which also lists what isn't
 protected and what is untested.
@@ -74,7 +74,7 @@ protected and what is untested.
 After Claude downscales an image, it costs `ceil(width / 28) x ceil(height / 28)`
 tokens ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size))
 and rides along on every later turn. That is up to 4,784 tokens on
-Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapshot
+Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapturn
 counts at the 4,784 tier by default; set `CHEAPSHOT_IMAGE_TIER=standard` to
 count at the older one.
 
@@ -147,9 +147,9 @@ a long chat hits the context window sooner, compacts sooner, and loses earlier
 work sooner. Compaction is what finally drops the old images. The words are a
 few lines of text that cost almost nothing to carry.
 
-The [ledger](/ledger/) counts each image once, when Cheapshot reads
+The [ledger](/ledger/) counts each image once, when Cheapturn reads
 it. It does not count resends, so a long conversation saves more than
-`cheapshot --ledger` shows.
+`cheapturn --ledger` shows.
 
 ## Savings by vendor
 
@@ -192,7 +192,7 @@ minus sign means the text costs more than the image.
 | 2560×1440 | 79% | 11% | 77% | 64% |
 | 3840×2160 | 79% | 11% | 90% | 64% |
 
-### When cheapshot saves little or nothing
+### When cheapturn saves little or nothing
 
 - **A small image full of words.** On Claude and OpenAI, a 1400×300 strip costs
   less as an image than 1,000 tokens of text does.
@@ -225,12 +225,12 @@ The saving is `1 - text tokens / image tokens`.
   `gpt-6.3-astra` is a different model that the table does not list, so these
   figures may not apply to it.
 
-PDFs follow other rules: see [how cheapshot counts them](/use/#output).
+PDFs follow other rules: see [how cheapturn counts them](/use/#output).
 
 ## Models that can't read images
 
 Not every LLM can read images. On 2026-11-05,
 [OpenRouter's model list](https://openrouter.ai/api/v1/models) showed 144 of
 454 models had no image input. Those models cannot open a screenshot or a
-scanned PDF. Cheapshot turns the file into text on your Mac so the model can
+scanned PDF. Cheapturn turns the file into text on your Mac so the model can
 read the words.

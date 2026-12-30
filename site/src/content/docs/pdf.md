@@ -4,9 +4,9 @@ description: The text lane and the scan lane, page ranges, the JSON additions, a
 ---
 
 ```bash
-cheapshot report.pdf
-cheapshot --pages 3-5 report.pdf
-cheapshot --force-ocr report.pdf   # ignore the text layer, OCR every page
+cheapturn report.pdf
+cheapturn --pages 3-5 report.pdf
+cheapturn --force-ocr report.pdf   # ignore the text layer, OCR every page
 ```
 
 Every page takes one of two lanes, chosen per page.
@@ -35,11 +35,11 @@ route scanned pages for review instead of trusting them like native text.
 
 ## Several pages at once
 
-The pages of a PDF with four pages or more are read side by side, by cheapshot
+The pages of a PDF with four pages or more are read side by side, by cheapturn
 and one or two helper copies of itself. A helper gets a page's pixels and gives
-back the lines it read; the choice of lane and all redaction happen in cheapshot
+back the lines it read; the choice of lane and all redaction happen in cheapturn
 itself, on the whole document, so a secret that runs over a page break is found
-as before. A helper is used only after it has read a page exactly as cheapshot
+as before. A helper is used only after it has read a page exactly as cheapturn
 did, and a page it could not read is read again without it. The text is the same
 either way. [Speed and memory](/use/#speed-and-memory) has the setting.
 
@@ -83,7 +83,7 @@ Read the lane before you trust a box.
 
 ## Errors
 
-A password-protected PDF is an error. Cheapshot does not prompt for a password
+A password-protected PDF is an error. Cheapturn does not prompt for a password
 and does not read a partial document: the file fails, its `--json` entry carries
 `"error"`, and the run exits 1. So does a PDF with no pages, and a `--pages` range
 the document does not have.

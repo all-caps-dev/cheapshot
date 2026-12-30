@@ -117,7 +117,7 @@ final class FFmpegExtractStubTests: XCTestCase {
         let frames = try source.extract(ffmpeg: stub.path, video: URL(fileURLWithPath: "/v.mp4"),
                                         into: tmp, maxFrames: 7)
         XCTAssertEqual(frames.map { $0.0 }, [0, 10, 40, 40, 90])
-        XCTAssertEqual(warnings, ["cheapshot: 2 of 5 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
+        XCTAssertEqual(warnings, ["cheapturn: 2 of 5 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
     }
 
     /// Frames after the last measured pts fall back to their index, but never earlier than the

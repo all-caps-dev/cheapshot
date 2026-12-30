@@ -79,7 +79,7 @@ contract() {
     fail "$1: output breaks the contract: $out"; return 1
   fi
   case "$out" in
-    *CHEAPSHOT_PASSTHROUGH*|*"cheapshot allow"*|*"cheapshot mask"*) fail "$1: reason names a bypass: $out"; return 1 ;;
+    *CHEAPSHOT_PASSTHROUGH*|*"cheapturn allow"*|*"cheapturn mask"*) fail "$1: reason names a bypass: $out"; return 1 ;;
   esac
   return 0
 }
@@ -107,12 +107,12 @@ mkv() { printf '\032\105\337\243\237\102\206\201' > "$1"; }
 fresh; png "$T/shot.png"
 run "$(read_in "$T/shot.png")"
 want_deny "png via read_file returns the text" "hello world"
-want_deny "png reply has the savings line" "cheapshot: 1018 image tokens -> 37 text tokens"
+want_deny "png reply has the savings line" "cheapturn: 1018 image tokens -> 37 text tokens"
 # `cheapshot redaction off`: the text is as read, so the reply must not call it redacted.
 fresh; png "$T/shot.png"
 run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"s","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"lines":[]}],"image_tokens":1018,"text_tokens":9}'
 want_deny "redaction off: the text goes on" "key plain-value"
-want_deny "redaction off: the model is told" "Redaction is OFF (cheapshot redaction off), so this text is not redacted"
+want_deny "redaction off: the model is told" "Redaction is OFF (cheapturn redaction off), so this text is not redacted"
 case "$(reason)" in *"its redacted text"*) fail "redaction off: the text is called redacted" ;; *) pass "redaction off: the text is not called redacted" ;; esac
 # The reply must say redacted: true, or name the switch. Not redacted without it, or the two
 # contradicting each other, is denied with none of the text.
@@ -131,14 +131,14 @@ run "$(read_in "$T/shot.png")" FAKE_RAW='{"version":"0.7.4","redacted":false,"re
 want_deny "redaction off, empty read: says so" "Redaction is OFF."
 fresh; png "$T/shot.png"
 run "$(read_in "$T/shot.png")"
-want_deny "png reply has the read_file marker" "[cheapshot agy hook, tool: read_file]"
+want_deny "png reply has the read_file marker" "[cheapturn agy hook, tool: read_file]"
 log_has "--via read_hook --all-rules --no-text-files --session 0b6f3c1e-fixture-conversation --json --stats $T/shot.png" &&
   pass "binary gets the full flag set and the path after --" || fail "binary argv: $(cat "$FAKE_LOG")"
 
 fresh; png "$T/shot.png"
 run "$(view_in "$T/shot.png")"
 want_deny "png via view_file (AbsolutePath) returns the text" "hello world"
-want_deny "view_file marker" "[cheapshot agy hook, tool: view_file]"
+want_deny "view_file marker" "[cheapturn agy hook, tool: view_file]"
 
 fresh; png "$T/notes.txt"
 run "$(read_in "$T/notes.txt")"
@@ -320,7 +320,7 @@ run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN="$T/x.png"
 want_deny "a non-executable CHEAPSHOT_BIN is ignored" "binary not found"
 cp "$fake/cheapshot" "$T/cheapshot"
 here_was=$PWD; cd "$T" || exit 1
-run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN=cheapshot
+run_nobin "$(read_in "$T/x.png")" CHEAPSHOT_BIN=cheapturn
 cd "$here_was" || exit 1
 want_deny "a relative CHEAPSHOT_BIN is ignored" "binary not found"
 run "$(read_in "$T/x.png")" FAKE_EXIT=1
@@ -425,9 +425,9 @@ else pass "hook code emits no allow, ask, auto_approve, deny_unless_prior_grant,
 if printf '%s\n' "$code_lines" | grep -Eq "printf[[:space:]]+'\\{\\}|echo[[:space:]]+'?\\{\\}"; then
   fail "hook code prints {} (agy reads it as an empty decision and denies)"
 else pass "hook code never prints {}"; fi
-if printf '%s\n' "$code_lines" | grep -Fq -e 'cheapshot allow' -e 'cheapshot mask'; then
-  fail "hook code names cheapshot allow or mask"
-else pass "hook code names no cheapshot allow or mask"; fi
+if printf '%s\n' "$code_lines" | grep -Fq -e 'cheapturn allow' -e 'cheapturn mask'; then
+  fail "hook code names cheapturn allow or mask"
+else pass "hook code names no cheapturn allow or mask"; fi
 if printf '%s\n' "$code_lines" | grep -F CHEAPSHOT_PASSTHROUGH | grep -vq '^unset '; then
   fail "hook code reads CHEAPSHOT_PASSTHROUGH"
 else pass "hook code only unsets CHEAPSHOT_PASSTHROUGH"; fi

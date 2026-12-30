@@ -110,7 +110,7 @@ denied() { [ "$(dec)" = deny ] && pass "$1 is denied" || fail "$1 is denied: $o"
 # The model's reason never names a fix, a bypass, or a shell run of cheapshot.
 clean_reason() {
   case "$(reason)" in
-    *"cheapshot allow"*|*"cheapshot mask"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*|*"in Bash"*|*"run cheapshot"*|*"terminal"*)
+    *"cheapturn allow"*|*"cheapturn mask"*|*"brew "*|*"CHEAPSHOT_PASSTHROUGH"*|*"in Bash"*|*"run cheapturn"*|*"terminal"*)
       fail "$1: model reason names a fix or bypass: $(reason)" ;;
     *) pass "$1: model reason names no fix or bypass" ;;
   esac
@@ -136,11 +136,11 @@ input /tmp/shot.png > "$TMPDIR/in"; run
 check_contract "png"; denied "png"; clean_reason "png"
 case "$(reason)" in "hello world${nl:-
 }key [AWS_KEY]"*) pass "png: reason starts with the redacted text" ;; *) fail "png: reason text: $(reason)" ;; esac
-line="cheapshot: 1018 image tokens -> 37 text tokens. If you need the pixels for layout, ask the user to approve it."
+line="cheapturn: 1018 image tokens -> 37 text tokens. If you need the pixels for layout, ask the user to approve it."
 case "$(reason)" in *"$line") pass "png: reason ends with the savings line" ;; *) fail "png: savings line: $(reason)" ;; esac
-has_msg "png" "cheapshot: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapshot allow '/tmp/shot.png'"
-has_msg "png" "cheapshot mask '/tmp/shot.png'"
-case "$e" in *"cheapshot allow '/tmp/shot.png'"*) pass "png: user line on stderr" ;; *) fail "png: user line on stderr: $e" ;; esac
+has_msg "png" "cheapturn: Done: read as text. 1018 image tokens -> 37 text tokens. To show the agent the pixels, run in a terminal: cheapturn allow '/tmp/shot.png'"
+has_msg "png" "cheapturn mask '/tmp/shot.png'"
+case "$e" in *"cheapturn allow '/tmp/shot.png'"*) pass "png: user line on stderr" ;; *) fail "png: user line on stderr: $e" ;; esac
 grep -qx -- '--via read_hook --all-rules --session s1 --no-text-files --json --stats /tmp/shot.png' "$FAKE_LOG" \
   && pass "png: binary called with --via read_hook --all-rules --session --json --stats" || fail "png argv: $(cat "$FAKE_LOG")"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "png: a deny is not recorded as a pass" || pass "png: no pass-through recorded"
@@ -228,29 +228,29 @@ input /tmp/shot.png > "$TMPDIR/in"; run_path "$nojq"
 fail_closed "missing jq" "brew install jq"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run_path "$NOBIN_PATH"
-fail_closed "missing binary" "brew install all-caps-dev/tap/cheapshot"
+fail_closed "missing binary" "brew install all-caps-dev/tap/cheapturn"
 
 # 8. A relative path resolves against .cwd, as view_image resolves it.
 fresh
 printf '{"session_id":"s1","cwd":"/work/dir","tool_name":"view_image","tool_input":{"path":"shots/a.png"}}' > "$TMPDIR/in"; run
 check_contract "relative path"; grep -q -- '--json --stats /work/dir/shots/a.png$' "$FAKE_LOG" && pass "relative path: read against .cwd" || fail "relative path argv: $(cat "$FAKE_LOG")"
-has_msg "relative path" "cheapshot allow '/work/dir/shots/a.png'"
+has_msg "relative path" "cheapturn allow '/work/dir/shots/a.png'"
 
 # 9. A dash path: "--" before the absolute path, and the user's commands spell it absolute.
 fresh
 printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run
 check_contract "dash path"; has_reason "dash path" "hello world"
 grep -qx -- '--via read_hook --all-rules --session s1 --no-text-files --json --stats -- /work/-dash.png' "$FAKE_LOG" && pass "dash path: -- before the path" || fail "dash path argv: $(cat "$FAKE_LOG")"
-has_msg "dash path" "cheapshot allow '/work/-dash.png'"
+has_msg "dash path" "cheapturn allow '/work/-dash.png'"
 fresh
 printf '{"session_id":"s1","cwd":"/work","tool_name":"view_image","tool_input":{"path":"-dash.png"}}' > "$TMPDIR/in"; run FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --'
-fail_closed "dash path, binary without --" "brew upgrade all-caps-dev/tap/cheapshot"
+fail_closed "dash path, binary without --" "brew upgrade all-caps-dev/tap/cheapturn"
 
 # 10. A failing binary: error, garbage, empty, wrong shape. All denied, user told how to fix it.
 fresh
 fakekey="AKIA""ABCDEFGHIJKLMNOP" # split so secret scanners skip the fixture, as in plugin/tests/test-hook.sh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR="cheapshot: boom $fakekey"
-fail_closed "binary error" "brew reinstall all-caps-dev/tap/cheapshot"
+fail_closed "binary error" "brew reinstall all-caps-dev/tap/cheapturn"
 has_msg "binary error" "Its error: cheapshot: boom [AWS_KEY]."
 case "$(msg)" in *"$fakekey"*) fail "binary error: the error line was shown unredacted" ;; *) pass "binary error: the error line is redacted" ;; esac
 fresh
@@ -258,7 +258,7 @@ input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: boom
 fail_closed "binary error, redaction run fails" "could not be redacted"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_RAW='{"version":"0.7.4","redacted":false,"redaction_switch":"off","results":[{"file":"/tmp/shot.png","text":"key plain-value","redactions":{},"ocr_status":"ok","retried":false,"image_tokens":1018,"text_tokens":9,"lines":[{"n":1,"text":"k","bbox":[0,0,1,1],"confidence":1}]}],"image_tokens":1018,"text_tokens":9}'
-case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "key plain-value"*"Redaction is OFF (cheapshot redaction off), so this text is not redacted"*) pass "redaction off: the model is told" ;; *) fail "redaction off, model line: $o" ;; esac
+case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')" in "key plain-value"*"Redaction is OFF (cheapturn redaction off), so this text is not redacted"*) pass "redaction off: the model is told" ;; *) fail "redaction off, model line: $o" ;; esac
 case "$(msg)" in *"Redaction is OFF, nothing was hidden"*) pass "redaction off: the user is told" ;; *) fail "redaction off, user line: $o" ;; esac
 # The reply must say redacted: true, or name the switch. Not redacted without it, or the two
 # contradicting each other, is denied with none of the text.
@@ -314,7 +314,7 @@ fail_closed "extensionless file that will not decode" "will not decode as an ima
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/shot.png: vision: no answer after 25 s, so the read was stopped'
 fail_closed "binary timeout" "Run it again to retry"
-has_msg "binary timeout" "cheapshot's own time limit"
+has_msg "binary timeout" "cheapturn's own time limit"
 # A path that merely carries the words does not count as a timeout.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EXIT=1 FAKE_STDERR='cheapshot: /tmp/other.png: vision: no answer after 25 s, so the read was stopped'
@@ -338,7 +338,7 @@ grep -qvx unset "$TMPDIR/env" && fail "CHEAPSHOT_READ_BUDGET reached the binary:
 # 12. Older binaries: unknown flags are dropped one at a time; the read still works.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_OLD=1 FAKE_NOSESSION=1 FAKE_NOVIA=1 FAKE_NOTEXT=1
-check_contract "old binary"; has_reason "old binary" "could not verify an image-only read"; has_reason "old binary" "update cheapshot"
+check_contract "old binary"; has_reason "old binary" "could not verify an image-only read"; has_reason "old binary" "update cheapturn"
 has_msg "old binary" "$fake/cheapshot (version 0.6.1)"
 tail -n 1 "$FAKE_LOG" | grep -qx -- '--json --stats /tmp/shot.png' && pass "old binary: every unknown flag dropped" || fail "old binary argv: $(cat "$FAKE_LOG")"
 fresh
@@ -365,7 +365,7 @@ check_contract "stale first on PATH"; has_reason "stale first on PATH" "hello wo
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run_path "$stale:$NOBIN_PATH"
 check_contract "only a stale binary"; denied "only a stale binary"
-has_reason "only a stale binary" "update cheapshot"; has_msg "only a stale binary" "$stale/cheapshot is version 0.5.0-dev"
+has_reason "only a stale binary" "update cheapturn"; has_msg "only a stale binary" "$stale/cheapshot is version 0.5.0-dev"
 has_msg "only a stale binary" "needs 0.6.0 or later"
 case "$o" in *stale-marker*) fail "only a stale binary: its read was used" ;; *) pass "only a stale binary: never read" ;; esac
 fresh
@@ -374,8 +374,8 @@ check_contract "CHEAPSHOT_BIN"; has_reason "CHEAPSHOT_BIN" "hello world"
 [ ! -s "$FAKE_LOG.stale" ] && pass "CHEAPSHOT_BIN: PATH not searched" || fail "CHEAPSHOT_BIN: stale binary asked"
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; o=$(env CHEAPSHOT_BIN="$stale/cheapshot" PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
-check_contract "stale CHEAPSHOT_BIN"; denied "stale CHEAPSHOT_BIN"; has_reason "stale CHEAPSHOT_BIN" "update cheapshot"; not_called "stale CHEAPSHOT_BIN"
-for bad in cheapshot "$ROOT/nothing-here" "$stale"; do
+check_contract "stale CHEAPSHOT_BIN"; denied "stale CHEAPSHOT_BIN"; has_reason "stale CHEAPSHOT_BIN" "update cheapturn"; not_called "stale CHEAPSHOT_BIN"
+for bad in cheapturn "$ROOT/nothing-here" "$stale"; do
   fresh
   input /tmp/shot.png > "$TMPDIR/in"; o=$(env CHEAPSHOT_BIN="$bad" PATH="$fake:$PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
   check_contract "CHEAPSHOT_BIN=$bad"; denied "CHEAPSHOT_BIN=$bad"; has_msg "CHEAPSHOT_BIN=$bad" "not an absolute path to an executable file"; not_called "CHEAPSHOT_BIN=$bad"
@@ -388,12 +388,12 @@ check_contract "relative PATH entry"; has_reason "relative PATH entry" "not inst
 # 13. OCR status. Empty text always denies (a photo too: no pass in Codex); flagged text goes through.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EMPTY_TEXT=1
-fail_closed "empty text, legacy binary" "cheapshot allow '/tmp/shot.png'"
+fail_closed "empty text, legacy binary" "cheapturn allow '/tmp/shot.png'"
 photo='{"version":"0.7.0","results":[{"file":"/tmp/p.jpg","text":"","ocr_status":"empty","retried":false,"screenshot_like":false,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
 input /tmp/p.jpg > "$TMPDIR/in"; run FAKE_RAW="$photo"
-fail_closed "blank photo" "cheapshot allow '/tmp/p.jpg'"
-has_msg "blank photo" "cheapshot mask '/tmp/p.jpg'"
+fail_closed "blank photo" "cheapturn allow '/tmp/p.jpg'"
+has_msg "blank photo" "cheapturn mask '/tmp/p.jpg'"
 grep -q -- '--note-passthrough' "$FAKE_LOG" && fail "blank photo: recorded as a pass" || pass "blank photo: not a pass"
 retried='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"","ocr_status":"empty","retried":true,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
@@ -402,8 +402,8 @@ fail_closed "blank after retry" "even after a retry"
 oldv='{"version":"0.6.0","results":[{"file":"/tmp/s.png","text":"","ocr_status":"empty","retried":true,"image_tokens":900,"text_tokens":0}],"image_tokens":900,"text_tokens":0}'
 fresh
 input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$oldv"
-fail_closed "blank on a 0.6.0 binary" "first update cheapshot"
-case "$(msg)" in *"cheapshot mask"*) fail "0.6.0 binary: mask named" ;; *) pass "0.6.0 binary: mask not named" ;; esac
+fail_closed "blank on a 0.6.0 binary" "first update cheapturn"
+case "$(msg)" in *"cheapturn mask"*) fail "0.6.0 binary: mask named" ;; *) pass "0.6.0 binary: mask not named" ;; esac
 flagged='{"version":"0.7.0","results":[{"file":"/tmp/s.png","text":"partial line","ocr_status":"ok","retried":true,"image_tokens":900,"text_tokens":3}],"image_tokens":900,"text_tokens":3}'
 fresh
 input /tmp/s.png > "$TMPDIR/in"; run FAKE_RAW="$flagged"
@@ -425,7 +425,7 @@ check_contract "long text"
 case "$(reason)" in "line 00000"*"line 05999 of a long screenshot text${nl:-
 }end${nl:-
 }${nl:-
-}cheapshot: 9 image tokens"*) pass "long text: the whole text arrives" ;; *) fail "long text: reason was cut ($(reason | wc -c) bytes)" ;; esac
+}cheapturn: 9 image tokens"*) pass "long text: the whole text arrives" ;; *) fail "long text: reason was cut ($(reason | wc -c) bytes)" ;; esac
 
 # 15. The allowlist. Only hashed entries are honoured; a hit answers allow with updatedInput
 # pointing at a fresh private copy.

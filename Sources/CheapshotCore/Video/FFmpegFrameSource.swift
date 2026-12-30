@@ -167,7 +167,7 @@ public struct FFmpegFrameSource: FrameSource {
             result.append((t, dir.appendingPathComponent(f)))
         }
         if missing > 0 {
-            warn("cheapshot: \(missing) of \(files.count) frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame")
+            warn("cheapturn: \(missing) of \(files.count) frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame")
         }
         return result
     }

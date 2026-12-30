@@ -3,10 +3,10 @@ title: Ledger
 description: Where the ledger lives, the shape of one line, and how to total, export, or migrate it.
 ---
 
-Every image, PDF, video and `cheapshot redact` run appends one JSON line to a
+Every image, PDF, video and `cheapturn redact` run appends one JSON line to a
 ledger file, so the savings add up across every screenshot, PDF and recording
 you ever read. A `--text` run adds one only with
-[`--cost-of`](#text-with-a-known-source---cost-of), and a `cheapshot mask` you
+[`--cost-of`](#text-with-a-known-source---cost-of), and a `cheapturn mask` you
 run in a terminal adds none.
 
 ## Where it lives
@@ -21,7 +21,7 @@ If `$CHEAPSHOT_HOME` is set and not empty, the file is
 {"image_tokens":1550,"inputs":1,"mode":"image","redactions":10,"saved":1496,"text_tokens":54,"ts":"2026-09-08T01:05:35Z"}
 ```
 
-`mode` is `image`, `pdf`, or `video` for a run, `redact` for a `cheapshot redact`
+`mode` is `image`, `pdf`, or `video` for a run, `redact` for a `cheapturn redact`
 run (zero tokens, `inputs` is the number of copies written), and `passthrough`
 (below). A run that mixes PDFs
 and screenshots writes one line per kind. They are kept apart because the PDF
@@ -33,7 +33,7 @@ measured saving, and mixing the two would quietly inflate the total.
 built-in rule (see [Redaction](/redaction/)) can raise it for the
 same screenshot.
 
-A line from a run with redaction off (`--raw` or `cheapshot redaction off`) has `"raw":true`. A redacted run has no
+A line from a run with redaction off (`--raw` or `cheapturn redaction off`) has `"raw":true`. A redacted run has no
 `raw` key, so old and new redacted lines look the same.
 
 A run with any built-in rule switched off by the
@@ -81,12 +81,12 @@ sends pixels, so it saves nothing.
   masked images  2  (pixels sent, not in saved)
 ```
 
-The `masked` line is written by `cheapshot mask --redeem`, when the hook uses up a
+The `masked` line is written by `cheapturn mask --redeem`, when the hook uses up a
 ticket. The hook writes every other pass-through line with `--note-passthrough`,
 which is plumbing for hooks and not in `--help`:
 
 ```bash
-cheapshot --note-passthrough <reason> [--via <how>] [--session <id>]
+cheapturn --note-passthrough <reason> [--via <how>] [--session <id>]
 ```
 
 The reason comes first; any other reason is a usage error (exit 2), and so is
@@ -97,7 +97,7 @@ carry a path. `--via` takes the same values as on a run (see
 as on a run (see [by session](#splitting-the-total-by-session-and-by-model)):
 free text the caller is trusted to supply, so never pass a path there. Each
 adds its key to the line, as on a run. Both are optional, so a hook that calls
-`cheapshot --note-passthrough allow` as before writes the same line as before.
+`cheapturn --note-passthrough allow` as before writes the same line as before.
 A binary from before `masked` refuses it with the five-reason message, and one
 from before the flags refuses `--via` and `--session` after the reason; both
 exit 2 and write nothing.
@@ -107,12 +107,12 @@ binary refuses the flag (exit 2).
 
 ## Text with a known source (`--cost-of`)
 
-`cheapshot --text` redacts text that is already text, so it writes no ledger line. When that
+`cheapturn --text` redacts text that is already text, so it writes no ledger line. When that
 text came out of an image or a PDF some faster way (`pdftotext`, say), `--cost-of <file>` names
 the file, and the run writes one line for it:
 
 ```bash
-pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
+pdftotext report.pdf - | cheapturn --text - --cost-of report.pdf --via auto_ocr
 ```
 
 - **PDF** (`mode` `pdf`, `inputs` 1): `image_tokens` is the sum over every page of what that page
@@ -129,7 +129,7 @@ The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF,
 is an image, a text name (a `.md`) is refused, and any other name (no type, a `.docx`) is
 offered to the image decoder, as a file read offers it, and refused when the decoder finds no
 image size. `--stats` adds the savings line a file read prints
-(`cheapshot: 1 pdf(s)  32311 image tokens -> 9957 text tokens  (saved 22354, 69%)`) after the
+(`cheapturn: 1 pdf(s)  32311 image tokens -> 9957 text tokens  (saved 22354, 69%)`) after the
 usual `--text` line, from the same numbers; `--json` puts the cost in `image_tokens`.
 `--no-ledger`, `--via`, `--session`, `--raw` and a rules file that switches rules off mark the
 line as they do any other.
@@ -142,7 +142,7 @@ savings line, `--json` gives `image_tokens` 0), and the run warns and exits 3 as
 A cost file that is missing, not a regular file, not an image or PDF, or that a PDF read would
 refuse (locked, a `--pages` range outside it, a page with an invalid media box) never holds back
 the text: the redacted text is still printed, no ledger line is written, stderr carries one
-`cheapshot: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 3.
+`cheapturn: warning: --cost-of <file>: ...` line, `--json` adds `cost_error`, and the run exits 3.
 Exit 1 still means no redacted text was printed (stdin or the text file could not be read), so a
 hook can branch on the code alone.
 `--cost-of` without `--text`, or with `--ledger`, is a usage error (exit 2), as is `--pages`
@@ -151,12 +151,12 @@ with a cost file that is not a PDF.
 ## Reading it
 
 ```bash
-cheapshot --ledger          # cumulative savings across every run
-cheapshot --ledger --json   # the same totals as JSON
-cheapshot --no-ledger shot.png   # read this one without recording it
+cheapturn --ledger          # cumulative savings across every run
+cheapturn --ledger --json   # the same totals as JSON
+cheapturn --no-ledger shot.png   # read this one without recording it
 ```
 
-`cheapshot --ledger --json --days 7` limits the totals to the last seven days and adds
+`cheapturn --ledger --json --days 7` limits the totals to the last seven days and adds
 `"window_days": 7` to the JSON. The Claude Code [status line segment](/claude-code/#status-line)
 uses exactly that call.
 
@@ -166,11 +166,11 @@ One number for the whole ledger hides which kind of input earned it, and the kin
 are not comparable. `--by-mode` splits the same window, biggest saving first:
 
 ```bash
-cheapshot --ledger --by-mode
+cheapturn --ledger --by-mode
 ```
 
 ```text wrap=false
-cheapshot ledger  (10 days, by mode)
+cheapturn ledger  (10 days, by mode)
   mode        runs    inputs   image tokens   text tokens          saved     %  redactions
   video        939     68275      125892675       8203393      117689282    93        2923
   image       1082      1096        1769456        249533        1541275    87         323
@@ -202,16 +202,16 @@ or the `TOTAL` row. The JSON `mode` is verbatim.
 A ledger line records who asked for the run, when the caller says so:
 
 ```bash
-cheapshot --session "$MY_SESSION_ID" shot.png
-cheapshot --ledger --by-session
+cheapturn --session "$MY_SESSION_ID" shot.png
+cheapturn --ledger --by-session
 ```
 
-`--session` takes an opaque string. cheapshot never interprets it, never sanitises it, and
+`--session` takes an opaque string. cheapturn never interprets it, never sanitises it, and
 writes it verbatim as a `session` key. Without the flag the key is absent, so every line
 written before this existed stays byte-identical and still decodes.
 
 ```text wrap=false
-cheapshot ledger  (2 days, by session)
+cheapturn ledger  (2 days, by session)
   session                                 runs    inputs   image tokens   text tokens          saved     %  redactions
   (untagged)                                 1       884        1515000        194110        1320890    87         323
   578404de-9ecb-4e6d-8642-4718c9690212       1       812        1320000        115444        1204556    91          37
@@ -223,7 +223,7 @@ caller. In JSON that group's `session` is `null`, not the display string.
 
 ### Why not a model name
 
-cheapshot does not know what a model is, and should not: the same binary serves Claude Code,
+cheapturn does not know what a model is, and should not: the same binary serves Claude Code,
 Cursor, Codex CLI and a bare shell. A session id is neutral, so the harness that *does* know
 can resolve it afterwards.
 
@@ -231,7 +231,7 @@ The Claude Code plugin passes its session id automatically, so nothing is needed
 tool on the harness side can then read the session id off each line, find that session's
 transcript, and attribute the run to the model that was actually answering.
 
-cheapshot-mcp passes `--session` too. An MCP host tells a stdio server no session id, so the
+cheapturn-mcp passes `--session` too. An MCP host tells a stdio server no session id, so the
 server makes a random one when it starts and tags every read with it: one id per server
 process, not per conversation. A host that keeps one server running across many conversations
 puts all of them under the same id. Its runs group together under that id, but nothing on the
@@ -249,14 +249,14 @@ without `--ledger` is a usage error (exit 2).
 `--via` records which caller asked for a run, as a `via` key on its ledger line:
 
 ```bash
-cheapshot --via cli shot.png
+cheapturn --via cli shot.png
 ```
 
 | Value | Who passes it |
 |---|---|
 | `read_hook` | the Claude Code plugin's Read hook, when an agent opens an image |
 | `prompt_hook` | a hook that adds text beside an image pasted into a prompt |
-| `mcp` | cheapshot-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
+| `mcp` | cheapturn-mcp, on every `cheapshot_ocr` and `cheapshot_video` read |
 | `cli` | a person, or a script that wants its runs told apart |
 | `auto_ocr` | a hook that reads a file named by path or replaces a pasted image with text, as [`cheapshot-paste`](/claude-code/#pasted-images) does |
 
@@ -287,7 +287,7 @@ Version 0.4.x wrote daily TSV files under `~/.claude/cheapshot-ledger/`. One
 command imports them:
 
 ```bash
-cheapshot --ledger --migrate
+cheapturn --ledger --migrate
 ```
 
 The import happens once. It leaves the TSV files in place and writes a marker
@@ -305,12 +305,12 @@ TSV lines that do not parse are skipped and counted in the output.
   The ledger keeps token counts, not image sizes, so past totals can't be
   converted to Gemini or OpenAI prices. See
   [savings by vendor](/introduction/#savings-by-vendor).
-- **Large images before 2026-12-08 are undercounted.** Until then cheapshot used
+- **Large images before 2026-12-08 are undercounted.** Until then cheapturn used
   an older rule, pixels divided by 750, after shrinking the image to 1,568 px.
   Old lines stay as they were recorded.
 - **PDF savings are estimates.** For a PDF, the ledger counts what an agent would
   have paid to be sent the pages: each page's image, from its size, plus its
-  extracted text ([how it is counted](/use/#output)). cheapshot 0.7.2 and
+  extracted text ([how it is counted](/use/#output)). cheapturn 0.7.2 and
   earlier priced a page as an image alone, and those lines stay as they were
   recorded. Nobody actually sent those pages, so treat the PDF total as an
   estimate of avoided cost rather than a measurement of tokens saved. Image and

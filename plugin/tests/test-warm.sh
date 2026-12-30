@@ -45,7 +45,7 @@ run prompt "$(prompt "fix the build")"
 await_calls 1
 [ "$code" = 0 ] && [ -z "$out" ] && pass "prompt: exit 0, no output" || fail "prompt: exit 0, no output (code=$code out=$out)"
 settle
-[ "$(cat "$FAKE_LOG")" = warm ] && pass "prompt: runs cheapshot warm, once" || fail "prompt: runs cheapshot warm, once, got: $(cat "$FAKE_LOG")"
+[ "$(cat "$FAKE_LOG")" = warm ] && pass "prompt: runs cheapturn warm, once" || fail "prompt: runs cheapturn warm, once, got: $(cat "$FAKE_LOG")"
 [ -f "$here/../hooks/warm-up.png" ] && pass "warm-up.png is bundled" || fail "warm-up.png is bundled"
 [ -s "$stamp" ] && pass "prompt: writes the stamp" || fail "prompt: writes the stamp ($stamp)"
 m=$(stat -c %a "$(dirname "$stamp")" 2>/dev/null || stat -f %Lp "$(dirname "$stamp")")
@@ -238,7 +238,7 @@ chmod +x "$ROOT/new/cheapshot" "$ROOT/old/cheapshot" "$ROOT/retry/cheapshot" "$R
 fresh
 BIN="$ROOT/new" run prompt "$(prompt "x")"
 await_calls 1; settle
-[ "$(cat "$FAKE_LOG")" = warm ] && pass "new binary: one call, cheapshot warm" || fail "new binary: one call, cheapshot warm, got: $(cat "$FAKE_LOG")"
+[ "$(cat "$FAKE_LOG")" = warm ] && pass "new binary: one call, cheapturn warm" || fail "new binary: one call, cheapturn warm, got: $(cat "$FAKE_LOG")"
 [ "$(cat "$FAKE_LOG.pwd")" = "$(cd "$(dirname "$stamp")" && pwd -P)" ] && pass "new binary: runs in the private stamp folder" || fail "new binary: runs in $(cat "$FAKE_LOG.pwd")"
 [ -s "$stamp" ] && pass "new binary: stamp kept" || fail "new binary: stamp kept"
 
@@ -247,7 +247,7 @@ fresh
 BIN="$ROOT/old" run prompt "$(prompt "x")"
 await_calls 2; settle
 l1=$(sed -n 1p "$FAKE_LOG"); l2=$(sed -n 2p "$FAKE_LOG")
-[ "$l1" = warm ] && pass "old binary: tries cheapshot warm first" || fail "old binary: first call: $l1"
+[ "$l1" = warm ] && pass "old binary: tries cheapturn warm first" || fail "old binary: first call: $l1"
 case "$l2" in "--json --no-ledger "*/hooks/warm-up.png) pass "old binary: falls back to --json --no-ledger warm-up.png" ;; *) fail "old binary: fallback call: $l2" ;; esac
 [ "$(calls)" = 2 ] && [ -s "$stamp" ] && [ -z "$out" ] && pass "old binary: two calls, stamp kept, silent" || fail "old binary: $(calls) calls, out=$out"
 

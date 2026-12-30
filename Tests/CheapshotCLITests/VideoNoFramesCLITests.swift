@@ -71,13 +71,13 @@ final class VideoNoFramesCLITests: XCTestCase {
         let ledger = tmp.appendingPathComponent("ledger.jsonl").path
         let plain = try await runVideo([], source: NoFrames())
         XCTAssertEqual(plain.code, 1, plain.err)
-        XCTAssertEqual(plain.err, "cheapshot: no frames extracted\n")
+        XCTAssertEqual(plain.err, "cheapturn: no frames extracted\n")
         XCTAssertEqual(plain.out, "", "no --json, no envelope")
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledger), "a run with no frames must not record a saving")
 
         let j = try await runVideo(["--json"], source: NoFrames())
         XCTAssertEqual(j.code, 1, j.err)
-        XCTAssertTrue(j.err.contains("cheapshot: no frames extracted"), j.err)
+        XCTAssertTrue(j.err.contains("cheapturn: no frames extracted"), j.err)
         let results = try XCTUnwrap(try json(j.out)["results"] as? [[String: Any]])
         XCTAssertEqual(results.count, 1)
         let r0 = try XCTUnwrap(results.first)
@@ -101,7 +101,7 @@ final class VideoNoFramesCLITests: XCTestCase {
         })
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "", "the failed emit writes no envelope")
-        XCTAssertEqual(r.err, "cheapshot: injected\n")
+        XCTAssertEqual(r.err, "cheapturn: injected\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("ledger.jsonl").path),
                        "a failed emit must not record a saving")
     }

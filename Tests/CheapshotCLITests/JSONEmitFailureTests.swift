@@ -68,7 +68,7 @@ final class JSONEmitFailureTests: XCTestCase {
         let r = await run(["--list-rules", "--json"])
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "", "a payload that cannot be emitted must not print a partial envelope")
-        XCTAssertEqual(r.err, "cheapshot: injected\n")
+        XCTAssertEqual(r.err, "cheapturn: injected\n")
     }
 
     func testClipboardJSONEmitFailureExits1WithEmptyStdout() async throws {
@@ -83,7 +83,7 @@ final class JSONEmitFailureTests: XCTestCase {
         let r = await run(["--clipboard", "--json"], clipboard: clip)
         XCTAssertEqual(r.code, 1, r.err)
         XCTAssertEqual(r.out, "", "a payload that cannot be emitted must not print a partial envelope")
-        XCTAssertEqual(r.err, "cheapshot: injected\n")
+        XCTAssertEqual(r.err, "cheapturn: injected\n")
         XCTAssertTrue(clip.writes.isEmpty, "read mode never writes the clipboard")
     }
 

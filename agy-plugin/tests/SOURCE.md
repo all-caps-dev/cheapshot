@@ -100,8 +100,8 @@ plugin listing were the same before and after). What it settled:
   hook that prints nothing fails open, as the doc says for user and workspace hooks.
 - `SessionStart` replying `{}`: no error in the ACP log, and the warm-up stamp was written when the
   first session opened.
-- No cheapshot binary (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `CHEAPSHOT_TEST_NO_BREW=1`, jq from
-  `/usr/bin`): the image read was denied with "the cheapshot binary was not found", and the
+- No cheapturn binary (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `CHEAPSHOT_TEST_NO_BREW=1`, jq from
+  `/usr/bin`): the image read was denied with "the cheapturn binary was not found", and the
   warm-up's problem reply (the `:303-312` shape) caused no panic.
 - With the house `PreToolUse` guard copied into the same throwaway config, both hooks ran: the
   image still came back as text, and the guard still denied the path it is written to deny.
@@ -112,7 +112,7 @@ The plugin stayed enabled in agy's config (`"enabled": true`) throughout. Prompt
 and 2 s after launch found no MCP tools:
 
 - In the first run the MCP server process started 1 s after the prompt, and a retry passed.
-- In the second the server process did not start on its own; it started only when the cheapshot
+- In the second the server process did not start on its own; it started only when the cheapturn
   MCP server was switched on by hand in agy (which control was used was not recorded).
 - agy logged no MCP start, stop or toggle line in either run.
 - No `read_file` on an image was sent during the window, so the README's "still comes back as

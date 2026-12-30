@@ -21,10 +21,10 @@
 - [UIKit](https://developer.apple.com/documentation/uikit) in the iOS build of the core library (the iOS core CI job), where it stands in for AppKit's fonts in the PDF text lane.
 - [zlib](https://zlib.net/) by Jean-loup Gailly and Mark Adler for the PNG pixel stream in redaction: strict inflate, re-deflate and CRC-32. The system copy, not linked in `Package.swift`.
 - [FFmpeg](https://ffmpeg.org/) for scene detection in `--video` (`select`, `mpdecimate`, `metadata`, `-fps_mode vfr`).
-- [jq](https://jqlang.org/) and [Perl](https://www.perl.org/) in the plugin hooks. Homebrew installs jq with cheapshot; Perl comes with macOS.
+- [jq](https://jqlang.org/) and [Perl](https://www.perl.org/) in the plugin hooks. Homebrew installs jq with cheapturn; Perl comes with macOS.
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
-- [Docling](https://github.com/docling-project/docling), with its [RapidOCR](https://github.com/RapidAI/RapidOCR) engine on [ONNX Runtime](https://onnxruntime.ai/), for the companion script `scripts/docling-save`. Not linked into the cheapshot binary.
+- [Docling](https://github.com/docling-project/docling), with its [RapidOCR](https://github.com/RapidAI/RapidOCR) engine on [ONNX Runtime](https://onnxruntime.ai/), for the companion script `scripts/docling-save`. Not linked into the cheapturn binary.
 
 ## Docs site
 
@@ -38,7 +38,7 @@
 
 ## MCP server
 
-- [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk), the server and stdio transport behind `cheapshot-mcp`.
+- [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk), the server and stdio transport behind `cheapturn-mcp`.
 - [zod](https://zod.dev/) for the tool argument schemas.
 - [Node.js](https://nodejs.org/) 22 or later, the server's runtime floor (`engines.node`).
 - [typescript](https://www.typescriptlang.org/) and [@types/node](https://www.npmjs.com/package/@types/node) for the build.

@@ -30,7 +30,7 @@ expect false "$(printf 'docs/a.md\ndocs/b.md')"
 # Code, or a doc that `swift test` reads: run.
 expect true 'Sources/CheapshotCore/Mask/Masker.swift'
 expect true 'Tests/CheapshotPortableTests/Golden/README.md'
-expect true 'plugin/skills/cheapshot/SKILL.md'
+expect true 'plugin/skills/cheapturn/SKILL.md'
 expect true 'scripts/check-workflows.sh'
 expect true '.github/workflows/ci.yml'
 expect true 'Package.swift'
@@ -44,7 +44,7 @@ expect true 'site/src/content/docs/ledger.md'
 # runs on every pull request. Its scripts and manifests count as code; its skill is a doc.
 expect true 'codex-plugin/hooks/cheapshot-view-image.sh'
 expect true '.agents/plugins/marketplace.json'
-expect false 'codex-plugin/skills/cheapshot/SKILL.md'
+expect false 'codex-plugin/skills/cheapturn/SKILL.md'
 # One code path among docs is enough.
 expect true 'docs/analysis/x.md
 Sources/CheapshotCLI/Runner.swift'

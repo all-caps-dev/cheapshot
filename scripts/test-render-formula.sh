@@ -7,7 +7,7 @@ set -u
 # CDPATH could make `cd` print a path or land in another tree; clear it before the first cd.
 unset CDPATH
 cd "$(dirname "$0")/.." || exit 1
-f=packaging/homebrew/cheapshot.rb
+f=packaging/homebrew/cheapturn.rb
 sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 d="$(mktemp -d "${TMPDIR:-/tmp}/render-formula.XXXXXX")" || { echo "FAIL: mktemp"; exit 1; }
 trap 'rm -rf "${d:?}"' EXIT
@@ -59,7 +59,7 @@ if sh scripts/render-formula.sh v9.8.7 "$sha" > "$d/valid.rb" 2> "$d/err"; then
   n="$(diff "$f" "$d/valid.rb" | grep -c '^[<>]')" || true
   if [ "$n" != 4 ]; then
     bad valid-render "changed $n lines against $f, want 4"
-  elif ! grep -qF 'url "https://github.com/all-caps-dev/cheapshot/releases/download/v9.8.7/cheapshot-v9.8.7-macos.zip"' "$d/valid.rb"; then
+  elif ! grep -qF 'url "https://github.com/all-caps-dev/cheapturn/releases/download/v9.8.7/cheapturn-v9.8.7-macos.zip"' "$d/valid.rb"; then
     bad valid-render "url line is wrong"
   elif ! grep -qF "sha256 \"$sha\"" "$d/valid.rb"; then
     bad valid-render "sha256 line is wrong"
@@ -75,7 +75,7 @@ fi
 
 # A prerelease tag is a shape release.yml tags carry, so it must be accepted and land in the url.
 if sh scripts/render-formula.sh v1.2.3-rc.1 "$sha" > "$d/pre.rb" 2> "$d/err"; then
-  if grep -qF 'url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3-rc.1/cheapshot-v1.2.3-rc.1-macos.zip"' "$d/pre.rb"; then
+  if grep -qF 'url "https://github.com/all-caps-dev/cheapturn/releases/download/v1.2.3-rc.1/cheapturn-v1.2.3-rc.1-macos.zip"' "$d/pre.rb"; then
     ok prerelease-tag
   else
     bad prerelease-tag "prerelease tag did not reach the url line"

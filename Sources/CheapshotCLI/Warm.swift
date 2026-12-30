@@ -14,10 +14,10 @@ enum Warm {
     /// `warm` is the real warm-up; tests pass a stub.
     static func run(arguments: [String], io: CLIIO, warm: () throws -> Void = { try WarmUp.run() }) -> Int32 {
         guard arguments.isEmpty else {
-            io.err("cheapshot: warm takes no arguments: it reads only its built-in image\ntry: cheapshot --help\n")
+            io.err("cheapturn: warm takes no arguments: it reads only its built-in image\ntry: cheapturn --help\n")
             return 2
         }
         do { try warm(); return 0 }
-        catch { io.err("cheapshot: warm-up failed: \(error)\n"); return 3 }
+        catch { io.err("cheapturn: warm-up failed: \(error)\n"); return 3 }
     }
 }

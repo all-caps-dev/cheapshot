@@ -23,7 +23,7 @@ grep -q 'xcrun notarytool submit' $r || { echo "release.yml does not notarize"; 
 grep -q 'softprops/action-gh-release@v2' $r || { echo "release action not pinned to v2"; exit 1; }
 grep -q 'github.com/all-caps-dev/homebrew-tap.git' $r || { echo "wrong tap"; exit 1; }
 grep -q 'ditto -c -k --norsrc' $r || { echo "zip must place the binary at the archive root"; exit 1; }
-grep -q 'cheapshot-.*-macos\.zip' $r || { echo "release asset name changed"; exit 1; }
+grep -q 'cheapturn-.*-macos\.zip' $r || { echo "release asset name changed"; exit 1; }
 grep -q 'notarization not Accepted' $r || { echo "release.yml must assert the notarization status"; exit 1; }
 grep -qF '[[:space:]]*:[[:space:]]*"Accepted"' $r || { echo "notarization guard must tolerate notarytool's pretty-printed JSON spacing"; exit 1; }
 # CHE-734: a pushed v* tag must match cheapshotBaseVersion before the build, so the binary cannot
@@ -386,7 +386,7 @@ ruby -ryaml -e '
     di = st.index { |s| s["uses"].to_s.start_with?("actions/download-artifact@") && s["with"] == { "name" => "mask-page", "path" => "${{ runner.temp }}/mask-page" } }
     # Exactly the script, as the floors rule above asks: extra shell around it could hide a failure.
     # With an image path, check-mask.sh never starts Chrome.
-    cmd = "scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot \"$RUNNER_TEMP/mask-page/page.png\""
+    cmd = "scripts/vision-lock.sh scripts/check-mask.sh ./cheapturn \"$RUNNER_TEMP/mask-page/page.png\""
     mi = st.index { |s| s["run"].to_s.strip == cmd }
     bad << "test-mask-e2e: needs a make build step and a download of mask-page, then a step that runs exactly #{cmd}" unless bi && di && mi && [bi, di].max < mi
     vl = "${{ runner.environment == \x27self-hosted\x27 && \x27/Users/Shared/cheapshot-vision.lock\x27 || \x27\x27 }}"

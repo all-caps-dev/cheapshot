@@ -500,7 +500,7 @@ final class RunnerTests: XCTestCase {
         try "{ not json".write(to: broken, atomically: true, encoding: .utf8)
         let both = await run(["--rules", broken.path, png.path], env: ["CHEAPSHOT_IMAGE_TIER": "std"])
         XCTAssertEqual(both.code, 2, both.err)
-        let first = both.err.split(separator: "\n").first { $0.hasPrefix("cheapshot: ") }.map(String.init) ?? ""
+        let first = both.err.split(separator: "\n").first { $0.hasPrefix("cheapturn: ") }.map(String.init) ?? ""
         XCTAssertFalse(first.contains("CHEAPSHOT_IMAGE_TIER"), both.err)
     }
 
@@ -797,7 +797,7 @@ final class RunnerTests: XCTestCase {
         let l = await run(["--ledger", "--json"])
         XCTAssertEqual(l.code, 1, l.err)
         XCTAssertEqual(l.out, "")
-        XCTAssertTrue(l.err.hasPrefix("cheapshot: "), l.err)
+        XCTAssertTrue(l.err.hasPrefix("cheapturn: "), l.err)
         XCTAssertTrue(l.err.contains("injected"), l.err)
         let t = await run(["--text", "-", "--json"], stdin: "hello")
         XCTAssertEqual(t.code, 1, t.err)
@@ -889,16 +889,16 @@ final class RunnerTests: XCTestCase {
         let pdf = try makeTextPDF(name: "doc.pdf")
         let p = await run([pdf.path, "--stats", "--no-ledger"])
         XCTAssertEqual(p.code, 0, p.err)
-        XCTAssertTrue(p.err.contains("cheapshot: 1 pdf(s)"), p.err)
+        XCTAssertTrue(p.err.contains("cheapturn: 1 pdf(s)"), p.err)
         let png = try makeBlankPNG(name: "blank.png")
         let i = await run([png.path, "--stats", "--no-ledger"])
-        XCTAssertTrue(i.err.contains("cheapshot: 1 image(s)"), i.err)
+        XCTAssertTrue(i.err.contains("cheapturn: 1 image(s)"), i.err)
         let m = await run([pdf.path, png.path, "--stats", "--no-ledger"])
-        XCTAssertTrue(m.err.contains("cheapshot: 2 input(s)"), m.err)
+        XCTAssertTrue(m.err.contains("cheapturn: 2 input(s)"), m.err)
         // The noun comes from what was asked for, so a PDF run that fails entirely is still pdf(s).
         let f = await run([tmp.appendingPathComponent("missing.pdf").path, "--stats", "--no-ledger"])
         XCTAssertEqual(f.code, 1)
-        XCTAssertTrue(f.err.contains("cheapshot: 0 pdf(s)"), f.err)
+        XCTAssertTrue(f.err.contains("cheapturn: 0 pdf(s)"), f.err)
     }
 
     /// Three white frames without ffmpeg, so a video run is deterministic and needs no fixture.
@@ -943,7 +943,7 @@ final class RunnerTests: XCTestCase {
     func testVideoStatsAndJSONReportFailedFrames() async throws {
         let r = try await runVideo(["--json", "--stats", "--no-ledger"], failingCalls: [2])
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertTrue(r.err.contains("cheapshot: 2 scene frames, 1 failed, 2 distinct screens  132 image tokens -> "), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: 2 scene frames, 1 failed, 2 distinct screens  132 image tokens -> "), r.err)
         let results = try XCTUnwrap(try json(r.out)["results"] as? [[String: Any]])
         XCTAssertEqual(results[0]["frames"] as? Int, 2)
         XCTAssertEqual(results[0]["failed_frames"] as? Int, 1)
@@ -951,7 +951,7 @@ final class RunnerTests: XCTestCase {
 
         let clean = try await runVideo(["--json", "--stats", "--no-ledger"], failingCalls: [])
         XCTAssertEqual(clean.code, 0, clean.err)
-        XCTAssertTrue(clean.err.contains("cheapshot: 3 scene frames, 3 distinct screens  198 image tokens -> "), clean.err)
+        XCTAssertTrue(clean.err.contains("cheapturn: 3 scene frames, 3 distinct screens  198 image tokens -> "), clean.err)
         XCTAssertFalse(clean.err.contains("failed"), clean.err)
         let cleanResults = try XCTUnwrap(try json(clean.out)["results"] as? [[String: Any]])
         XCTAssertEqual(cleanResults[0]["failed_frames"] as? Int, 0)
@@ -998,7 +998,7 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(parts[2], SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
         XCTAssertTrue(parts[3].hasPrefix(tmp.appendingPathComponent("grants/allowed/report-allowed-").path) && parts[3].hasSuffix(".pdf"), parts[3])
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: parts[3])), bytes)
-        XCTAssertEqual(r.out, "cheapshot: allowed \(doc.path) for 5 minutes\ncheapshot: the agent sees a copy of the whole PDF as it is now, its metadata included: \(parts[3])\n")
+        XCTAssertEqual(r.out, "cheapturn: allowed \(doc.path) for 5 minutes\ncheapturn: the agent sees a copy of the whole PDF as it is now, its metadata included: \(parts[3])\n")
         let expiry = try XCTUnwrap(Int(parts[0]))
         let now = Int(Date().timeIntervalSince1970)
         XCTAssert(expiry >= now + 295 && expiry <= now + 305, "expiry \(expiry) is not about 5 minutes from \(now)")
@@ -1031,7 +1031,7 @@ final class RunnerTests: XCTestCase {
             XCTAssertTrue(r.err.contains("nothing was allowed. Give an image by a name that ends in its type"), r.err)
         }
         let missing = await run(["allow", tmp.path + "/none.pdf"], env: ["TMPDIR": tmp.path], interactive: true)
-        XCTAssertEqual(missing.err, "cheapshot: allow: no such file; nothing was allowed\n")
+        XCTAssertEqual(missing.err, "cheapturn: allow: no such file; nothing was allowed\n")
         // A PDF that cannot be opened is not told to change its name.
         let shut = tmp.appendingPathComponent("shut.pdf")
         try Data("%PDF-1.4\n".utf8).write(to: shut)
@@ -1260,7 +1260,7 @@ final class RunnerTests: XCTestCase {
         let r = await run(["--text", "-"], stdin: "mail me at a@b.co", env: ["CHEAPSHOT_HOME": home.path])
         XCTAssertEqual(r.code, 2)
         XCTAssertEqual(r.out, "", "nothing is printed, redacted or not")
-        XCTAssertTrue(r.err.hasPrefix("cheapshot: rules file /"), r.err)
+        XCTAssertTrue(r.err.hasPrefix("cheapturn: rules file /"), r.err)
         XCTAssertTrue(r.err.contains("/rules.json must be a JSON array of "), r.err)
         XCTAssertFalse(r.err.contains("warning"), r.err)
         XCTAssertEqual(r.err.split(separator: "\n").count, 1, r.err)
@@ -1272,7 +1272,7 @@ final class RunnerTests: XCTestCase {
         let named = await run(["--text", "-"], stdin: "x", env: ["CHEAPSHOT_HOME": home.path,
                                                                  "CHEAPSHOT_RULES": home.appendingPathComponent("rules.json").path])
         XCTAssertEqual(named.code, 2)
-        XCTAssertTrue(named.err.hasPrefix("cheapshot: rules file must be a JSON array of "), named.err)
+        XCTAssertTrue(named.err.hasPrefix("cheapturn: rules file must be a JSON array of "), named.err)
     }
 
     /// Redaction off runs no rule and loads no rules file (`makeRedactor`), so a broken default
@@ -1309,11 +1309,11 @@ final class RunnerTests: XCTestCase {
         XCTAssertTrue(read.err.contains("redaction is OFF"), read.err)
         let mask = await run(["mask", home.appendingPathComponent("none.png").path], env: env)
         XCTAssertEqual(mask.code, 2, mask.err)
-        XCTAssertTrue(mask.err.hasPrefix("cheapshot: rules file /"), mask.err)
+        XCTAssertTrue(mask.err.hasPrefix("cheapturn: rules file /"), mask.err)
         XCTAssertFalse(mask.err.contains("redaction is OFF"), mask.err)
         let list = await run(["--list-rules"], env: env)
         XCTAssertEqual(list.code, 2)
-        XCTAssertTrue(list.err.hasPrefix("cheapshot: rules file /"), list.err)
+        XCTAssertTrue(list.err.hasPrefix("cheapturn: rules file /"), list.err)
     }
 
     func testNamedRulesFileThatIsMissingIsAUsageError() async {

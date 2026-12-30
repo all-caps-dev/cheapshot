@@ -25,8 +25,8 @@ final class FFmpegTempBaseTests: XCTestCase {
         // two are normally the same path.
         let saved = getenv("TMPDIR").map { String(cString: $0) }
         defer { if let saved { setenv("TMPDIR", saved, 1) } else { unsetenv("TMPDIR") } }
-        setenv("TMPDIR", "/tmp/cheapshot-mcp-test-run", 1)
-        XCTAssertEqual(FFmpegFrameSource().tempBase.path, "/tmp/cheapshot-mcp-test-run")
+        setenv("TMPDIR", "/tmp/cheapturn-mcp-test-run", 1)
+        XCTAssertEqual(FFmpegFrameSource().tempBase.path, "/tmp/cheapturn-mcp-test-run")
     }
 }
 #endif

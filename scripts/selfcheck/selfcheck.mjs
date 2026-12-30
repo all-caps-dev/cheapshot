@@ -34,7 +34,7 @@ const SUBCOMMANDS = ['mask', 'warm', 'prompt-pixels', 'prompt-originals', 'allow
 
 const USAGE = `usage: node scripts/selfcheck/selfcheck.mjs [--repo <dir>] [--live] [--no-local] [--log-dir <dir>]
 
-  --repo <dir>      the cheapshot checkout to compare against (default: this script's checkout)
+  --repo <dir>      the cheapturn checkout to compare against (default: this script's checkout)
   --live            also run the live model checks (Codex and agy; each sends one prompt)
   --no-local        skip the local test runs (paste plugin tests, #pixels hook test)
   --log-dir <dir>   keep each check's masked log there (default: a temp dir, kept on FAIL)
@@ -48,7 +48,7 @@ Environment (lists are colon-separated):
   CHEAPSHOT_SELFCHECK_PROXY_CLONES   other checkouts a proxy runs from (the codex desktop launcher's)
   CHEAPSHOT_SELFCHECK_CODEX_PROXY    codex proxy.ts for the live checks (default: the repo's)
   CHEAPSHOT_SELFCHECK_CODEX_BIN      real codex executable (default: codex on PATH)
-  CHEAPSHOT_BIN                      cheapshot executable (default: cheapshot on PATH)
+  CHEAPSHOT_BIN                      cheapturn executable (default: cheapturn on PATH)
   CHEAPSHOT_VISION_LOCK              Vision lock file, passed to scripts/vision-lock.sh`;
 
 // ---------- small helpers ----------
@@ -181,7 +181,7 @@ function pluginDirRows(repo, extra) {
     const src = PLUGINS[name];
     // A folder named in CHEAPSHOT_SELFCHECK_PLUGIN_DIRS must be one of ours; one found in ps may be
     // another plugin, which is not ours to check.
-    if (!src) { if (configured.has(d)) rows.push(row(`--plugin-dir (${tilde(d)})`, 'FAIL', 'configured, but no cheapshot plugin.json there')); continue; }
+    if (!src) { if (configured.has(d)) rows.push(row(`--plugin-dir (${tilde(d)})`, 'FAIL', 'configured, but no cheapturn plugin.json there')); continue; }
     const want = manifestVersion(path.join(repo, src, '.claude-plugin', 'plugin.json'));
     const have = manifestVersion(path.join(d, '.claude-plugin', 'plugin.json'));
     const diffs = compareTree(repo, src, d);
@@ -237,7 +237,7 @@ function proxyRows(repo, launcher, clones) {
   for (const c of clones) all.set(path.resolve(c), all.get(path.resolve(c)) ?? 'configured');
   for (const [clone, from] of all) {
     if (!exists(clone)) { rows.push(row(`proxy clone (${tilde(clone)})`, 'FAIL', `${from} points at a missing checkout`,
-      `git clone https://github.com/all-caps-dev/cheapshot.git "${clone}"  # or regenerate the launcher from another clone`)); continue; }
+      `git clone https://github.com/all-caps-dev/cheapturn.git "${clone}"  # or regenerate the launcher from another clone`)); continue; }
     let head = '?';
     try { head = execFileSync('git', ['-C', clone, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not git */ }
     const diffs = [...compareTree(repo, 'agy-proxy/src', path.join(clone, 'agy-proxy/src')).map(d => 'agy-proxy/src ' + d),
@@ -258,41 +258,41 @@ export function cmpVersion(a, b) {
 }
 
 function binaryRows(repo, bin) {
-  const fix = 'brew upgrade all-caps-dev/tap/cheapshot  # update the Claude Code plugins first (install/AGENT-INSTALL.md)';
-  if (!bin || !exists(bin)) return [row('cheapshot binary', 'FAIL', 'not found', 'brew install all-caps-dev/tap/cheapshot')];
+  const fix = 'brew update && brew upgrade all-caps-dev/tap/cheapturn  # then the Claude Code plugins (install/AGENT-INSTALL.md)';
+  if (!bin || !exists(bin)) return [row('cheapturn binary', 'FAIL', 'not found', 'brew install all-caps-dev/tap/cheapturn')];
   const src = fs.readFileSync(path.join(repo, 'Sources/CheapshotCore/Version.swift'), 'utf8');
   const want = src.match(/cheapshotBaseVersion\s*=\s*"([^"]+)"/)?.[1] ?? '?';
   const have = spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.trim();
   const help = spawnSync(bin, ['--help'], { encoding: 'utf8' }).stdout;
-  const missing = SUBCOMMANDS.filter(s => !new RegExp(`cheapshot ${s.replace(/[-]/g, '\\-')}(\\s|$)`, 'm').test(help));
+  const missing = SUBCOMMANDS.filter(s => !new RegExp(`(?:cheapturn|cheapshot) ${s.replace(/[-]/g, '\\-')}(\\s|$)`, 'm').test(help));
   return [
     cmpVersion(have, want) < 0
-      ? row(`cheapshot binary (${tilde(bin)})`, 'FAIL', `${have}, repo ${want}`, fix)
-      : row(`cheapshot binary (${tilde(bin)})`, 'PASS', `${have}, repo ${want}${cmpVersion(have, want) > 0 ? ' (binary is newer: is the checkout current?)' : ''}`),
+      ? row(`cheapturn binary (${tilde(bin)})`, 'FAIL', `${have}, repo ${want}`, fix)
+      : row(`cheapturn binary (${tilde(bin)})`, 'PASS', `${have}, repo ${want}${cmpVersion(have, want) > 0 ? ' (binary is newer: is the checkout current?)' : ''}`),
     missing.length
-      ? row('cheapshot subcommands', 'FAIL', `missing: ${missing.join(', ')}`, fix)
-      : row('cheapshot subcommands', 'PASS', SUBCOMMANDS.join(' ')),
+      ? row('cheapturn subcommands', 'FAIL', `missing: ${missing.join(', ')}`, fix)
+      : row('cheapturn subcommands', 'PASS', SUBCOMMANDS.join(' ')),
   ];
 }
 
 function mcpRow(repo) {
   const files = ['plugin/.mcp.json', 'codex-plugin/mcp.json', 'agy-plugin/mcp_config.json'];
-  const pins = new Set(files.map(f => fs.readFileSync(path.join(repo, f), 'utf8').match(/cheapshot-mcp@([0-9][^"]*)/)?.[1] ?? '?'));
+  const pins = new Set(files.map(f => fs.readFileSync(path.join(repo, f), 'utf8').match(/cheapturn-mcp@([0-9][^"]*)/)?.[1] ?? '?'));
   const pkg = manifestVersion(path.join(repo, 'mcp/package.json'));
-  const r = spawnSync('npm', ['view', 'cheapshot-mcp', 'version'], { encoding: 'utf8', timeout: 30000 });
+  const r = spawnSync('npm', ['view', 'cheapturn-mcp', 'version'], { encoding: 'utf8', timeout: 30000 });
   const npm = r.status === 0 ? r.stdout.trim() : null;
   const pin = [...pins].join('/');
-  if (pins.size !== 1) return row('cheapshot-mcp pin', 'FAIL', `plugins pin different versions: ${pin}`, `pin one published version in ${files.join(', ')}`);
-  if (!npm) return row('cheapshot-mcp pin', 'SKIP', `pin ${pin}, repo ${pkg}; npm not reachable`);
-  if (pin === npm) return row('cheapshot-mcp pin', 'PASS', `pin ${pin} = npm latest, repo ${pkg}`);
+  if (pins.size !== 1) return row('cheapturn-mcp pin', 'FAIL', `plugins pin different versions: ${pin}`, `pin one published version in ${files.join(', ')}`);
+  if (!npm) return row('cheapturn-mcp pin', 'SKIP', `pin ${pin}, repo ${pkg}; npm not reachable`);
+  if (pin === npm) return row('cheapturn-mcp pin', 'PASS', `pin ${pin} = npm latest, repo ${pkg}`);
   // A newer release before the pin bump lands is not a stale install: WARN. Only a pin that npm
   // does not have fails, since every plugin would then fail to start its MCP server.
-  const pv = spawnSync('npm', ['view', `cheapshot-mcp@${pin}`, 'version'], { encoding: 'utf8', timeout: 30000 });
-  if (pv.error || pv.status !== 0) return row('cheapshot-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}; could not check whether ${pin} is published`);
+  const pv = spawnSync('npm', ['view', `cheapturn-mcp@${pin}`, 'version'], { encoding: 'utf8', timeout: 30000 });
+  if (pv.error || pv.status !== 0) return row('cheapturn-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}; could not check whether ${pin} is published`);
   const published = pv.stdout.trim();
   return published
-    ? row('cheapshot-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}, repo ${pkg}`)
-    : row('cheapshot-mcp pin', 'FAIL', `pin ${pin} is not published on npm (latest ${npm})`, `pin a published cheapshot-mcp version in ${files.join(', ')}`);
+    ? row('cheapturn-mcp pin', 'WARN', `pin ${pin}, npm latest ${npm}, repo ${pkg}`)
+    : row('cheapturn-mcp pin', 'FAIL', `pin ${pin} is not published on npm (latest ${npm})`, `pin a published cheapturn-mcp version in ${files.join(', ')}`);
 }
 
 // ---------- local and live checks ----------
@@ -319,7 +319,7 @@ function localRows(ctx) {
     rows.push(r.status === 0 ? row('paste plugin tests', 'PASS', n ? `${n[1]} pass` : 'exit 0')
       : row('paste plugin tests', 'FAIL', n ? `${n[2]} fail` : `exit ${r.status}`, `see ${tilde(ctx.logDir)}/paste-plugin-test.log`));
   }
-  if (!ctx.bin) rows.push(row('#pixels hook test', 'SKIP', 'no cheapshot binary'));
+  if (!ctx.bin) rows.push(row('#pixels hook test', 'SKIP', 'no cheapturn binary'));
   else {
     const r = run(ctx, 'pixels-hook-test', 'sh', [path.join(ctx.repo, 'plugin/tests/test-pixels.sh')], { vision: true, env: { PIXELS_BIN: ctx.bin } });
     const fails = (r.out.match(/^FAIL/gm) ?? []).length, oks = (r.out.match(/^ok /gm) ?? []).length;
@@ -405,7 +405,7 @@ function main(argv) {
     else if (a === '-h' || a === '--help') { console.log(USAGE); return 0; }
     else { console.error(`unknown argument: ${a}\n${USAGE}`); return 2; }
   }
-  if (!exists(path.join(opts.repo, 'Sources/CheapshotCore/Version.swift'))) { console.error(`not a cheapshot checkout: ${opts.repo}`); return 2; }
+  if (!exists(path.join(opts.repo, 'Sources/CheapshotCore/Version.swift'))) { console.error(`not a cheapturn checkout: ${opts.repo}`); return 2; }
   const ctx = {
     repo: opts.repo,
     bin: process.env.CHEAPSHOT_BIN || which('cheapshot'),
@@ -416,7 +416,7 @@ function main(argv) {
   const env = process.env;
   const launcher = env.CHEAPSHOT_SELFCHECK_AGY_LAUNCHER || path.join(HOME, '.cheapshot/agy-proxy/agy');
   const head = execFileSync('git', ['-C', ctx.repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
-  console.log(`cheapshot selfcheck, ${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}, repo ${tilde(ctx.repo)} at ${head}`);
+  console.log(`cheapturn selfcheck, ${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}, repo ${tilde(ctx.repo)} at ${head}`);
 
   const rows = [
     checkoutRow(ctx.repo),

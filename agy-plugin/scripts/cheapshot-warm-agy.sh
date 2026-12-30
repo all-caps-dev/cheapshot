@@ -43,8 +43,8 @@ else
   fi
 fi
 
-[ -n "$bin" ] || problem "cheapshot plugin: the cheapshot binary was not found, so image and PDF reads are blocked, not read. Tell the user to install it: brew install all-caps-dev/tap/cheapshot"
-command -v jq >/dev/null 2>&1 || problem "cheapshot plugin: jq was not found, so every read_file is blocked while this plugin is on. Tell the user to install it: brew install jq"
+[ -n "$bin" ] || problem "cheapturn plugin: the cheapturn binary was not found, so image and PDF reads are blocked, not read. Tell the user to install it: brew install all-caps-dev/tap/cheapturn"
+command -v jq >/dev/null 2>&1 || problem "cheapturn plugin: jq was not found, so every read_file is blocked while this plugin is on. Tell the user to install it: brew install jq"
 
 warm() {
   [ "${CHEAPSHOT_NO_WARM:-0}" = 1 ] && return 0

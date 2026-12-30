@@ -20,7 +20,7 @@ git config user.name test
 git config commit.gpgsign false
 
 write() {  # pin version, plugin version, marketplace version
-  printf '{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@%s"] } } }\n' "$1" > plugin/.mcp.json
+  printf '{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapturn-mcp@%s"] } } }\n' "$1" > plugin/.mcp.json
   printf '{ "name": "cheapshot", "version": "%s" }\n' "$2" > plugin/.claude-plugin/plugin.json
   printf '{ "plugins": [ { "name": "cheapshot", "version": "%s" } ] }\n' "$3" > .claude-plugin/marketplace.json
 }

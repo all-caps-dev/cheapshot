@@ -77,10 +77,10 @@ export type Read = Counts & { text: string; saved: number }
 function savingsLine(n: number, { imageTokens, textTokens, redactions, unredacted }: Counts): string {
   const many = n === 1 ? '' : `, ${n} imgs`
   const secrets = unredacted ? 'redaction is OFF' : redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
-  if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secrets}`
+  if (imageTokens <= 0) return `cheapturn ${textTokens} tok of text${many}, ${secrets}`
   const diff = imageTokens - textTokens
   const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
-  return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secrets}`
+  return `cheapturn ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secrets}`
 }
 
 /** Reads one image file and returns its redacted text and tokens saved, or throws. `signal` cancels the read. */
@@ -90,7 +90,7 @@ export type Ocr = (file: string, signal?: AbortSignal) => Promise<Read>
 export class Refused extends Error {}
 
 function log(line: string): void {
-  const text = `cheapshot codex-proxy: ${line}\n`
+  const text = `cheapturn codex-proxy: ${line}\n`
   process.stderr.write(text)
   const file = process.env.CHEAPSHOT_CODEX_PROXY_LOG
   if (file) {
@@ -118,18 +118,18 @@ export const cheapshotOcr: Ocr = (file, signal) =>
         const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled by turn/interrupt'))
       }
-      if (err) return reject(new Refused(`cheapshot failed: ${err.message.split('\n')[0]}`))
+      if (err) return reject(new Refused(`cheapturn failed: ${err.message.split('\n')[0]}`))
       let out: {
         redacted?: unknown; redaction_switch?: unknown; image_tokens?: unknown; text_tokens?: unknown
         results?: Array<{ text?: unknown; error?: unknown; redactions?: Record<string, unknown> }>
       }
-      try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
+      try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapturn printed no JSON')) }
       // Only text cheapshot says it redacted goes on (cheapshot 0.7.1 and newer say so).
       // The one exception is a person's own `cheapshot redaction off`, which it names.
       const unredacted = out.redacted === false && out.redaction_switch === 'off'
-      if (out.redacted !== true && !unredacted) return reject(new Refused('cheapshot did not say it redacted the text'))
+      if (out.redacted !== true && !unredacted) return reject(new Refused('cheapturn did not say it redacted the text'))
       const r = out.results?.[0]
-      if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapshot returned no text for the image'))
+      if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapturn returned no text for the image'))
       // Tokens saved, with cheapshot's own formula (Pipeline.savings): image tokens minus text
       // tokens, never below 0. The --json output carries both counts but no `saved` field.
       const img = typeof out.image_tokens === 'number' ? out.image_tokens : 0
@@ -238,7 +238,7 @@ export async function convertInput(input: readonly Item[], ocr: Ocr, signal?: Ab
     const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
-      text: `[image ${n}, read on device by cheapshot: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
+      text: `[image ${n}, read on device by cheapturn: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
       text_elements: [],
     })
   }
@@ -262,13 +262,13 @@ export function rewriteModelList(result: Json): Json {
 export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void {
   const real = process.env.CHEAPSHOT_CODEX_BIN
   if (!real) {
-    process.stderr.write('cheapshot codex-proxy: set CHEAPSHOT_CODEX_BIN to the real codex binary\n')
+    process.stderr.write('cheapturn codex-proxy: set CHEAPSHOT_CODEX_BIN to the real codex binary\n')
     process.exit(2)
   }
   // Refuse to start ourselves: that would loop forever.
   try {
     if (realpathSync(real) === realpathSync(fileURLToPath(import.meta.url))) {
-      process.stderr.write('cheapshot codex-proxy: CHEAPSHOT_CODEX_BIN names the proxy itself\n')
+      process.stderr.write('cheapturn codex-proxy: CHEAPSHOT_CODEX_BIN names the proxy itself\n')
       process.exit(2)
     }
   } catch { /* a missing binary fails at spawn below */ }
@@ -286,13 +286,13 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
   // app puts options first (`codex -c key=value app-server --flag`), so look for it anywhere.
   if (!argv.includes('app-server')) {
     const child = spawn(real, argv, { stdio: 'inherit' })
-    child.on('error', e => { process.stderr.write(`cheapshot codex-proxy: ${e.message}\n`); process.exit(127) })
+    child.on('error', e => { process.stderr.write(`cheapturn codex-proxy: ${e.message}\n`); process.exit(127) })
     child.on('close', exitWith)
     return
   }
 
   const engine = spawn(real, argv, { stdio: ['pipe', 'pipe', 'inherit'] })
-  engine.on('error', e => { process.stderr.write(`cheapshot codex-proxy: ${e.message}\n`); process.exit(127) })
+  engine.on('error', e => { process.stderr.write(`cheapturn codex-proxy: ${e.message}\n`); process.exit(127) })
   engine.on('close', exitWith)
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => engine.kill(s))
 
@@ -320,7 +320,7 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
     const m = (Array.isArray(msg) ? {} : msg) as Json
     const method = typeof m.method === 'string' ? m.method : m.id !== undefined ? 'response' : 'message'
     log(`${method}: blocked, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)
-    const error = { code: REFUSED_CODE, message: `cheapshot: message not sent: ${why}` }
+    const error = { code: REFUSED_CODE, message: `cheapturn: message not sent: ${why}` }
     // Each request in a refused batch gets its own error, so the client does not wait on it.
     if (Array.isArray(msg)) for (const r of msg as Json[]) if (r && r.id !== undefined && r.method !== undefined) toClient({ id: r.id, error })
     if (m.id !== undefined && m.method !== undefined) toClient({ id: m.id, error })
@@ -397,7 +397,7 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
       const why = e instanceof Refused ? e.message : `unexpected error: ${(e as Error).message}`
       log(`${method}: rejected, nothing forwarded (${why}); image items forwarded: ${forwardedImages}`)
       if (msg.id !== undefined) {
-        toClient({ id: msg.id, error: { code: REFUSED_CODE, message: `cheapshot: image not read, message not sent: ${why}` } })
+        toClient({ id: msg.id, error: { code: REFUSED_CODE, message: `cheapturn: image not read, message not sent: ${why}` } })
       }
     } finally {
       reading = null

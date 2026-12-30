@@ -1,4 +1,4 @@
-name: Publish cheapshot-mcp to npm
+name: Publish cheapturn-mcp to npm
 
 # Pushing a tag like mcp-v0.1.1 publishes mcp/ to npm through trusted
 # publishing (OIDC). No npm token is stored anywhere: npm checks that the

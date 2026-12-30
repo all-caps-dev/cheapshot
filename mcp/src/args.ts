@@ -37,7 +37,7 @@ export function rawAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
 export function assertRawAllowed(raw: boolean | undefined, env: NodeJS.ProcessEnv = process.env): void {
   if (raw && !rawAllowed(env)) {
     throw new Error(`raw is off: redaction can only be skipped when a person sets ${RAW_ENV}=1 in the environment ` +
-      `that starts the cheapshot MCP server. Ask the user; do not retry without raw unless redacted text is enough.`);
+      `that starts the cheapturn MCP server. Ask the user; do not retry without raw unless redacted text is enough.`);
   }
 }
 

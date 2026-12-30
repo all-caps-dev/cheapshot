@@ -1,10 +1,11 @@
 {
   "name": "cheapshot",
-  "description": "On-device OCR for coding agents. A PreToolUse hook intercepts Read on images and PDFs, returns redacted text, and counts the tokens saved; SessionStart and UserPromptSubmit hooks warm Vision up in the background. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
-  "version": "0.3.9",
+  "displayName": "cheapturn",
+  "description": "On-device OCR for coding agents. A PreToolUse hook intercepts Read on images and PDFs, returns redacted text, and counts the tokens saved; SessionStart and UserPromptSubmit hooks warm Vision up in the background. Needs the cheapturn binary: brew install all-caps-dev/tap/cheapturn.",
+  "version": "0.3.10",
   "author": { "name": "ALL CAPS RESEARCH & DESIGN LLC" },
-  "homepage": "https://all-caps-dev.github.io/cheapshot/claude-code/",
-  "repository": "https://github.com/all-caps-dev/cheapshot",
+  "homepage": "https://cheapturn.app",
+  "repository": "https://github.com/all-caps-dev/cheapturn",
   "license": "MIT",
   "keywords": ["ocr", "screenshot", "redaction", "tokens", "pdf"],
   "mcpServers": "./.mcp.json"

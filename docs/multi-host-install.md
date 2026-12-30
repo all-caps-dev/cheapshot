@@ -1,14 +1,14 @@
-# Installing cheapshot on each host and surface
+# Installing cheapturn on each host and surface
 
 TLDR: one page for the install step on Claude Code, Codex and Antigravity, on the CLI, the desktop app and T3 Code (and the Antigravity IDE), with a status for each path. Anything marked unconfirmed waits on a live check before anyone relies on it.
 
 The binary install is the same on every host:
 
 ```bash
-brew install all-caps-dev/tap/cheapshot
+brew install all-caps-dev/tap/cheapturn
 ```
 
-The agent-facing steps are in [install/AGENT-INSTALL.md](../install/AGENT-INSTALL.md). The Codex config, its limits and its MCP table are in [site/src/content/docs/codex.md](../site/src/content/docs/codex.md). Neither page's `cheapshot-mcp` version is repeated here: the pin belongs on those pages.
+The agent-facing steps are in [install/AGENT-INSTALL.md](../install/AGENT-INSTALL.md). The Codex config, its limits and its MCP table are in [site/src/content/docs/codex.md](../site/src/content/docs/codex.md). Neither page's `cheapturn-mcp` version is repeated here: the pin belongs on those pages.
 
 Status key:
 
@@ -21,7 +21,7 @@ Open live checks: CHE-800 (Antigravity retest, PR #274) and CHE-797 (Codex hold 
 
 | Surface | Install step | Status |
 |---|---|---|
-| CLI | `brew install all-caps-dev/tap/cheapshot`, then `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev` and `claude plugin install cheapshot-paste@all-caps-dev --scope user`, then restart Claude Code. | confirmed |
+| CLI | `brew install all-caps-dev/tap/cheapturn`, then `claude plugin marketplace add all-caps-dev/cheapturn`, then `claude plugin install cheapshot@all-caps-dev` and `claude plugin install cheapshot-paste@all-caps-dev --scope user`, then restart Claude Code. | confirmed |
 | Desktop app | Nothing extra: the Code tab runs Claude Code and loads the same plugin. | confirmed |
 | T3 Code | Nothing extra: T3 Code's Claude provider runs Claude Code underneath, so the plugin above reaches it with hooks, skill and MCP tools. | confirmed |
 
@@ -31,7 +31,7 @@ Open live checks: CHE-800 (Antigravity retest, PR #274) and CHE-797 (Codex hold 
 |---|---|---|
 | CLI | Add the `[mcp_servers.cheapshot]` table and `[features] view_image = false` to `~/.codex/config.toml` as [site/src/content/docs/codex.md](../site/src/content/docs/codex.md) sets out, with the binary installed by brew first. | unconfirmed |
 | Desktop app | Settings > MCP servers > Add server (STDIO) adds the table only; add the timeouts and the `[features]` line by hand. A thin PATH may need `npx` by absolute path, as the same page shows. | unconfirmed |
-| T3 Code | Works today through the MCP server: the [MCP server page](https://all-caps-dev.github.io/cheapshot/mcp/) is the tested route for T3's non-Claude providers. For the full config: T3's default Codex instance (id `codex`) sets no `CODEX_HOME` unless T3 is given a home path for it, so it reads `~/.codex` like the CLI; any other instance runs with `CODEX_HOME` at `~/.t3/userdata/providers/codex/<id>/shadow`, an auth overlay over the shared home (read from T3 Code 0.1.15's bundle). Whether Codex reads config from a shadow home waits on CHE-797. | MCP server: confirmed. Full config: unconfirmed |
+| T3 Code | Works today through the MCP server: the [MCP server page](https://docs.cheapturn.app/mcp/) is the tested route for T3's non-Claude providers. For the full config: T3's default Codex instance (id `codex`) sets no `CODEX_HOME` unless T3 is given a home path for it, so it reads `~/.codex` like the CLI; any other instance runs with `CODEX_HOME` at `~/.t3/userdata/providers/codex/<id>/shadow`, an auth overlay over the shared home (read from T3 Code 0.1.15's bundle). Whether Codex reads config from a shadow home waits on CHE-797. | MCP server: confirmed. Full config: unconfirmed |
 
 The Codex config was checked against Codex rust-v0.175.0 source on 2026-12-09 and has not been run on Codex yet. Whether a non-default T3 instance reads config from its shadow home is the open question on CHE-797.
 
@@ -42,9 +42,9 @@ The Codex config was checked against Codex rust-v0.175.0 source on 2026-12-09 an
 | CLI | Install the agy plugin from the `agy-plugin` folder, as its [README](../agy-plugin/README.md) sets out (PR #274 landed it on main). The plugin ran live on agy 1.5.28: the hook fired, images came back as text and the MCP tools ran. An agent retest on agy 1.5.30, in a throwaway config folder through `agy acp`, confirmed the two fixes from that run (a pass prints nothing instead of an empty object, and the `SessionStart` reply no longer panics); [agy-plugin/tests/SOURCE.md](../agy-plugin/tests/SOURCE.md) has the record. Unconfirmed until CHE-800, the maintainer's own run, passes. | unconfirmed |
 | Desktop app | The same plugin in the Antigravity desktop app. Whether a thin PATH breaks a bare `npx` there is unproven. | unconfirmed |
 | Antigravity IDE | Put the `agy-plugin` folder in `~/.gemini/config/plugins/` (all IDE windows) or `.agents/plugins/` in the project root, as Google's plugins page sets out for the standalone IDE. That page lists only workspace and global `hooks.json` for the IDE, no plugin-level hooks (CHE-878), so the read hook may not load there. Until a live run shows it fires, assume an image or PDF the agent reads with `read_file` in the IDE reaches the model as pixels, with no redaction and no deny: have the agent call the `cheapshot_ocr` MCP tool on the file path instead. The IDE does load a workspace or global `hooks.json`; wiring the read hook there is untested. | unconfirmed |
-| T3 Code | Works today through the MCP server, as the [MCP server page](https://all-caps-dev.github.io/cheapshot/mcp/) sets out. For the plugin: T3 gives Antigravity its own home at `~/.t3/userdata/providers/antigravity/<id>/config/`. Bridge `~/.gemini/config/plugins` in through `plugins.json` there, or install into the provider's own `config/plugins/` directory. Whether plugin hooks load in ACP mode is unknown. | MCP server: confirmed. Plugin: unconfirmed |
+| T3 Code | Works today through the MCP server, as the [MCP server page](https://docs.cheapturn.app/mcp/) sets out. For the plugin: T3 gives Antigravity its own home at `~/.t3/userdata/providers/antigravity/<id>/config/`. Bridge `~/.gemini/config/plugins` in through `plugins.json` there, or install into the provider's own `config/plugins/` directory. Whether plugin hooks load in ACP mode is unknown. | MCP server: confirmed. Plugin: unconfirmed |
 
-Known limit (CHE-885, seen on the CLI): agy 1.5.30 does not wait for plugin MCP servers before the first model call, so a prompt sent in the first few seconds can find no cheapshot MCP tools, and in one of two runs the server started only when turned on by hand. Where the read hook loads (the CLI, and the App per Google's docs) it does not need the MCP server, so `read_file` on an image should still return text; in the IDE, where the hook is unverified, it may not. Before the first image prompt, check the cheapshot MCP server is on; if the tools are missing, turn it on and resend.
+Known limit (CHE-885, seen on the CLI): agy 1.5.30 does not wait for plugin MCP servers before the first model call, so a prompt sent in the first few seconds can find no cheapturn MCP tools, and in one of two runs the server started only when turned on by hand. Where the read hook loads (the CLI, and the App per Google's docs) it does not need the MCP server, so `read_file` on an image should still return text; in the IDE, where the hook is unverified, it may not. Before the first image prompt, check the cheapturn MCP server is on; if the tools are missing, turn it on and resend.
 
 ## T3 Code
 
@@ -55,7 +55,7 @@ T3 Code gives Antigravity its own home, and non-default Codex instances a shadow
 ~/.t3/userdata/providers/codex/<id>/shadow
 ```
 
-An install into `~/.gemini/config/` does not reach T3's Antigravity provider. T3's default Codex instance has no folder here and reads `~/.codex`. The [MCP server route](https://all-caps-dev.github.io/cheapshot/mcp/) works for both providers today.
+An install into `~/.gemini/config/` does not reach T3's Antigravity provider. T3's default Codex instance has no folder here and reads `~/.codex`. The [MCP server route](https://docs.cheapturn.app/mcp/) works for both providers today.
 
 | Surface | Install step | Status |
 |---|---|---|

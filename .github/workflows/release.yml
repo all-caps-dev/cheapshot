@@ -86,11 +86,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           trap 'rm -f AuthKey.p8 notary.json' EXIT
-          codesign --force --timestamp --options runtime --sign "Developer ID Application" cheapshot
-          codesign --verify --verbose=2 cheapshot
-          ditto -c -k --norsrc cheapshot "cheapshot-${TAG}-macos.zip"
+          codesign --force --timestamp --options runtime --sign "Developer ID Application" cheapturn
+          codesign --verify --verbose=2 cheapturn
+          ditto -c -k --norsrc cheapturn "cheapturn-${TAG}-macos.zip"
           echo -n "$ASC_KEY_BASE64" | base64 --decode -o AuthKey.p8
-          xcrun notarytool submit "cheapshot-${TAG}-macos.zip" \
+          xcrun notarytool submit "cheapturn-${TAG}-macos.zip" \
             --key AuthKey.p8 --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" \
             --wait --timeout 30m --output-format json > notary.json || true
           cat notary.json
@@ -103,35 +103,49 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # The linker already ad-hoc signed the binary; make sure that signature is intact.
-          codesign --verify --verbose=2 cheapshot
-          ditto -c -k --norsrc cheapshot "cheapshot-${TAG}-macos.zip"
+          codesign --verify --verbose=2 cheapturn
+          ditto -c -k --norsrc cheapturn "cheapturn-${TAG}-macos.zip"
           cat > release-note.md <<'NOTE'
-          **Install with Homebrew:** `brew install all-caps-dev/tap/cheapshot`
+          **Install with Homebrew:** `brew install all-caps-dev/tap/cheapturn`
 
           This build is ad-hoc signed, not notarized (no Developer ID in this repository yet).
           Homebrew installs it without a Gatekeeper prompt. A direct download of the zip will be
-          blocked on first launch; use the brew line, or `xattr -d com.apple.quarantine cheapshot`
+          blocked on first launch; use the brew line, or `xattr -d com.apple.quarantine cheapturn`
           after unzipping if you know what you are doing.
           NOTE
 
       - name: Checksum
         env:
           TAG: ${{ github.ref_name }}
-        run: shasum -a 256 "cheapshot-${TAG}-macos.zip" | tee "cheapshot-${TAG}-macos.zip.sha256"
+        run: shasum -a 256 "cheapturn-${TAG}-macos.zip" | tee "cheapturn-${TAG}-macos.zip.sha256"
+
+      - name: Name the second command in the note
+        run: |
+          cat >> release-note.md <<'NOTE'
+
+          **Installing from the zip by hand?** The plugins run the program as `cheapshot`, its old
+          name. Put `cheapturn` in a folder on your PATH, run `ln -sf cheapturn cheapshot` in that
+          folder, and check that `cheapturn --version` and `cheapshot --version` print the same.
+          Check that `jq --version` prints a version too. If it does not, install jq
+          (https://jqlang.org/download/) before you go on: without it Claude cannot open images, and
+          a PDF goes to Claude with nothing hidden.
+          Then run `cheapturn setup`: until it is connected to Claude Code, a pasted screenshot still
+          goes to Claude as a picture. All steps: https://docs.cheapturn.app/install/
+          NOTE
 
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            cheapshot-${{ github.ref_name }}-macos.zip
-            cheapshot-${{ github.ref_name }}-macos.zip.sha256
+            cheapturn-${{ github.ref_name }}-macos.zip
+            cheapturn-${{ github.ref_name }}-macos.zip.sha256
           body_path: release-note.md
           generate_release_notes: true
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   # Writes the whole formula, not only url and sha256: scripts/render-formula.sh takes
-  # packaging/homebrew/cheapshot.rb and swaps in this release's url and checksum, so a formula
+  # packaging/homebrew/cheapturn.rb and swaps in this release's url and checksum, so a formula
   # change made in this repository (such as depends_on "jq") reaches the tap with the next tag.
   # mislav/bump-homebrew-formula-action, used up to v0.6.5, changed only url and sha256, which is
   # how the tap lost depends_on "jq". A tag that sorts below the tap's version fails the job
@@ -149,7 +163,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "cheapshot-${TAG}-macos.zip.sha256" -O release.sha256
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "cheapturn-${TAG}-macos.zip.sha256" -O release.sha256
           sha="$(awk '{print $1}' release.sha256)"
           echo "sha256: $sha"
           echo "SHA256=$sha" >> "$GITHUB_ENV"
@@ -162,8 +176,11 @@ jobs:
         run: |
           scripts/render-formula.sh "$TAG" "$SHA256" > rendered.rb
           git clone --depth 1 "https://x-access-token:${COMMITTER_TOKEN}@github.com/all-caps-dev/homebrew-tap.git" tap
-          cur="$(sed -n 's|^  url ".*/download/v\([^/]*\)/.*|\1|p' tap/Formula/cheapshot.rb)"
-          [ -n "$cur" ] || { echo "cannot read the tap's current version from Formula/cheapshot.rb"; exit 1; }
+          # The tap holds the formula under its old name until the first release after the rename.
+          old=tap/Formula/cheapturn.rb
+          [ -f "$old" ] || old=tap/Formula/cheapshot.rb
+          cur="$(sed -n 's|^  url ".*/download/v\([^/]*\)/.*|\1|p' "$old")"
+          [ -n "$cur" ] || { echo "cannot read the tap's current version from $old"; exit 1; }
           new="${TAG#v}"
           echo "tap: $cur -> $new"
           # sort -V alone ranks 0.7.0 below 0.7.0-rc1, so compare X.Y.Z first, then the
@@ -184,11 +201,18 @@ jobs:
           if [ -n "$down" ]; then
             echo "refusing to move the tap from $cur down to $new"; exit 1
           fi
-          cp rendered.rb tap/Formula/cheapshot.rb
+          cp rendered.rb tap/Formula/cheapturn.rb
           cd tap
-          if git diff --quiet; then echo "tap already matches $TAG"; exit 0; fi
-          git diff
+          # formula_renames.json lets `brew upgrade all-caps-dev/tap/cheapturn` replace an installed cheapshot.
+          rm -f Formula/cheapshot.rb
+          [ -f formula_renames.json ] || echo '{}' > formula_renames.json
+          jq '. + {"cheapshot": "cheapturn"}' formula_renames.json > renames.tmp
+          mv renames.tmp formula_renames.json
+          # Stage first: a plain git diff does not see new files.
+          git add -A
+          if git diff --cached --quiet; then echo "tap already matches $TAG"; exit 0; fi
+          git diff --cached
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -am "cheapshot ${new}" -m "Created by ${RUN_URL}"
+          git commit -q -m "cheapturn ${new}" -m "Created by ${RUN_URL}"
           git push origin HEAD:main

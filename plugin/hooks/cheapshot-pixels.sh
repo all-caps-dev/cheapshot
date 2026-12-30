@@ -39,7 +39,7 @@ near=$(printf '%s' "$input" | jq -er '.prompt | strings | ascii_downcase |
 # Reset even if masking is temporarily disabled or the marker is gone.
 [ -n "$keyword" ] || batch reset
 if [ -n "$near" ] && [ -z "$keyword" ] && [ "${CHEAPSHOT_NO_ORIGINALS:-0}" != 1 ] && [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ]; then
-  printf '%s\n' '{"systemMessage":"cheapshot: #originals must be the whole message, so nothing was listed or sent."}'
+  printf '%s\n' '{"systemMessage":"cheapturn: #originals must be the whole message, so nothing was listed or sent."}'
   exit 0
 fi
 [ "${CHEAPSHOT_NO_PIXELS:-0}" != 1 ] || exit 0
@@ -52,7 +52,7 @@ if ! { [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] &&
   [ -f "$dir/pixels.$sid" ] && [ ! -L "$dir/pixels.$sid" ]; }; then
   # No marker, so no masked copy. When #pixels was typed and an older binary is why, say so.
   if printf '%s' "$input" | jq -e '.prompt | strings | test("(\\A|[ \\t\\r\\n])#pixels([ \\t\\r\\n]|\\z)"; "i")' >/dev/null 2>&1 && old_binary; then
-    printf '%s\n' '{"systemMessage":"cheapshot: this cheapshot binary is older than the plugin, so #pixels did nothing. Update it: brew upgrade all-caps-dev/tap/cheapshot, then start a new session."}'
+    printf '%s\n' '{"systemMessage":"cheapturn: this cheapturn binary is older than the plugin, so #pixels did nothing. Update it: brew update && brew upgrade all-caps-dev/tap/cheapturn, then start a new session."}'
   fi
   exit 0
 fi
@@ -98,8 +98,8 @@ result=$(printf '%s' "$reply" | jq -ces --argjson page "$page" '
       | ($success | map(split("/") | last)) as $names
       | (($page.paths|length) - ($shown|length)) as $failed
       | ($page.remaining + $failed) as $left
-      | (if ($names|length) == 0 then "cheapshot:"
-         else "cheapshot: showing " + ($names|join(", "))
+      | (if ($names|length) == 0 then "cheapturn:"
+         else "cheapturn: showing " + ($names|join(", "))
            + (if $left > 0 then " (\($names|length) of \($left + ($names|length)))." else "" end)
          end
          + (if $failed > 0 then " \($failed) could not be shown." else "" end)

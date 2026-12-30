@@ -60,7 +60,7 @@ done
 expect fail "over 145 lines" "limit 145"
 
 # A README that does not link the docs site fails.
-sed 's|https://all-caps-dev.github.io/cheapshot/|https://example.com/cheapshot/|g' "$src" > "$work/README.md"
+sed 's|https://docs.cheapturn.app/|https://example.com/cheapturn/|g' "$src" > "$work/README.md"
 expect fail "missing docs-site link" "does not link the docs site"
 
 # Each required section is its own arm: dropping any one fails and names that section.
@@ -74,7 +74,7 @@ awk '/^## /{ q = /^## Install Quickstart/ } q { held = held $0 "\n"; next } { pr
 expect fail "quickstart below the savings" "setup must come before the savings"
 
 # The brew install line is required.
-grep -v 'brew install all-caps-dev/tap/cheapshot' "$src" > "$work/README.md"
+grep -v 'brew install all-caps-dev/tap/cheapturn' "$src" > "$work/README.md"
 expect fail "missing brew line" "lacks the brew line"
 
 # An image with empty alt text fails. It replaces the first blank line, so the README keeps its

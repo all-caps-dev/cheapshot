@@ -13,8 +13,8 @@ public enum CLI {
         if arguments.first == "setup" { return Setup.run(arguments: Array(arguments.dropFirst()), io: io) }
         var opts: Options
         do { opts = try Options.parse(arguments) }
-        catch let e as UsageError { io.err("cheapshot: \(e.message)\ntry: cheapshot --help\n"); return 2 }
-        catch { io.err("cheapshot: \(error)\n"); return 2 }
+        catch let e as UsageError { io.err("cheapturn: \(e.message)\ntry: cheapturn --help\n"); return 2 }
+        catch { io.err("cheapturn: \(error)\n"); return 2 }
 
         // Help, version and the ledger never redact, so a bad --rules file must not stop them.
         switch opts.command {
@@ -63,17 +63,17 @@ public enum CLI {
 
         let redactor: Redactor?
         do { (redactor, opts.rulesMark) = try makeRedactor(opts, io) }
-        catch { io.err("cheapshot: \(error)\n"); return 2 }
+        catch { io.err("cheapturn: \(error)\n"); return 2 }
 
         // A mistyped tier silently counts at high; say so once, on stderr (PR #241 review).
         // After the rules load, so a rules error stays the first "cheapshot: " line on exit 2:
         // the Read hook and the MCP server build their error message from that line.
         if let v = Tokens.Tier.unrecognised(in: io.environment) {
-            io.err("cheapshot: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting images and video at high\n")
+            io.err("cheapturn: warning: CHEAPSHOT_IMAGE_TIER=\(v) is not high or standard; counting images and video at high\n")
         }
         // Speed and memory only: how many helper processes a read may use (SpeedSetting).
         if let pool = VisionPool.shared {
-            pool.setting = SpeedSetting.load(environment: io.environment, home: io.home) { io.err("cheapshot: warning: \($0)\n") }
+            pool.setting = SpeedSetting.load(environment: io.environment, home: io.home) { io.err("cheapturn: warning: \($0)\n") }
         }
 
         switch opts.command {
@@ -88,7 +88,7 @@ public enum CLI {
         case .cleanshot(let n): return runNewest(opts, dir: cleanshotDir(home: io.home), count: n, redactor: redactor, io: io)
         case .clipboard:
             // Options refuses --raw with --clipboard, so only the switch may leave no redactor here.
-            guard redactor != nil || opts.switchedOff else { io.err("cheapshot: --clipboard always redacts\n"); return 2 }
+            guard redactor != nil || opts.switchedOff else { io.err("cheapturn: --clipboard always redacts\n"); return 2 }
             return runClipboard(opts, redactor: redactor, io: io)
         // A nil redactor means --raw, which redact's parser refuses; an empty one is refused (exit 2) in runRedact.
         case .redact(let r): return runRedact(opts, r, redactor: redactor ?? Redactor(rules: []), io: io)
@@ -103,13 +103,13 @@ public enum CLI {
         catch {
             let message = "cannot read directory: \(error.localizedDescription)"
             if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-            io.err("cheapshot: cannot read directory \(dir): \(error.localizedDescription)\n")
+            io.err("cheapturn: cannot read directory \(dir): \(error.localizedDescription)\n")
             return 1
         }
         guard !paths.isEmpty else {
             let message = "no images or PDFs in \(dir)"
             if opts.json { _ = emit(payload([["file": dir, "error": message]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-            io.err("cheapshot: \(message)\n")
+            io.err("cheapturn: \(message)\n")
             return 1
         }
         return runImages(opts, paths: paths, redactor: redactor, io: io)
@@ -158,7 +158,7 @@ public enum CLI {
     static func ruleSelection(_ opts: Options, _ io: CLIIO) throws -> RuleSelection {
         let rules = Pipeline.rulesSource(explicitPath: opts.rulesPath, environment: io.environment, home: io.home)
         return try Pipeline.ruleSelection(rules: rules, presetOverride: opts.preset, policy: togglePolicy(opts)) {
-            io.err("cheapshot: warning: \($0)\n")
+            io.err("cheapturn: warning: \($0)\n")
         }
     }
 
@@ -168,7 +168,7 @@ public enum CLI {
     static func runListRules(_ opts: Options, json: Bool, io: CLIIO) -> Int32 {
         let selection: RuleSelection
         do { selection = try ruleSelection(opts, io) }
-        catch { io.err("cheapshot: \(error)\n"); return 2 }
+        catch { io.err("cheapturn: \(error)\n"); return 2 }
         let off = Set(selection.disabled)
         // A rule that is on but leans on one that is off (BANK_ACCT without ROUTING) is partial.
         let partial = selection.partialByName
@@ -267,7 +267,7 @@ public enum CLI {
     /// must exit 1: a payload that cannot be emitted is a failed run, not an empty one.
     static func emit(_ object: Any, _ io: CLIIO) -> Bool {
         do { io.out(try Output.json(object)); return true }
-        catch { io.err("cheapshot: \(error)\n"); return false }
+        catch { io.err("cheapturn: \(error)\n"); return false }
     }
 
     /// `rules` is the run's ``RulesMark``: present only when a built-in rule was off or a rules file key was ignored.
@@ -292,7 +292,7 @@ public enum CLI {
 
     static func statsLine(inputs: Int, noun: String, imageTokens: Int, textTokens: Int) -> String {
         let (saved, pct) = savings(imageTokens: imageTokens, textTokens: textTokens)
-        return "cheapshot: \(inputs) \(noun)  \(imageTokens) image tokens -> \(textTokens) text tokens  (saved \(saved), \(pct)%)\n"
+        return "cheapturn: \(inputs) \(noun)  \(imageTokens) image tokens -> \(textTokens) text tokens  (saved \(saved), \(pct)%)\n"
     }
 
     // MARK: - ledger
@@ -310,7 +310,7 @@ public enum CLI {
         if let id = opts.session, !id.isEmpty { entry.session = id }
         // --via: how the run was asked for, on every line this run writes (CS-89). Absent when unset.
         if let via = opts.via { entry.via = via }
-        do { try ledger(io).append(entry) } catch { io.err("cheapshot: ledger not written: \(error)\n") }
+        do { try ledger(io).append(entry) } catch { io.err("cheapturn: ledger not written: \(error)\n") }
     }
 
     static func runLedger(json: Bool, migrate: Bool, days: Int?, byMode: Bool = false, bySession: Bool = false, io: CLIIO) -> Int32 {
@@ -321,27 +321,27 @@ public enum CLI {
                 // "imported 0" on its own could not tell an earlier migrate from an empty or
                 // missing TSV directory, and only the second is worth retrying after a restore.
                 guard !l.isMigrated(from: dir) else {
-                    io.out("cheapshot: ledger already migrated from \(dir.path) (marker \(l.migrationMarker.path))\n")
+                    io.out("cheapturn: ledger already migrated from \(dir.path) (marker \(l.migrationMarker.path))\n")
                     return 0
                 }
                 let r = try l.migrateReport(fromTSVDirectory: dir)
                 let n = r.imported
-                io.out("cheapshot: imported \(n) ledger line(s) into \(l.url.path)\n")
+                io.out("cheapturn: imported \(n) ledger line(s) into \(l.url.path)\n")
                 // CHE-332: a rerun after an import that stopped part way finishes it; say what it
                 // skipped. A match only means equal fields, so the line does not claim where it came from.
                 if r.alreadyPresent > 0 {
-                    io.out("cheapshot: \(r.alreadyPresent) line(s) matched lines already in the ledger and were not added again\n")
+                    io.out("cheapturn: \(r.alreadyPresent) line(s) matched lines already in the ledger and were not added again\n")
                 }
                 if r.dropped > 0 {
-                    io.out("cheapshot: \(r.dropped) TSV line(s) did not parse and were skipped\n")
+                    io.out("cheapturn: \(r.dropped) TSV line(s) did not parse and were skipped\n")
                 }
                 if n == 0 && r.alreadyPresent == 0 {
                     if r.dropped > 0 {
                         // Lines were found, none parsed: restoring files would not help.
-                        io.out("cheapshot: no TSV line in \(dir.path) parsed; nothing marked\n")
+                        io.out("cheapturn: no TSV line in \(dir.path) parsed; nothing marked\n")
                     } else {
                         let why = FileManager.default.fileExists(atPath: dir.path) ? "no TSV lines found in" : "no TSV directory at"
-                        io.out("cheapshot: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
+                        io.out("cheapturn: \(why) \(dir.path); nothing marked, run --migrate again after restoring them\n")
                     }
                 }
                 return 0
@@ -384,7 +384,7 @@ public enum CLI {
                 io.out(l.summaryText(s))
             }
             return 0
-        } catch { io.err("cheapshot: \(error)\n"); return 1 }
+        } catch { io.err("cheapturn: \(error)\n"); return 1 }
     }
 
     // MARK: - allow
@@ -520,7 +520,7 @@ public enum CLI {
         // so a model steered by text it read cannot approve its own raw access this way. Not a hard
         // wall: anything running as the user can still fake a terminal (script(1)) or write the file.
         guard io.isInteractive else {
-            io.err("cheapshot: allow must be run by a person in a terminal (needs a foreground terminal on stdin and stdout)\n")
+            io.err("cheapturn: allow must be run by a person in a terminal (needs a foreground terminal on stdin and stdout)\n")
             return 2
         }
         // The entry carries the hash of a private copy made now, and the hook shows a checked copy of
@@ -546,7 +546,7 @@ public enum CLI {
         } catch {
             var hint = ""
             if case Redact.PDFFailure.notPDF = error { hint = ". Give an image by a name that ends in its type, such as .png" }
-            io.err("cheapshot: allow: \(error); nothing was allowed\(hint)\n"); return 1
+            io.err("cheapturn: allow: \(error); nothing was allowed\(hint)\n"); return 1
         }
         // PR #327 Astra review: the copy goes in <home>/grants/allowed, beside the allow file every
         // $TMPDIR shares (CHE-798), never under $TMPDIR: a Read hook running with another $TMPDIR
@@ -559,18 +559,18 @@ public enum CLI {
         // copies from earlier allows (used, or never used and expired) are swept first. The
         // hook also deletes a copy once it uses its entry or finds it expired; the copy of an entry
         // dropped for a missing seal stays until this sweep in a later allow.
-        if let why = ensurePrivateDir(dir) { io.err("cheapshot: allow: \(why); nothing was allowed\n"); return 1 }
+        if let why = ensurePrivateDir(dir) { io.err("cheapturn: allow: \(why); nothing was allowed\n"); return 1 }
         sweepStale(in: dir, olderThan: TimeInterval(allowSeconds + 60))
         if let why = writePrivateFile(copied, to: dest) {
-            io.err("cheapshot: allow: cannot write \(dest.path): \(why); nothing was allowed\n"); return 1
+            io.err("cheapturn: allow: cannot write \(dest.path): \(why); nothing was allowed\n"); return 1
         }
         let digest = SHA256.hash(data: copied).map { String(format: "%02x", $0) }.joined()
         guard let absolute = writeAllowEntry(path, io, sha256: digest, copy: dest.path) else {
             try? FileManager.default.removeItem(at: dest)
             return 1
         }
-        io.out("cheapshot: allowed \(absolute) for 5 minutes\n")
-        io.out("cheapshot: the agent sees \(shown): \(dest.path)\n")
+        io.out("cheapturn: allowed \(absolute) for 5 minutes\n")
+        io.out("cheapturn: the agent sees \(shown): \(dest.path)\n")
         return 0
     }
 
@@ -656,7 +656,7 @@ public enum CLI {
         // folder this runs in, and the hooks resolve it against theirs and refuse it, so the two
         // could never agree. Refused: no grant is written anywhere.
         if let h = io.environment["CHEAPSHOT_HOME"], !h.isEmpty, !h.hasPrefix("/") {
-            io.err("cheapshot: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
+            io.err("cheapturn: CHEAPSHOT_HOME (\(h)) is not an absolute path, so there is no grants folder; nothing was allowed. Set it to an absolute path, or unset it.\n")
             return nil
         }
         // CHE-798: the grants folder must be a plain 0700 directory this user owns (created so
@@ -674,7 +674,7 @@ public enum CLI {
             case .cannotCreate(let e), .cannotCheck(let e): hint = sandboxHint(e)
             default: break
             }
-            io.err("cheapshot: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
+            io.err("cheapturn: the grants folder \(folder.path) \(problem.message)\(fix); nothing was allowed\(hint)\n")
             return nil
         }
         return folder
@@ -701,7 +701,7 @@ public enum CLI {
         // selector (CHE-348), with the set redact uses for names, so a path redact or mask accepts is allowed too (CHE-349).
         let hasControl = { (s: String) in OutputNaming.containsRefusedCharacter(s) }
         guard !hasControl(absolute), !hasControl(copy ?? "") else {
-            io.err("cheapshot: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n"); return nil
+            io.err("cheapturn: refusing to allow a path with a control character, bidi override, tag character or variation selector in it\n"); return nil
         }
         let expiry = Int(Date().timeIntervalSince1970) + allowSeconds
         // "<expiry>\t<path>[\t<sha256>[\t<copy>]]"
@@ -715,10 +715,10 @@ public enum CLI {
         switch acquireAllowLock(lock, wait: lockWait) {
         case .acquired: break
         case .busy:
-            io.err("cheapshot: the allow file \(url.path) is busy (another cheapshot is reading it); nothing was allowed. Run the command again.\n")
+            io.err("cheapturn: the allow file \(url.path) is busy (another cheapturn is reading it); nothing was allowed. Run the command again.\n")
             return nil
         case .failed(let code):
-            io.err("cheapshot: cannot lock \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
+            io.err("cheapturn: cannot lock \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
             return nil
         }
         defer { dropLockDir(lock) }
@@ -734,7 +734,7 @@ public enum CLI {
         let tfd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard tfd >= 0 else {
             let code = errno
-            io.err("cheapshot: cannot create a temp file next to \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
+            io.err("cheapturn: cannot create a temp file next to \(url.path): \(String(cString: strerror(code))); nothing was allowed\(sandboxHint(code))\n")
             return nil
         }
         let temp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
@@ -744,18 +744,18 @@ public enum CLI {
         let closed = close(tfd)
         guard written == contents.count, closed == 0 else {
             unlink(temp)
-            io.err("cheapshot: short write to \(url.path)\n")
+            io.err("cheapturn: short write to \(url.path)\n")
             return nil
         }
         guard sealed == 0 else {
             unlink(temp)
-            io.err("cheapshot: cannot seal \(url.path): \(String(cString: strerror(sealed))); nothing was allowed\n")
+            io.err("cheapturn: cannot seal \(url.path): \(String(cString: strerror(sealed))); nothing was allowed\n")
             return nil
         }
         guard rename(temp, url.path) == 0 else {
             let why = String(cString: strerror(errno))
             unlink(temp)
-            io.err("cheapshot: cannot replace \(url.path): \(why); nothing was allowed\n")
+            io.err("cheapturn: cannot replace \(url.path): \(why); nothing was allowed\n")
             return nil
         }
         return absolute
@@ -775,19 +775,19 @@ public enum CLI {
         guard fd >= 0 else {
             let code = errno
             if code == ENOENT { return Data() }
-            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(code)))\(sandboxHint(code))\n")
+            io.err("cheapturn: cannot open \(url.path): \(String(cString: strerror(code)))\(sandboxHint(code))\n")
             return nil
         }
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0 else {
-            io.err("cheapshot: cannot open \(url.path): \(String(cString: strerror(errno)))\n")
+            io.err("cheapturn: cannot open \(url.path): \(String(cString: strerror(errno)))\n")
             return nil
         }
         guard (st.st_mode & S_IFMT) == S_IFREG else {
             // A directory gets the message `open` gave before this read (EISDIR), which tests pin.
             let why = (st.st_mode & S_IFMT) == S_IFDIR ? String(cString: strerror(EISDIR)) : "not a regular file"
-            io.err("cheapshot: cannot open \(url.path): \(why)\n")
+            io.err("cheapturn: cannot open \(url.path): \(why)\n")
             return nil
         }
         var data = Data()
@@ -797,7 +797,7 @@ public enum CLI {
             if n > 0 { data.append(buffer, count: n); continue }
             if n == 0 { break }
             if errno == EINTR { continue }
-            io.err("cheapshot: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
+            io.err("cheapturn: cannot read \(url.path): \(String(cString: strerror(errno))); nothing was allowed\n")
             return nil
         }
         let complete = data.lastIndex(of: UInt8(ascii: "\n")).map { Data(data[...$0]) } ?? Data()
@@ -809,9 +809,9 @@ public enum CLI {
             }.count
             if live > 0 {
                 let why = Seal.hasSidecar(url.path)
-                    ? "the disk holding \(url.deletingLastPathComponent().path) keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapshot folder on a Mac-formatted disk"
-                    : "the allow file does not match its seal. A plugin older than this cheapshot leaves it that way: update the plugin"
-                io.err("cheapshot: \(live) earlier approval\(live == 1 ? " was" : "s were") dropped, because \(why), then run the command again for any other file you had approved.\n")
+                    ? "the disk holding \(url.deletingLastPathComponent().path) keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapturn folder on a Mac-formatted disk"
+                    : "the allow file does not match its seal. A plugin older than this cheapturn leaves it that way: update the plugin"
+                io.err("cheapturn: \(live) earlier approval\(live == 1 ? " was" : "s were") dropped, because \(why), then run the command again for any other file you had approved.\n")
             }
             return Data()
         }
@@ -939,7 +939,7 @@ public enum CLI {
     static func runMask(_ opts: Options, path: String, out: String?, redactor: Redactor, io: CLIIO) -> Int32 {
         func fail(_ message: String) -> Int32 {
             if opts.json { _ = emit(["version": cheapshotVersion, "file": path, "error": message], io) }
-            io.err("cheapshot: \(message)\n")
+            io.err("cheapturn: \(message)\n")
             return 1
         }
         let result: MaskResult
@@ -982,7 +982,7 @@ public enum CLI {
             io.out("masked: \(allowed)\n")
             io.out("boxes: \(result.boxes.count) (\(redacted) redacted, \(low) low-confidence)\n")
             io.out("redactions: \(counts.isEmpty ? "none" : counts)\n")
-            io.out("cheapshot: allowed the masked copy for 5 minutes; Read the path above. Text Vision did not see is not masked.\n")
+            io.out("cheapturn: allowed the masked copy for 5 minutes; Read the path above. Text Vision did not see is not masked.\n")
         }
         return 0
     }
@@ -1002,7 +1002,7 @@ public enum CLI {
             try PixelsTicketStore(environment: io.environment, home: io.home)
                 .write(original: original, copy: copy, rulesIgnoredKeys: rulesIgnoredKeys)
         } catch {
-            io.err("cheapshot: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
+            io.err("cheapturn: mask: no #pixels ticket was written (\(PromptPixels.describe(error))); the masked copy is still allowed\n")
         }
     }
 
@@ -1013,7 +1013,7 @@ public enum CLI {
         // anything is read, as for a file read (runImages). Without --cost-of, --text ignores
         // --pages, as it always has.
         if opts.pages != nil, let c = opts.costOf, Pipeline.kind(ofPath: c) != .pdf {
-            io.err("cheapshot: --pages applies to PDF input only, not \(c)\ntry: cheapshot --help\n")
+            io.err("cheapturn: --pages applies to PDF input only, not \(c)\ntry: cheapturn --help\n")
             return 2
         }
         let raw: String
@@ -1023,8 +1023,8 @@ public enum CLI {
             let data = try? readData()
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-                io.err(data == nil ? "cheapshot: cannot read stdin\n"
-                                   : "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                io.err(data == nil ? "cheapturn: cannot read stdin\n"
+                                   : "cheapturn: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
@@ -1033,7 +1033,7 @@ public enum CLI {
             let s = io.readStdin()
             guard !s.unicodeScalars.contains("\u{0}") else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-                io.err("cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                io.err("cheapturn: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
@@ -1043,8 +1043,8 @@ public enum CLI {
             let data = FileManager.default.contents(atPath: path)
             guard let s = data.flatMap(Pipeline.decodeText) else {
                 if opts.json { _ = emit(payload([["file": path, "error": "cannot read"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-                io.err(data == nil ? "cheapshot: cannot read \(path)\n"
-                                   : "cheapshot: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+                io.err(data == nil ? "cheapturn: cannot read \(path)\n"
+                                   : "cheapturn: cannot read \(path): expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
                 return 1
             }
             raw = s
@@ -1084,7 +1084,7 @@ public enum CLI {
             io.out(text + "\n")
         }
         if let c = opts.costOf, let costError {
-            io.err("cheapshot: warning: --cost-of \(c): \(costError); no ledger line written\n")
+            io.err("cheapturn: warning: --cost-of \(c): \(costError); no ledger line written\n")
         }
         if let cost, costError == nil {
             // The same numbers the --stats line below prints. text_tokens is Tokens.text of the
@@ -1093,7 +1093,7 @@ public enum CLI {
                                redactions: report.total), opts, io)
         }
         if opts.stats {
-            io.err("cheapshot: \(report.total) redaction(s), \(tt) text tokens\n")
+            io.err("cheapturn: \(report.total) redaction(s), \(tt) text tokens\n")
             // The savings line a file read prints, so a caller parses one format for every run.
             if let cost, costError == nil {
                 io.err(statsLine(inputs: 1, noun: cost.mode == "pdf" ? "pdf(s)" : "image(s)",
@@ -1108,7 +1108,7 @@ public enum CLI {
     static func runImages(_ opts: Options, paths: [String], redactor: Redactor?, io: CLIIO) -> Int32 {
         // Only the PDF branch reads --pages; on any other input it was accepted and ignored.
         if opts.pages != nil, let f = paths.first(where: { Pipeline.kind(ofPath: $0) != .pdf }) {
-            io.err("cheapshot: --pages applies to PDF input only, not \(f)\ntry: cheapshot --help\n")
+            io.err("cheapturn: --pages applies to PDF input only, not \(f)\ntry: cheapturn --help\n")
             return 2
         }
         var results: [[String: Any]] = []
@@ -1121,7 +1121,7 @@ public enum CLI {
             guard FileManager.default.fileExists(atPath: f) else {
                 failed += 1
                 results.append(["file": f, "error": "no such file"])
-                io.err("cheapshot: no such file \(f)\n")
+                io.err("cheapturn: no such file \(f)\n")
                 continue
             }
             // One dispatcher decides which reader runs (CS-13), so the CLI and the apps cannot
@@ -1138,13 +1138,13 @@ public enum CLI {
                 // as an image the decoder could not open.
                 failed += 1
                 results.append(["file": f, "error": "\(Pipeline.ReadError.unreadableImage)"])
-                io.err("cheapshot: cannot read \(f)\n")
+                io.err("cheapturn: cannot read \(f)\n")
                 continue
             } catch {
                 failed += 1
                 results.append(["file": f, "error": "\(error)"])
                 // A PDF's error has always been printed alone, an image's after the file name.
-                if kind == .pdf { io.err("cheapshot: \(error)\n") } else { io.err("cheapshot: \(f): \(error)\n") }
+                if kind == .pdf { io.err("cheapturn: \(error)\n") } else { io.err("cheapturn: \(f): \(error)\n") }
                 continue
             }
             switch read {
@@ -1160,7 +1160,7 @@ public enum CLI {
                 }
             case .image(let read):
                 if read.retried && read.status == .empty {
-                    io.err("cheapshot: \(f): no text found after a retry (a likely OCR failure)\n")
+                    io.err("cheapturn: \(f): no text found after a retry (a likely OCR failure)\n")
                 }
                 images.add(imageTokens: read.imageTokens, textTokens: read.textTokens, redactions: read.report.total)
                 results.append(imageEntry(read, file: f))
@@ -1274,7 +1274,7 @@ public enum CLI {
                 let it = r["image_tokens"] as? Int ?? 0, tt = r["text_tokens"] as? Int ?? 0
                 failureEmitted = emit(payload([r], imageTokens: it, textTokens: tt, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io)
             }
-            io.err("cheapshot: \(message)\n")
+            io.err("cheapturn: \(message)\n")
             return code
         }
         guard let clip = io.clipboard else { return fail("--clipboard is not supported on this platform") }
@@ -1374,7 +1374,7 @@ public enum CLI {
                     : ("no text found in the clipboard image", 1)
             }
         } else {
-            return fail("no image on the clipboard (clipboard text is never read; use: pbpaste | cheapshot --text -)")
+            return fail("no image on the clipboard (clipboard text is never read; use: pbpaste | cheapturn --text -)")
         }
 
         // A read happened, so it is recorded the way a file read records it, blank or not. The
@@ -1465,7 +1465,7 @@ public enum CLI {
             let isImage = entryOut["clipboard_out"] as? String == "image"
             let what = opts.switchedOff ? (isImage ? "the image, nothing hidden" : "the text, not redacted")
                                         : (isImage ? "the masked image" : "the redacted text")
-            io.err("cheapshot: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
+            io.err("cheapturn: the clipboard now holds \(what) only (clipboard history and Universal Clipboard may still hold the original)\n")
             // Printing a built string cannot fail, so the exit is 0 from here on, and the ledger
             // line goes down only once the output is out (CHE-733).
             io.out(json ?? (text + "\n"))
@@ -1496,7 +1496,7 @@ public enum CLI {
                          transcriber: (Options, Redactor?) -> VideoTranscriber = ffmpegTranscriber) async -> Int32 {
         guard FileManager.default.fileExists(atPath: path) else {
             if opts.json { _ = emit(payload([["file": path, "error": "no such video"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-            io.err("cheapshot: no such video \(path)\n")
+            io.err("cheapturn: no such video \(path)\n")
             return 1
         }
         let transcriber = transcriber(opts, redactor)
@@ -1504,12 +1504,12 @@ public enum CLI {
         do { t = try await transcriber.transcribe(URL(fileURLWithPath: path), maxFrames: opts.maxFrames) }
         catch {
             if opts.json { _ = emit(payload([["file": path, "error": "\(error)"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-            io.err("cheapshot: \(error)\n")
+            io.err("cheapturn: \(error)\n")
             return 1
         }
         guard t.frameCount > 0 else {
             if opts.json { _ = emit(payload([["file": path, "error": "no frames extracted"]], imageTokens: 0, textTokens: 0, rules: opts.rulesMark, redacted: opts.redact, switchedOff: opts.switchedOff), io) }
-            io.err("cheapshot: no frames extracted\n")
+            io.err("cheapturn: no frames extracted\n")
             return 1
         }
 
@@ -1532,7 +1532,7 @@ public enum CLI {
             // A failed frame was never read, so it is in neither count above; name it or the
             // line under-reports what was skipped.
             let failed = t.failedFrames > 0 ? ", \(t.failedFrames) failed" : ""
-            io.err("cheapshot: \(t.frameCount) scene frames\(failed), \(t.segments.count) distinct screens  \(t.imageTokens) image tokens -> \(tt) text tokens  (saved \(saved), \(pct)%)\n")
+            io.err("cheapturn: \(t.frameCount) scene frames\(failed), \(t.segments.count) distinct screens  \(t.imageTokens) image tokens -> \(tt) text tokens  (saved \(saved), \(pct)%)\n")
         }
         return 0
     }
