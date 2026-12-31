@@ -21,6 +21,7 @@
 - [UIKit](https://developer.apple.com/documentation/uikit) in the iOS build of the core library (the iOS core CI job), where it stands in for AppKit's fonts in the PDF text lane.
 - [zlib](https://zlib.net/) by Jean-loup Gailly and Mark Adler for the PNG pixel stream in redaction: strict inflate, re-deflate and CRC-32. The system copy, not linked in `Package.swift`.
 - [FFmpeg](https://ffmpeg.org/) for scene detection in `--video` (`select`, `mpdecimate`, `metadata`, `-fps_mode vfr`).
+- [jq](https://jqlang.org/) and [Perl](https://www.perl.org/) in the plugin hooks. Homebrew installs jq with cheapshot; Perl comes with macOS.
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
 - [Docling](https://github.com/docling-project/docling), with its [RapidOCR](https://github.com/RapidAI/RapidOCR) engine on [ONNX Runtime](https://onnxruntime.ai/), for the companion script `scripts/docling-save`. Not linked into the cheapshot binary.
@@ -32,7 +33,8 @@
 - [ryanilano/subfolio-astro-docs](https://github.com/ryanilano/subfolio-astro-docs) for the config and Pages workflow.
 - [withastro/action](https://github.com/withastro/action) builds and uploads the site.
 - [actions/deploy-pages](https://github.com/actions/deploy-pages) publishes it to GitHub Pages.
-- [actions/checkout](https://github.com/actions/checkout) in every workflow.
+- [actions/checkout](https://github.com/actions/checkout) in every workflow, with [actions/setup-node](https://github.com/actions/setup-node), [actions/setup-dotnet](https://github.com/actions/setup-dotnet) and [compnerd/gha-setup-swift](https://github.com/compnerd/gha-setup-swift) for the test jobs.
+- [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action) for the pull request reviews.
 
 ## MCP server
 
@@ -70,5 +72,3 @@
 - [anthropics/claude-code#27869](https://github.com/anthropics/claude-code/issues/27869) and [#16592](https://github.com/anthropics/claude-code/issues/16592).
 - [openai/codex#33235](https://github.com/openai/codex/issues/33235).
 - [Freshmii, screenshot redactor](https://freshmii.com/tools/screenshot-redactor/).
-
-The full source lists are in the [research notes](https://all-caps-dev.github.io/cheapshot/research/structured-output/) on the docs site.

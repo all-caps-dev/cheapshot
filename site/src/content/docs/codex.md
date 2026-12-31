@@ -3,6 +3,9 @@ title: Codex & ChatGPT
 description: The config for Codex CLI and the ChatGPT desktop app, the image setting that keeps pixels out, and the limits it does not cover.
 ---
 
+For Claude Code or the Claude desktop app, use the [install
+page](/install/). This page is for Codex CLI and the ChatGPT desktop app.
+
 `cheapshot-mcp` is a stdio MCP server. Codex CLI and the ChatGPT desktop app can
 run it, and a model in either one can hand an image path to `cheapshot_ocr`
 instead of reading the pixels itself. The config below adds the server and turns
@@ -75,7 +78,9 @@ view_image = false
 - Codex can skip a plugin hook it does not trust. An update can require fresh
   trust. The setting above still holds when that happens.
 
-The binary has to be installed for the server to work:
+You need Node 22 or later, which provides `npx`. Check with `node --version`, or
+get it from [nodejs.org](https://nodejs.org/en/download). The
+binary has to be installed too:
 
 ```bash
 brew install all-caps-dev/tap/cheapshot
@@ -104,9 +109,10 @@ tool_timeout_sec = 300
 view_image = false
 ```
 
-On an Intel Mac use `/usr/local/bin` in all three places. `CHEAPSHOT_BIN` is the
-server's own variable for the binary's location; the [MCP
-page](/mcp/#environment) has the rest.
+In Terminal, run `command -v npx`. Set `command` to the full path it prints,
+including `/npx`. Put the folder containing `npx` first in `PATH`. With the macOS
+installer (.pkg), the command is `/usr/local/bin/npx`. For `CHEAPSHOT_BIN`, use the
+full path printed by `command -v cheapshot`. See [MCP settings](/mcp/#environment).
 
 ## Tell Codex to use it
 
@@ -192,7 +198,7 @@ The MCP configuration and plugin hook were tried in Codex CLI 0.175.0 on
 
 ## Masked images
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -201,7 +207,7 @@ The MCP configuration and plugin hook were tried in Codex CLI 0.175.0 on
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.
+> - `#pixels raw` does not send the original on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.

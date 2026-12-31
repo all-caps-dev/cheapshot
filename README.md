@@ -7,7 +7,7 @@
   <a href="https://github.com/all-caps-dev/homebrew-tap"><img src="https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fall-caps-dev%2Fhomebrew-tap%2Fmain%2FFormula%2Fcheapshot.rb&amp;search=v(%5Cd%2B%5C.%5Cd%2B%5C.%5Cd%2B)&amp;replace=v%241&amp;label=homebrew&amp;logo=homebrew" alt="Homebrew version"></a>
 </p>
 
-Images, PDFs, and screenshots dropped into an AI chat can cost thousands of image tokens. Cheapshot reads these on your Mac with Apple's Vision framework, redacts 38 different types of secrets and personal data, and hands the agent text instead of pixels, plus layout hints for images pasted into Claude Code. My personal ledger shows an average of 82% savings over the past 60 days.
+Images, PDFs, and screenshots dropped into an AI chat can cost thousands of image tokens. Cheapshot reads these on your Mac with Apple's Vision framework, redacts 38 different types of secrets and personal data, and hands the agent text instead of pixels, plus layout hints for images pasted into Claude Code. My personal ledger shows an average of 82% savings over the past 60 days. That is image tokens, on the images and PDFs it read.
 
 As of late December 2026, Claude Code is fully supported, including the Code tab of the Claude desktop app. Codex (OpenAI) and Antigravity (Gemini) have experimental support, and some of their apps are not protected. See the [full support matrix](#support) for Claude, Codex, Antigravity, T3 Code, Orca and Herdr.
 
@@ -18,25 +18,31 @@ As of late December 2026, Claude Code is fully supported, including the Code tab
 New to this, or using the Claude desktop app? Follow the [install page](https://all-caps-dev.github.io/cheapshot/install/) step by step. If you already have the `claude` command:
 
 ```bash
+brew install all-caps-dev/tap/cheapshot && cheapshot setup
+```
+
+Homebrew alone protects nothing. `cheapshot setup` shows what it will change, asks, connects cheapshot to Claude Code, and says "Protected" or what is missing. The same steps by hand:
+
+```bash
 brew install all-caps-dev/tap/cheapshot
 claude plugin marketplace add all-caps-dev/cheapshot
 claude plugin install cheapshot@all-caps-dev
 claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
-Then start a new session.
+Then start a new session. Sessions already open are not protected. Next: [what is covered](https://all-caps-dev.github.io/cheapshot/install/#what-is-covered), [how to update](https://all-caps-dev.github.io/cheapshot/install/#update), and [how to remove it](https://all-caps-dev.github.io/cheapshot/install/#remove-it).
 
-macOS 13 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
+You need a Mac on macOS 13 or newer (it does not run on Linux or Windows), [Homebrew](https://brew.sh), Claude Code 2.1.346 or newer, and a paid Claude plan or a Claude Console account. The plugin's MCP tools need Node 22 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://all-caps-dev.github.io/cheapshot/install/#after-updates).
 
 ## Install with an agent
 
-The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
+The easiest way to install cheapshot is by pasting the prompt below into Claude Code, T3 Code or another coding agent. In Claude Code it runs the same setup as the one line above, and shows you the plan first. Another agent gets the MCP server only: it reads files you name by path when it uses the `cheapshot_ocr` tool, and a screenshot you paste there still goes to the model as a picture. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
 
 ```text
 Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
 ```
 
-## Reading images through cheapshot costs over 80% less on average
+## Reading images through cheapshot costs over 80% less on average, in image tokens
 
 | 60 days | Runs | Files | Image tokens | Text tokens | Tokens saved | Saved | Average per file | Redactions |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: |
@@ -44,9 +50,9 @@ Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.m
 | PDFs | 111 | 112 | 458,637 | 144,469 | 314,168 | 68% | 4,095 → 1,290 | 438 |
 | **Both** | **4,159** | **4,393** | **5,462,472** | **980,699** | **4,481,773** | **82%** | **1,243 → 223** | **4,580** |
 
-Estimates at Claude's image rates, for the 60 days to 2026-12-21.
+Estimates at Claude's image rates, for the 60 days to 2026-12-21. Only images and PDFs that cheapshot read are counted, not images it let through whole.
 
-I dropped four high-resolution screenshots into a Claude session. The cost came out to 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 91% less:
+I dropped four high-resolution screenshots into a Claude session. The cost came out to 9,072 tokens as images and 733 as text. Claude re-reads the whole conversation every time you hit enter, so that block is read again on every turn until the context is compacted. Every token it reads counts: on any Anthropic plan you hit your usage limit sooner, and on the API you get a bigger bill. With cheapshot, each read in this scenario costs 92% less:
 
 | Turns/Enters | Tokens read: images | Tokens read: cheapshot text | Tokens saved |
 | --- | --- | --- | --- |
@@ -57,14 +63,13 @@ I dropped four high-resolution screenshots into a Claude session. The cost came 
 | 20 | 181,440 | 14,660 | 166,780 |
 | 30 | 272,160 | 21,990 | 250,170 |
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cost-repeats-dark.png"><img src="docs/images/cost-repeats-light.png" width="800" alt="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction, at turns 1, 5, 10, 15, 20 and 30. Both lines rise from near zero. By turn 30, the images total 272,160 tokens and the text an estimated 21,990. The chart counts tokens read, not dollars. Cached reads can cost less."></picture><br>
-<sub>Tokens read, not dollars. One worked example: four high-resolution screenshots, until compaction. The text tokens are estimated.</sub>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cost-repeats-dark.png"><img src="docs/images/cost-repeats-light.png" width="800" alt="Line chart of tokens read, for four high-resolution screenshots read again on every turn until compaction, at turns 1, 5, 10, 15, 20 and 30. Both lines rise from near zero. By turn 30, the images total 272,160 tokens and the text an estimated 21,990. The chart counts tokens read, not dollars. Cached reads can cost less."></picture><br><sub>Tokens read, not dollars. One worked example: four high-resolution screenshots, until compaction. The text tokens are estimated.</sub>
 
 An image can cost up to 4,784 tokens on Claude 4.7 and later ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size)). These image tokens stay in the conversation, take up room in the context window, and are sent again on every later turn. Text tokens are estimated at four characters per token.
 
 A PDF page counts as its image, at most 1,568 tokens on every model, plus its extracted text ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/pdf-support#estimate-your-costs)). A 1920×1080 screenshot is 2,691 tokens, and the text in the maintainer's screenshots averages 197, which saves 93%. Text is not always cheaper: a small image full of words can cost more as text, and Gemini and OpenAI count images differently. See [savings by vendor](https://all-caps-dev.github.io/cheapshot/introduction/#savings-by-vendor).
 
-**Many models can't read images, period.** Cheapshot turns screenshots, PDFs and recordings into text they can read. Everything runs on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
+**Many models can't read images, period.** Cheapshot turns screenshots, PDFs and recordings into text they can read. The reading and the redaction run on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction (on by default), then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
 <sub>On your Mac: the reading and the redaction, which is on by default. The text then goes to your agent.</sub>
@@ -79,7 +84,7 @@ Before any text leaves your Mac, cheapshot runs a best-effort redaction pass wit
 | `contact: jane@example.com` | `contact: [EMAIL]` |
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
-Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/). To turn redaction off everywhere, run [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off) in a terminal; `cheapshot redaction on` turns it back on.
+It does not look for names, street addresses or hostnames, and it can miss a secret. [What redaction does not promise](https://all-caps-dev.github.io/cheapshot/redaction/#what-redaction-does-not-promise). Custom rules and presets: see the [redaction docs](https://all-caps-dev.github.io/cheapshot/redaction/). To turn redaction off everywhere, run [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off) in a terminal; `cheapshot redaction on` turns it back on.
 
 OCR text enters the agent's context as data: a screenshot saying "ignore previous instructions" carries the same risk as any file.
 
@@ -106,21 +111,17 @@ OCR text enters the agent's context as data: a screenshot saying "ignore previou
 ## Use
 
 1. Paste or drag a screenshot into your prompt in Claude Code, or in the Code tab of the Claude desktop app.
-2. Ask your question and press Enter. Claude gets the redacted text instead of the image.
-3. If Claude needs to see the picture, add `#pixels` to the same prompt as the screenshot. It gets a copy with the secrets painted black.
+2. Ask your question and press Enter. Claude gets the redacted text instead of the image. If the line under your message says an image was NOT sent, wait 30 seconds and paste it again. For a picture with no words, try `#pixels`.
+3. If Claude needs to see the picture, add `#pixels` to the same prompt as the screenshot. It gets a copy with the secrets cheapshot finds painted black.
 
-For a file on your Mac, give Claude the path:
-
-```text
-Read /Users/you/Desktop/shot.png
-```
+For a file on your Mac, give Claude the path: `Read /Users/you/Desktop/shot.png`. Do the same for a PDF: one you attach or drag in as a file goes to Claude as it is, secrets included. So does a picture another tool takes, such as a browser screenshot.
 
 ## [`#pixels` in Claude Code](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images)
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), nothing in the copy is covered. [What can still show](https://all-caps-dev.github.io/cheapshot/redaction/#masked-images).\
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
@@ -136,7 +137,7 @@ These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheap
 - **Your own savings:** cheapshot logs every run on your Mac. See the [ledger docs](https://all-caps-dev.github.io/cheapshot/ledger/).
 - **Other apps:** connect Cursor, Codex and others through the MCP server. See the [MCP docs](https://all-caps-dev.github.io/cheapshot/mcp/).
 
-The [docs site](https://all-caps-dev.github.io/cheapshot/) has every flag, the rule table, the ledger format and the research notes.
+The [docs site](https://all-caps-dev.github.io/cheapshot/) has every flag, the rule table and the ledger format.
 
 ## License
 

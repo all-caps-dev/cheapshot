@@ -106,3 +106,83 @@
 .sl-markdown-content .nowrap-cells td {
   white-space: nowrap;
 }
+
+/* Accessibility fixes for the theme. */
+
+/* The closed phone menu is only see-through, so Tab still walked through its links on every
+   page. Hidden, it takes no focus until it opens. */
+#drawer:not(:popover-open) {
+  visibility: hidden;
+}
+
+/* The theme drops the focus outline on the header's icon buttons and the tabs. */
+[data-slot='layout'] > header :is(a, button):focus-visible,
+.sl-markdown-content starlight-tabs .tab > [role='tab']:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+/* The phone menu's handle was 8px tall, with no outline on focus. */
+#drawer .drag-icon {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding-block: 0.375rem;
+}
+#drawer .drag-icon:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: -2px;
+}
+
+/* Light mode greys under the 4.5:1 that WCAG AA asks for: a tab that is not selected (3.99),
+   the search shortcut (3.49) and the text of the home page cards (4.34). */
+.sl-markdown-content starlight-tabs .tab [role='tab'][aria-selected='false'] {
+  color: color-mix(in oklab, var(--foreground) 75%, transparent);
+}
+button[data-open-modal] > kbd,
+button[data-open-modal] > kbd kbd {
+  color: var(--foreground);
+}
+.sl-markdown-content .card .body {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 75%, transparent);
+  color: var(--muted-foreground);
+}
+
+/* Phones and tablets. */
+
+/* The home page cards and its warning touched both edges of the screen. */
+@media (max-width: 66rem) {
+  .three-up,
+  [data-has-hero] .starlight-aside {
+    margin-inline: 1rem;
+  }
+}
+
+/* At tablet width the theme hides the site name and leaves an empty link. */
+.site-title .title-text {
+  display: inline-block;
+}
+
+/* Two long page names under the text made the page wider than a 320px screen. */
+.pagination-links {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.pagination-links > a[rel] {
+  height: auto;
+  min-height: 2rem;
+  white-space: normal;
+}
+
+/* A table wrapped in .fit-phone keeps its last column in view on a phone. */
+@media (max-width: 30rem) {
+  .sl-markdown-content .fit-phone table {
+    font-size: 0.8125rem;
+  }
+  .sl-markdown-content .fit-phone :is(th, td) {
+    padding-inline: 0 0.375rem;
+  }
+  /* The theme keeps wrapped code at least 20 characters wide, too wide for lists at 320px. */
+  .sl-markdown-content .expressive-code pre.wrap .ec-line .code {
+    min-width: 0;
+  }
+}

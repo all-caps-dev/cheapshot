@@ -1,8 +1,10 @@
 # cheapshot-paste
 
-A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key in the screenshot never leaves the machine.
+A Claude Code plugin for pasted images. When you paste a screenshot into a prompt, the model gets cheapshot's text instead of the image's pixels. cheapshot reads the image on your Mac with Apple's Vision OCR and redacts secrets before the text reaches the model, so a screenshot of a terminal, a settings pane or an error dialog costs text tokens, not image tokens, and a key its rules catch is replaced with a label before that text leaves your Mac.
 
 > **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked. Read "Limits and residual risk" before you rely on it.
+
+It covers images only. A PDF attached to a prompt as a file goes to the model as it is; give Claude the PDF's path instead, which the `cheapshot` plugin reads.
 
 It is a hooks module (a plugin whose `hooks/hooks.json` names a TypeScript module). A plain `UserPromptSubmit` hook cannot remove a pasted image, only add text beside it, so without this plugin a paste reaches the model as pixels, unredacted.
 
@@ -242,7 +244,7 @@ The image size comes from the header of the bytes (PNG, GIF, JPEG, WebP), else f
 
 ## Files it touches
 
-Nothing outside its temp folders under `$TMPDIR` (a `#pixels` paste's folder is kept 330 s for its ticket, then removed; the masked copies themselves are written by cheapshot to its own folder) unless you create them: `~/.config/cheapshot/paste-mode`, `~/.config/cheapshot/notice`, `~/.config/cheapshot/redaction-rules.json` (read when present, as the `cheapshot` plugin does), and the files it writes itself, `~/.config/cheapshot/notice-seen/<session id>` and, at level 04, `~/.config/cheapshot/paste-unlock`. It makes no network requests.
+Nothing outside its temp folders under `$TMPDIR` (a `#pixels` paste's folder is kept 330 s for its ticket, then removed; the masked copies themselves are written by cheapshot to its own folder) unless you create them: `~/.config/cheapshot/paste-mode`, `~/.config/cheapshot/notice`, `~/.config/cheapshot/redaction-rules.json` (your own rules for pasted images only; for files read by path, see [custom rules](https://all-caps-dev.github.io/cheapshot/claude-code/#custom-rules)), and the files it writes itself, `~/.config/cheapshot/notice-seen/<session id>` and, at level 04, `~/.config/cheapshot/paste-unlock`. It makes no network requests.
 
 ## Develop
 

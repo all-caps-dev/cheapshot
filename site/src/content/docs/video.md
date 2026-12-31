@@ -23,10 +23,15 @@ tokens, 96% saved.
 
 ## Watch it run
 
+<details>
+<summary>Play the recording (9 seconds, repeats until you close it)</summary>
+
 ![Terminal recording of cheapshot --video on a 40 second screen capture of a Tailscale policy note. The transcript scrolls with every IP address replaced by an IPV4 token and the owner's email by an EMAIL token, then the stats line reports 5 scene frames, 9,220 image tokens to 6,151 text tokens, 33% saved.](/tailnet-demo.gif)
 
+</details>
+
 A 40 second CleanShot capture at 2560x1440 of an editor showing a tailnet
-policy note: a 49 node inventory with addresses, the owner's email, and the
+policy note: a 49 node inventory with IP addresses, the owner's email, and the
 tailnet name. Cheapshot kept 5 scene frames, and `--stats` printed this line:
 
 ```
@@ -38,8 +43,8 @@ With `--json`, `redactions` for the run reads `{"EMAIL": 4, "IPV4": 11}`.
 Two honest notes. A screen full of dense text saves less than the 95% above,
 because the words are the payload; 33% is what a wall of prose gets. And the
 GIF is an excerpt rendered from the real output with the node names and the
-tailnet name swapped by hand, because cheapshot redacts emails and addresses,
-not hostnames. The recording itself is not published: its pixels show
+tailnet name swapped by hand, because cheapshot redacts emails and IP
+addresses, not hostnames. The recording itself is not published: its pixels show
 everything the transcript redacts.
 
 ## The transcript

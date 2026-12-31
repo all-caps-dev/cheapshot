@@ -46,6 +46,9 @@ path (with `--sha256`, the ticket's hash of the copy on a second line). It uses 
 that carries cheapshot's seal; `--sealed` makes a binary too old to check that refuse. Neither ever allows the original. `CHEAPSHOT_NO_PIXELS=1` turns both off.
 `cheapshot warm` is the plugin's too: it loads Vision's models ahead of a read.
 
+`cheapshot setup` connects cheapshot to Claude Code ([install page](/install/)). It exits
+0 when you are protected and 1 when you are not yet, with the reason.
+
 Exit codes: 0 ok, 1 an input failed (its `--json` entry carries `"error"`), 2 usage error,
 3 a `--clipboard` read that stayed blank (see [Clipboard](#clipboard)), a `--clipboard-out` masked
 copy OCR could not prove safe, a copy `cheapshot redact` refused, a failed `cheapshot warm`, or a
@@ -303,7 +306,7 @@ In Claude Code, type `#pixels` after Claude reads an image, or `#pixels shot.png
 to pick one. Claude gets a masked copy, once, within five minutes. The steps are
 on the [Claude Code page](/claude-code/#masked-images).
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -312,7 +315,7 @@ on the [Claude Code page](/claude-code/#masked-images).
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
@@ -324,7 +327,7 @@ See [redaction limits](/redaction/#masked-images), including what a shell outsid
 `cheapshot mask [--out <f.png>] <image>` writes a copy of the image with every
 redacted or low-confidence line painted black and prints its path. The default folder
 is `cheapshot-masked/` in the cheapshot folder (`$CHEAPSHOT_HOME`, else
-`~/Library/Application Support/cheapshot`); before CHE-916 it was
+`~/Library/Application Support/cheapshot`); before 0.7.2 it was
 `$TMPDIR/cheapshot-masked/`. An agent shell whose sandbox may write only
 `$TMPDIR` can no longer run `cheapshot mask` without `--out`: run it in your own
 terminal. Mask always runs every built-in rule, whatever
@@ -384,10 +387,8 @@ about 2,000 lines), it paints every line in it, blank ones included.
 
 On a page whose redaction removed lines, a line that contains a placeholder a
 rule writes (such as `[EMAIL]`) and sits next to a painted line is painted too,
-since it may be part of the same match. Known limit: with identical copies
-of a line around a hit (three or more, or two when a line of the hit reads like
-the rule's placeholder), the copy painted may not be the one
-the hit took; what shows is then exactly what the text output shows.
+since it may be part of the same match. Known limit: when a page repeats a
+line, some of its text may still show. Look at the copy before you share it.
 
 The text output adds its own ``` lines around a fenced (monospace) run, and mask
 reads the page with those lines in, exactly as the text output prints it. So a

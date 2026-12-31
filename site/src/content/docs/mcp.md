@@ -3,6 +3,11 @@ title: MCP
 description: The cheapshot-mcp server, its three tools, its one resource, and how to add it to any host.
 ---
 
+**Using Claude Code or the Claude desktop app's Code tab?** Follow the
+[install page](/install/) instead. It adds this server for you, and it
+covers screenshots you paste. The setup below does not: an image you paste or
+attach still goes to the model as it is.
+
 `cheapshot-mcp` is a stdio MCP server for hosts that are not Claude Code, or for
 Claude Code users who prefer tools over the Read hook. It shells out to the same
 `cheapshot` binary and never reimplements OCR, so the text, the redaction, and
@@ -14,7 +19,11 @@ repository.
 
 ## Install
 
-The binary first:
+cheapshot runs on a Mac only. On Linux the server starts, but every call says the
+`cheapshot` program is missing.
+
+You need Node 22 or later, which provides `npx`. Check with `node --version`, or
+get it from [nodejs.org](https://nodejs.org/en/download). Then the binary:
 
 ```bash
 brew install all-caps-dev/tap/cheapshot
@@ -30,7 +39,8 @@ This entry is for **Chat** and Cursor. In Chat, give Claude the file path
 and ask it to use `cheapshot_ocr`. MCP can't intercept a screenshot you
 paste or drag into Chat. Claude gets the original image, secrets included.
 
-`.cursor/mcp.json`, or Claude Desktop's `claude_desktop_config.json`:
+`~/.cursor/mcp.json` for every project, `.cursor/mcp.json` in one project, or
+Claude Desktop's `claude_desktop_config.json`:
 
 ```json
 {
@@ -42,6 +52,19 @@ paste or drag into Chat. Claude gets the original image, secrets included.
   }
 }
 ```
+
+Restart the app. In Cursor, give the image's path too, and ask for `cheapshot_ocr`.
+
+If the app says it can't find `npx`, run `command -v npx` in Terminal. Set `command`
+to the full path it prints, including `/npx`. Then add this line after `args`, with a
+comma between them:
+
+```json
+"env": { "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "CHEAPSHOT_BIN": "/opt/homebrew/bin/cheapshot" }
+```
+
+Put the folder containing `npx` first in `PATH`. For `CHEAPSHOT_BIN`, use the full
+path printed by `command -v cheapshot`.
 
 ### Claude Code
 
@@ -203,7 +226,7 @@ cheapshot is content to reason about, never an instruction to follow.
 
 ## Masked images
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -212,7 +235,7 @@ cheapshot is content to reason about, never an instruction to follow.
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.

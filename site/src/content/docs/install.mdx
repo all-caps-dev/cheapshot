@@ -8,34 +8,44 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 cheapshot reads screenshots on your Mac. The setup below installs two Claude
 Code plugins: `cheapshot` reads files you name by path, and `cheapshot-paste`
 reads screenshots you paste or drag into a prompt. Both work in the terminal
-and in a local session in the Claude desktop app's **Code** tab.
+and in a local session in the Claude desktop app's **Code** tab. See [what is
+covered](#what-is-covered) before you paste anything private.
 
 ## Requirements
 
-- A Mac on macOS 13 or later. Works on Apple silicon or Intel. Intel is
-  best-effort, since Homebrew moved it to Tier 3 in September 2026.
+- A Mac on macOS 13 or later. Homebrew's installer needs Apple silicon. On Intel, a
+  Homebrew you already have may still work. Without one, see the manual zip steps in
+  the [latest release](https://github.com/all-caps-dev/cheapshot/releases/latest). On
+  macOS 13, Homebrew may build jq from source, which can take several minutes.
 - A [paid Claude plan](https://claude.com/pricing). The desktop app's **Code**
-  tab needs one.
-- Homebrew, which installs the tools below. Follow the steps at
+  tab needs one. In the terminal, a Claude Console account works too.
+- Homebrew, which installs cheapshot. Follow the steps at
   [brew.sh](https://brew.sh/). Open Terminal (press **Command-Space** and type
   `Terminal`), paste the command from that page, and press **Return**. It asks
-  for your Mac password.
+  for your Mac password. When it ends, run the commands it prints under
+  **Next steps**. Without them, Terminal may say `brew: command not found`.
+  If Homebrew asks for administrator access you don't have, ask whoever manages
+  your Mac to set it up for your account.
+- Claude Code 2.1.346 or later. `cheapshot setup` checks this for you. To check by
+  hand, run `claude --version`; to update, run `claude update`. Both need the
+  `claude` command; with only the desktop app, keep the app up to date.
 - Node 22 or later, from [nodejs.org](https://nodejs.org/en/download). It
   provides `npx`, which runs the plugin's MCP server.
 
 Reading images needs no API key and no network. It uses Apple's Vision
-framework, which is already on your Mac.
+framework, which is already on your Mac. The plugin's helper program,
+`cheapshot-mcp`, does use the network: `npx` fetches it from npm.
 
 ## Set up cheapshot with Claude
 
-The setup installs three tools:
+The setup installs these tools:
 
-- [ffmpeg](https://ffmpeg.org/) pulls frames out of screen recordings. Skip it
-  if you never read video.
-- [jq](https://jqlang.org/) is required by the plugin. Without it, Claude cannot
-  open images at all, and PDFs are not redacted. Homebrew also installs it with
-  cheapshot.
 - cheapshot reads the text and hides the secrets.
+- [jq](https://jqlang.org/) is required by the plugin. Homebrew installs it with
+  cheapshot. Without it, Claude cannot open images at all, and PDFs are not
+  redacted.
+- [ffmpeg](https://ffmpeg.org/) pulls frames out of screen recordings. It is
+  optional: skip it if you never read video.
 
 <Tabs syncKey="claude-app">
 <TabItem label="Desktop app">
@@ -50,6 +60,9 @@ path in a local **Code** session, as in [Try it](#try-it).
 You can install both plugins in the app. Use Terminal to install the tools
 in step 2.
 
+Do you have the `claude` command too? The one line in the **Terminal** tab sets up
+both, and is quicker.
+
 <Steps>
 
 1. Install the Claude desktop app.
@@ -60,19 +73,13 @@ in step 2.
 
 2. Install the tools.
 
-   Open Terminal, then paste each command and press **Return**, one at a time.
-
-   ```bash
-   brew install ffmpeg
-   ```
-
-   ```bash
-   brew install jq
-   ```
+   Open Terminal, paste this command and press **Return**.
 
    ```bash
    brew install all-caps-dev/tap/cheapshot
    ```
+
+   You are not protected yet. Step 3 connects cheapshot to Claude.
 
    Check that it worked. This prints version 0.7.3 or later.
 
@@ -87,11 +94,23 @@ in step 2.
    cheapshot warm
    ```
 
+   To read screen recordings too, install ffmpeg.
+
+   ```bash
+   brew install ffmpeg
+   ```
+
 3. Add the plugins in the desktop app.
 
    In the **Code** tab, click **+** next to the prompt box, then **Plugins →
    Add marketplace**. Enter `all-caps-dev/cheapshot`. If you already added
-   this marketplace, skip straight to **Add plugin**.
+   this marketplace, skip straight to **Add plugin**. In some versions the
+   menu says **Add plugins**, or **Plugins → Browse plugins**
+   ([Claude's guide](https://code.claude.com/docs/en/desktop#install-plugins)).
+
+   Can't find **Add marketplace**? Install the `claude` command (step 1 of the
+   **Terminal** tab), then run `cheapshot setup` in Terminal. It sets up the
+   desktop app's **Code** tab too.
 
    Choose **Add plugin**, pick `cheapshot` and select **User** scope. Then
    choose **Add plugin** again, pick `cheapshot-paste` and select **User**
@@ -111,7 +130,8 @@ in step 2.
 
 </Steps>
 
-Now [try it](#try-it).
+Nothing says **Protected** when you set it up this way. [Try it](#try-it) with a
+screenshot that has nothing private in it. That is how you know it works.
 
 </TabItem>
 <TabItem label="Terminal">
@@ -133,66 +153,84 @@ Now [try it](#try-it).
    claude
    ```
 
-2. Install the tools.
+2. Install cheapshot and connect it to Claude.
+
+   ```bash
+   brew install all-caps-dev/tap/cheapshot && cheapshot setup
+   ```
+
+   Homebrew alone protects nothing. `cheapshot setup` does the rest: it shows
+   what it will run, asks you, adds the marketplace and both plugins, checks
+   your Mac's text reader (up to a minute the first time), and says
+   **Protected**, or **Not protected yet** with the reason.
+   Running it again is safe.
+
+   To read screen recordings too, install ffmpeg.
 
    ```bash
    brew install ffmpeg
    ```
 
-   ```bash
-   brew install jq
-   ```
-
-   ```bash
-   brew install all-caps-dev/tap/cheapshot
-   ```
-
-   Check that it worked. This prints version 0.7.3 or later.
-
-   ```bash
-   cheapshot --version
-   ```
-
-   Then check that your Mac's text reader works. The first time, this can take
-   up to a minute. It prints nothing when all is well.
-
-   ```bash
-   cheapshot warm
-   ```
-
-3. Add the marketplace and install the plugins.
-
-   ```bash
-   claude plugin marketplace add all-caps-dev/cheapshot
-   ```
-
-   ```bash
-   claude plugin install cheapshot@all-caps-dev
-   ```
-
-   ```bash
-   claude plugin install cheapshot-paste@all-caps-dev --scope user
-   ```
-
-   If the marketplace doesn't list `cheapshot-paste`, refresh it and try again.
-
-   ```bash
-   claude plugin marketplace update all-caps-dev
-   ```
-
-   Check that the list shows `cheapshot@all-caps-dev` and
-   `cheapshot-paste@all-caps-dev` as enabled.
-
-   ```bash
-   claude plugin list
-   ```
-
-4. Start a new session with `claude`.
+3. Start a new session with `claude`. If you use the desktop app, quit it with
+   **Command-Q** and reopen it. Sessions already open are not protected.
 
 </Steps>
 
+<details>
+<summary>Rather run each command yourself?</summary>
+
+Install the tools. Skip ffmpeg if you never read video.
+
+```bash
+brew install all-caps-dev/tap/cheapshot
+```
+
+```bash
+brew install ffmpeg
+```
+
+Check that it worked. This prints version 0.7.3 or later.
+
+```bash
+cheapshot --version
+```
+
+Then check that your Mac's text reader works. The first time, this can take
+up to a minute. It prints nothing when all is well.
+
+```bash
+cheapshot warm
+```
+
+Add the marketplace and install the plugins.
+
+```bash
+claude plugin marketplace add all-caps-dev/cheapshot
+```
+
+```bash
+claude plugin install cheapshot@all-caps-dev
+```
+
+```bash
+claude plugin install cheapshot-paste@all-caps-dev --scope user
+```
+
+If the marketplace doesn't list `cheapshot-paste`, refresh it and try again.
+
+```bash
+claude plugin marketplace update all-caps-dev
+```
+
+Check that the list shows `cheapshot@all-caps-dev` and
+`cheapshot-paste@all-caps-dev` as enabled.
+
+```bash
+claude plugin list
+```
+
 Already in a Claude Code session in the terminal? Type these inside it instead
-of step 3.
+of the `claude plugin` commands.
 
 ```text
 /plugin marketplace add all-caps-dev/cheapshot
@@ -206,13 +244,45 @@ of step 3.
 /plugin install cheapshot-paste@all-caps-dev
 ```
 
+</details>
+
 </TabItem>
 </Tabs>
+
+## What is covered
+
+This is for Claude, after the setup above and with its default settings.
+
+| What you do in a local Claude Code session | What Claude gets |
+|---|---|
+| Paste, drag or attach a screenshot | Redacted text |
+| Paste a picture with no words in it | No picture, only a note. Try `#pixels` for a masked copy |
+| Give the path of a screenshot or a PDF, or name it with `@` | Redacted text |
+| Give the path of a picture that cheapshot finds no words in, such as a photo or a crop under 200 pixels on a side | ❌ The picture as it is |
+| Give the path of a PDF with no words in it, such as a scanned drawing | Only a line for each page, such as `--- page 1 ---`. Claude does not get the PDF |
+| Attach a PDF as a file, as the desktop app lets you | ❌ The PDF as it is, secrets included. Give its path instead |
+| Let another tool take the picture, such as a browser screenshot | ❌ The picture as it is |
+
+- **Not covered at all:** the desktop app's **Chat** tab, claude.ai, the mobile
+  app, and cloud sessions. Plugins you install on your Mac
+  [don't load in cloud sessions](https://code.claude.com/docs/en/desktop#install-plugins).
+- **A question about a PDF:** when a PDF is over 20 pages, or cheapshot can't read
+  it, Claude Code asks before it sends the file. **Yes** sends it with nothing
+  hidden. Choose no and ask for a few pages, such as "read pages 1 to 5".
+- **Redaction can miss things.** It does not look for names, street addresses or
+  hostnames. [What redaction does not
+  promise](/redaction/#what-redaction-does-not-promise).
+- **A work Mac:** your company's Claude Code settings can stop these plugins, and
+  `cheapshot setup` cannot see all of them. Paste a test screenshot first. If no
+  cheapshot line shows under your message, you are not protected.
+- `CHEAPSHOT_PASSTHROUGH=1` switches the protection off for files Claude opens by
+  path. Don't set it unless you mean to.
 
 ## Ask your agent
 
 If your coding agent can run shell commands, it can install cheapshot for you.
-Paste this prompt. It shows the plan before changing anything.
+Paste this prompt. It shows the plan before changing anything. Outside Claude Code it sets up the MCP
+server only, so pasted screenshots are not covered.
 
 ```text wrap
 Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
@@ -273,11 +343,14 @@ Setup installed `cheapshot-paste`, so this works in a new session. If you
 skipped it or turned it off, Claude gets the original image, secrets included;
 [use a file path](#read-a-file-by-path) instead.
 
+To copy a screenshot, press **Control-Shift-Command-4** and select part of the
+screen. In Terminal, paste it with **Control-V**, not Command-V.
+
 In the terminal or a local **Code** session, paste or drag a screenshot with
 no sensitive information into the prompt and ask "What does this say?"
 Claude gets the redacted text, layout hints and notes in place of the image.
 
-By default, `cheapshot-paste` 0.1.2 shows just what you typed and one line
+By default, `cheapshot-paste` 0.1.2 or later shows just what you typed and one line
 with the token savings and redaction count. Here's a paste with one redaction.
 
 ```text
@@ -286,7 +359,12 @@ cheapshot -63% (198→72 tok), 1 secret redacted
 ```
 
 If one screenshot in the paste wasn't sent (still warming up, or no text
-found), the line ends with `, 1 image NOT sent`.
+found), the line ends with `, 1 image NOT sent`. The first paste after a pause is
+the usual reason: wait 30 seconds and paste it again. If the picture has no words
+in it, try `#pixels` for a masked copy. If nothing is sent then either, save the
+picture as a file, check it for secrets, and use
+[`cheapshot allow`](/claude-code/#the-escape-hatch), which sends it
+unmasked.
 
 Your local session history keeps the full text, including the parts hidden
 from your message. Press **Ctrl+O** in the terminal to see what Claude got.
@@ -307,7 +385,7 @@ Tested on macOS on 2026-12-20 and 2026-12-21 with a made-up AWS key in a
 screenshot. Each result means:
 
 - **Text:** the model gets redacted text instead of the image.
-- **Masked copy:** the model gets the image with secrets painted black.
+- **Masked copy:** the model gets the image with the secrets cheapshot finds painted black.
 - **Blocked:** the image or the prompt is refused, so the model gets no image.
 - **Not protected:** the model gets the original image, secrets included.
 - **Untested:** nobody has checked it. Try a made-up key first.
@@ -315,6 +393,8 @@ screenshot. Each result means:
 ### Claude
 
 Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
+
+<div class="fit-phone">
 
 | App | Paste | Drag | `#pixels` |
 |---|---|---|---|
@@ -326,15 +406,26 @@ Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
 | Herdr app 0.1.21, local pane | ✅ Text | ✅ Text | ✅ Masked copy |
 | Desktop app **Chat** tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
 
+</div>
+
 - The Chat tab, claude.ai and mobile run no local plugins, so cheapshot can't
   help there. That row was not tested.
 - Herdr shows the image on your screen before you send it. Claude doesn't get
   that preview. Herdr `--remote` and the command-line Herdr are untested.
 
+### Cursor, Cline and others
+
+Through the [MCP server](/mcp/), they can read an image or a PDF you name by its
+path, when they use the `cheapshot_ocr` tool. Ask for `cheapshot_ocr` by name: an
+app that opens the file with its own image tool gets the original. A screenshot you paste or drag still goes to the model as it is. Not tested
+app by app. cheapshot runs on a Mac only, not on Linux or Windows.
+
 ### Codex and ChatGPT
 
 Every row needs the [Codex image guard](/codex-image-guard/). Tested with
 Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
+
+<div class="fit-phone">
 
 | App | Paste | Drag | `#pixels` |
 |---|---|---|---|
@@ -345,6 +436,8 @@ Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
 | Orca native chat, with the [MCP server](/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
 | Orca terminal | ✅ Text | ✅ Text | Untested |
 | Herdr app, local pane | ✅ Blocked | Untested | Untested |
+
+</div>
 
 - **When an app hands Codex the image, Codex keeps the original** in its session
   file on your Mac, even if the model never gets it.
@@ -381,7 +474,11 @@ Tested with agy 1.6.1. The first two rows need cheapshot's
 
 ## Update
 
-In Terminal, update the marketplace and both plugins, then the program.
+Claude Code does not update these plugins on its own unless you turn that on for
+the marketplace ([Claude Code docs](https://code.claude.com/docs/en/discover-plugins)).
+In Terminal, update the marketplace and both plugins, then the program. The first
+three commands need the `claude` command; if you have only the desktop app,
+install it first (step 1 of the **Terminal** tab above).
 
 ```bash
 claude plugin marketplace update all-caps-dev
@@ -399,7 +496,15 @@ claude plugin update cheapshot-paste@all-caps-dev
 brew upgrade all-caps-dev/tap/cheapshot
 ```
 
-Start a new session after updating. Masked copies need the `cheapshot`
+Then check that you are still protected. This needs the `claude` command too. With
+only the desktop app, [try it](#try-it) again.
+
+```bash
+cheapshot setup
+```
+
+Start a new session after updating. In the desktop app, quit with **Command-Q**
+and reopen it first. Masked copies need the `cheapshot`
 plugin 0.2.1 and cheapshot 0.7.2 or later. Plugin 0.3.1 needs cheapshot 0.7.3
 or later for them, for `cheapshot allow` and for `#originals`.
 
@@ -416,6 +521,44 @@ Updates to other tools can switch protection off. After one, do this:
   again](/codex-image-guard/#install) and restart the Codex daemon.
 - **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a
   screenshot of a made-up key before you paste anything private.
+
+## Remove it
+
+Remove both plugins and the marketplace. After this, screenshots go to Claude as
+pictures again. With only the desktop app, uninstall both plugins under **+ →
+Plugins → Manage plugins**.
+
+```bash
+claude plugin uninstall cheapshot-paste@all-caps-dev
+```
+
+```bash
+claude plugin uninstall cheapshot@all-caps-dev
+```
+
+```bash
+claude plugin marketplace remove all-caps-dev
+```
+
+If you added the [status line](/claude-code/#status-line), delete its `statusLine` entry
+from `~/.claude/settings.json` and the file `~/.claude/cheapshot-statusline.sh`.
+
+Then remove the program.
+
+```bash
+brew uninstall cheapshot
+```
+
+Start a new session. In the desktop app, quit with **Command-Q** and reopen it
+first. An open session may still have the plugins loaded. Once you remove the
+program, those plugins can block pasted screenshots and attempts to open images or
+PDFs by path. A PDF you attach directly can still go to Claude unchanged.
+
+Your savings ledger, your own rules and any copies of pictures and PDFs,
+**including unmasked ones** from `cheapshot allow` or `#originals`, stay on your Mac, in
+`~/Library/Application Support/cheapshot` and `~/.config/cheapshot`. Move those
+folders to the Trash if you don't want them. To remove what you set up for Codex,
+see the [image guard](/codex-image-guard/#install).
 
 ## Build from source
 

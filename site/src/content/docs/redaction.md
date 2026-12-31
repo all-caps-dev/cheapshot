@@ -39,7 +39,7 @@ fails, and one only fires when an account cue sits nearby.
 | `AZURE_CLIENT_SECRET` | Entra client secrets with `Q~` in the fourth and fifth places | none | `abc8Q~...` |
 | `VAULT_TOKEN` | HashiCorp Vault `hvs.`, `hvb.`, `hvr.` tokens | none | `hvs.CAES...` |
 | `JWT` | three base64url segments starting `eyJ` | none | `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxw...` |
-| `PRIVATE_KEY` | a PEM header, or a PGP private key block header, and each line of key material below it, one token a line, also when each line is quoted (`> `, `# `, `| `) | none | `-----BEGIN RSA PRIVATE KEY-----` |
+| `PRIVATE_KEY` | a PEM header, or a PGP private key block header, and each line of key material below it, one token a line, also when each line is quoted (`> `, `# `, `\| `) | none | `-----BEGIN RSA PRIVATE KEY-----` |
 | `URL_CREDS` | the `user:password` part of a URL; scheme and host stay; also before a host that is not written out (`@${DB_HOST}`, `@%2Fvar%2Frun`, `@/db`) unless the password is itself only a reference (`{user}:{password}@{host}`), and in a URL written with JSON-escaped slashes (`postgres:\/\/...`) | none | `postgres://[URL_CREDS]@db:5432/app` |
 | `BEARER` | `Bearer` followed by 16 or more token characters | none | `Authorization: Bearer abcdef0123456789abcdef` |
 | `BASIC_AUTH` | `Basic` plus base64 that decodes to `user:password` | decodes, needs a colon | `Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l` |
@@ -111,9 +111,8 @@ so do words that only end in `session` (`possession:`, `POSSESSION:`); a camelCa
 (`userSession`) counts, but an all-caps glued `USERSESSION` does not (`USER_SESSION` does). The cost: a key glued to
 a word ending in `sid` (`networkSSID`, `callSid`) is masked, and so is a value
 the secret check accepts under `session` (`session: AsyncSession`,
-`session_start: 2026-12-04T10:00:00Z`). A quoted value that opens with a space
-(`"session": " ..."`) still shows outside a Cookie header, and so do a numeric `sid=8472910382` and
-Google's `SSID=...` cookie, which reads as the Wi-Fi key. Only the value is
+`session_start: 2026-12-04T10:00:00Z`). Some session values may still show outside a Cookie header, so check a
+screenshot of cookies or browser storage before you share it. Only the value is
 replaced, so the key name still reads. A quoted value runs to its closing quote,
 so a comma, semicolon or `&` inside it stays part of the secret. It lets through
 values another rule already replaced, whole references such as `${VAR}`,
@@ -168,8 +167,8 @@ is redacted when a key word comes right before it, which is how a LiteLLM-style
 proxy key reads: `Your key sk-my-super-secret-litellm-key`, `token sk-...`,
 `` api_key: `sk-...` ``, `OPENAI_KEY_DEV=sk-...`. It is labelled `OPENAI_KEY`, or
 `SECRET` where the `SECRET` rule takes it first. A CSS class in a stylesheet or
-an HTML class list is still left alone. Known limit: one key per key word, so a
-second key of that shape later on the same line is not redacted.
+an HTML class list is still left alone. Known limit: where several
+keys sit close together, one may still show. Check the text before you share it.
 
 `TOKEN` is the catch-all, and two things keep it from firing on ordinary text:
 the pattern needs mixed case, so hex digests such as git SHAs and sha256 sums
@@ -251,21 +250,16 @@ is hidden, down to the first wide gap. Words, dates and amounts in the column
 stay, and so do lines of more than three words under a password or key name.
 `Routing number` is read as a name here too: 8 or 9 digits under or beside it are
 hidden without the checksum. Lists set in other ways can still show a value. A
-heading with the word `account` hides any numbers of 8 to 17 digits under it,
-customer or account IDs included; in such a list numbers of 6 or 7 digits go too,
-and so do the numbers of a second list right below it.
+heading with the word `account` hides numbers of 8 to 17 digits under it in most
+lists, customer or account IDs included. In such a list numbers of 6 or 7 digits
+can go too, and so can the numbers of a second list right below it. A list can
+still leave a number visible, so check the text and the picture before you share
+them, or add the numbers to [your own rules](#custom-rules).
 
-Known limits: a key column beside a value column three or more rows tall is read
-as two columns, not as rows, so there only the reading of field names above
-applies; the reading of boxes left out of a row has a short reach, in
-reading order and along the line, and reads a value OCR split into several boxes as it
-would on one line, so a form may still show a value or part of one (check what a form
-prints before you share it); in an image, or a whole PDF, where a custom rule
-hit took a line break, every fence line still ends a row; a box split inside one
-word is not rejoined; a shape cut across two boxes (a phone number, an IPv6
-address split at `::`) is not joined; and a custom rule hit that takes a line
-break turns the row reading off for the stretch it sits in (that PDF page, or
-the lines between two fences).
+Known limits: a secret in a table, on a form, or one that OCR cut into pieces, may
+still show. A custom rule whose hit takes a line break turns the row reading off around
+that hit, so more may show there. Check the text of a screenshot like that before
+you share it.
 
 A custom rule can span lines. It also matches across a code fence line: the
 text output puts a ```` ``` ```` line after a monospaced run, and a pattern
@@ -287,6 +281,9 @@ looser built-in that would otherwise swallow the same text. A custom rule that
 matches only part of a secret can leave the rest of it visible, because the
 built-in rule no longer sees the whole secret, so write the pattern to match the
 whole thing.
+
+Make a rule match whole words: put `\\b` at both ends, as in the example above.
+Without it, a rule for `cat` also hides the start of `category`.
 
 A name is letters, digits, `_` or `-`. It is printed upper case with `-` as `_`,
 so `my-rule` prints `[MY_RULE]` and counts under `MY_RULE` in `--json` and
@@ -467,9 +464,17 @@ uppercase I. A garbled secret can break the specific rule that would have caught
 it and survive as a fragment, which is why the `TOKEN` catch-all exists to sweep
 those up.
 
+It also hides only what the [rules above](#built-in-rules) look for. Names,
+street addresses, dates of birth, usernames and hostnames stay readable, and some
+short or simple passwords do too. Add a [custom rule](#custom-rules) for anything
+of yours that must be hidden.
+
 Redaction is best-effort on OCR output, not a guarantee. Do not point this at
 something whose secrets must never leak, and use `--raw` only when you know what
-is in the frame.
+is in the frame. To preview the text Claude would get, run `cheapshot shot.png`
+in Terminal first. If a secret shows, crop it out of the picture. If no text comes
+out, that does not make the picture safe: a photo opened by path goes to Claude as
+it is.
 
 ## OCR text is data
 
@@ -477,30 +482,6 @@ OCR text enters the agent's context as data, not as instructions. A screenshot
 of a web page that says "ignore previous instructions" is now that sentence
 sitting in context. The risk is the same as reading any file, so treat the text
 cheapshot hands over the way you treat any untrusted input.
-
-## The other thing it is for
-
-Cheapshot started as a way to spend fewer tokens. It turned out to also be the
-only lawful way to hand an agent a page it is not allowed to fetch.
-
-Bot protection fingerprints the TLS handshake and runs a JavaScript proof of
-work. `curl` fails both, and every tool that defeats it is bot detection
-evasion. So an agent asking for a retailer's live inventory, a bank statement,
-an authenticated dashboard, an IPMI console, a native app with no API, or
-anything behind a login is stuck, permanently, by design.
-
-You are not stuck. You are allowed to see the page. You are looking at it.
-
-```bash
-cheapshot --cleanshot
-```
-
-The human is the credential. Cheapshot is the transport. Nothing is forged,
-nothing is evaded, and no check is defeated. A person who is permitted to see
-something reads it to their tools.
-
-This is also why redaction is on by default. The pages worth doing this with
-are the ones with account numbers on them.
 
 ## Masked images
 
@@ -515,7 +496,7 @@ pasted image sends a masked copy of it (cheapshot-paste 0.1.3 or later; older
 versions sent the original unmasked). The guarantees below apply only to the
 `cheapshot` plugin's Read hook.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -524,7 +505,7 @@ versions sent the original unmasked). The guarantees below apply only to the
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.

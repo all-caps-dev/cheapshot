@@ -21,24 +21,16 @@ a Claude Code plugin. Use the **Code** tab, not Chat or Cowork.
 Follow the [install page](/install/) for step-by-step setup in the
 desktop app or the terminal.
 
-Already have Homebrew and the `claude` command? Run these three commands in
-Terminal:
+Already have Homebrew and the `claude` command? Run this in Terminal, then start
+a new session:
 
 ```bash
-brew install all-caps-dev/tap/cheapshot
+brew install all-caps-dev/tap/cheapshot && cheapshot setup
 ```
 
-```bash
-claude plugin marketplace add all-caps-dev/cheapshot
-```
-
-```bash
-claude plugin install cheapshot@all-caps-dev
-```
-
-```bash
-claude plugin install cheapshot-paste@all-caps-dev --scope user
-```
+`cheapshot setup` adds the marketplace and two plugins,
+`cheapshot@all-caps-dev` and `cheapshot-paste@all-caps-dev`. It shows what it
+will run and asks first.
 
 The part after `@` is the marketplace name (`all-caps-dev`), not the repository
 name. `cheapshot` adds the hook, skill, and MCP server for files read by path;
@@ -73,7 +65,8 @@ and counts the rest. For example, `#pixels to show the agent shot.png, a.png +2`
 images are waiting. Long names are cut to 40 characters.
 
 A photo with no words goes to Claude as a normal image, because there is
-nothing to read or cover.
+nothing to read or cover. [What is covered](/install/#what-is-covered)
+lists what else goes to Claude as it is.
 
 ## Masked images
 
@@ -103,7 +96,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 - **The original.** `#pixels raw` uses only the newest image. It makes a masked
   copy and shows you how to approve the original in a terminal.
 
-> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret cheapshot can read in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
+> **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapshot redaction off`](/redaction/#turn-redaction-off), nothing in the copy is covered.
 >
 > What can still show:
 > 1. Text Vision didn't read: tiny, blurry, rotated or low-contrast text, or handwriting.
@@ -112,7 +105,7 @@ plugin 0.2.1 and cheapshot 0.7.2 or later; plugin 0.3.1 needs cheapshot
 >
 > What the plugin won't do:
 > - The original image never goes out with `#pixels`; only the masked copy does.
-> - `#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.
+> - `#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows. Claude can also get the original without one, for example: a photo cheapshot finds no text in, a PDF you answer Yes for when Claude Code asks, a PDF while jq is missing, and any file while `CHEAPSHOT_PASSTHROUGH=1` is set.
 > - With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
@@ -168,7 +161,8 @@ The `cheapshot` plugin handles file paths. Screenshots you paste or drag into
 the terminal, VS Code, a local session in the desktop **Code** tab, T3 Code,
 Orca or Herdr go through `cheapshot-paste`, the second plugin the
 [install](#install) adds. Without it, the original image goes to Claude, secrets
-included.
+included. It covers images only: a PDF you attach or drag in as a file goes to
+Claude as it is, so give Claude the PDF's path instead.
 
 Start a new session. In the desktop app, quit with **Command-Q** and reopen
 first. You can also [install both plugins in the app](/install/).
@@ -227,7 +221,8 @@ Then ask Claude to Read the file again within five minutes. It works once.
 
 ## PDFs
 
-For a long PDF, tell Claude which pages you want.
+Give Claude the PDF's path. A PDF attached to the prompt as a file is not read by
+cheapshot. For a long PDF, tell Claude which pages you want.
 
 The hook passes the Read tool's `pages` argument through as `--pages`. For a
 `.pdf` file over 20 pages with no range, the hook asks before sending the PDF
@@ -247,11 +242,21 @@ For one session in the terminal (the warm-up stops too):
 CHEAPSHOT_PASSTHROUGH=1 claude
 ```
 
-For good:
+Files Claude opens by path then go to it as they are. Pasted screenshots are still
+read as text.
+
+For good, remove both plugins ([the rest of cheapshot too](/install/#remove-it)):
 
 ```bash
 claude plugin uninstall cheapshot@all-caps-dev
 ```
+
+```bash
+claude plugin uninstall cheapshot-paste@all-caps-dev
+```
+
+Then start a new session. In the desktop app, quit with **Command-Q** and reopen it
+first. An open session may still have the plugins loaded.
 
 `CHEAPSHOT_NO_PIXELS=1` turns off only `#pixels` and `#originals`, `CHEAPSHOT_NO_ORIGINALS=1`
 only `#originals`, and `CHEAPSHOT_NO_WARM=1` only the warm-up.
@@ -385,7 +390,9 @@ missing:
   `cheapshot allow`.
 - The Read hook redeems a ticket for the masked copy. The ledger counts it as `masked` with zero savings.
 - OCR finds no text in a photo or a small image (`ocr_status` `"empty"` with no
-  retry), or in a PDF. There is nothing to redact, so the pixels are the content.
+  retry). There is nothing to redact, so the pixels are the content. A PDF with
+  no text does not go through: Claude gets a line for each page, such as
+  `--- page 1 ---`, and `cheapshot allow` shows it the PDF once.
   For an image this pass needs one of the ten older names, png, jpg, jpeg, webp,
   gif, heic, heif, tif, tiff or bmp; a blank image under a newer name is denied
   (see [Blank images](#blank-images)).
@@ -423,14 +430,10 @@ and the name together, not the extension alone. A PDF-shaped result for a
 OCR status: denied when empty, flagged as possibly missing lines when it has
 text.
 
-Known limit: the binary retries an image that does not look like a screenshot
-only when its empty first pass took 3 s or more, as a cold start does, or when
-Vision's fast recognizer found text the pass missed. A photo or a JPEG scan of a
-document whose text Vision drops on a faster pass, and that the fast recognizer
-misses too, reads as `"empty"` with no retry and `"screenshot_like": false`, so
-under one of the ten older names it passes as pixels in every mode, strict mode
-included, like a photo with no text; under a newer name it is denied like any
-other blank image.
+Known limit: a photo or a scanned page whose words Vision misses can count as a
+photo with no text and go to Claude as it is, in strict mode too. Look at a photo
+of a document, a whiteboard or a screen yourself before you give Claude its path,
+and crop out anything private.
 
 ### Masked copies and the sandbox
 
@@ -691,6 +694,9 @@ not yours is ignored.
 
 ### The first read after an install
 
+After installing cheapshot or after a macOS update, let the first read finish before
+starting a second one. If a read fails, run it again.
+
 After an install or a macOS update, macOS prepares its text reader for
 cheapshot once. That takes about 30 s, and a read stops at 25 s. So a warm-up that ends well leaves an empty
 `ready.<id>` file beside the stamp, named after this binary and this macOS
@@ -724,8 +730,8 @@ failure is denied in both modes (above). A read that runs out of time is denied
 too, in place of the question, and the system message says to run cheapshot
 directly.
 `CHEAPSHOT_PASSTHROUGH=1` and `cheapshot allow` still work, because those are
-your decisions. Strict mode still lets a photo under one of the ten older names,
-or a PDF, with no recognised text through: that is not a failure, and there is
+your decisions. Strict mode still lets a photo under one of the ten older names
+with no recognised text through: that is not a failure, and there is
 no text to redact. It is recorded in the ledger as a `no_text` pass-through. A
 blank screenshot is denied in both modes, and so is a blank image under a newer
 name (above).

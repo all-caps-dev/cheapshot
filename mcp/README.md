@@ -4,7 +4,9 @@ MCP server for [cheapshot](https://github.com/all-caps-dev/cheapshot): on-device
 
 ## Install
 
-The binary first:
+Using Claude Code or the Claude desktop app's Code tab? Follow the [install page](https://all-caps.dev/cheapshot/install/) instead: its plugin already carries this server, and a second plugin covers screenshots you paste. This server alone does not: an image pasted into a chat still goes to the model as it is.
+
+For any other host, the binary first:
 
 ```bash
 brew install all-caps-dev/tap/cheapshot
@@ -18,7 +20,7 @@ Then point your host at the server:
 
 Pin an exact version, as above. A bare `cheapshot-mcp` runs whatever is newest on npm at every launch.
 
-Claude Code users get this for free from the cheapshot plugin (`claude plugin install cheapshot@all-caps-dev`). This package is for every other host: Cursor, Cline, Codex CLI, OpenCode, pi, oh-my-pi, Claude Desktop, and anything else that speaks MCP over stdio. The [MCP page](https://all-caps.dev/cheapshot/mcp/) has the file and key for each.
+This package is for hosts other than Claude Code: Cursor, Cline, Codex CLI, OpenCode, pi, oh-my-pi, Claude Desktop, and anything else that speaks MCP over stdio. The [MCP page](https://all-caps.dev/cheapshot/mcp/) has the file and key for each.
 
 ## Tools
 

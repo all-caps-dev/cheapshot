@@ -2,7 +2,7 @@
   "name": "all-caps-dev",
   "owner": { "name": "ALL CAPS RESEARCH & DESIGN LLC" },
   "metadata": {
-    "description": "Plugins from all-caps-dev. cheapshot: on-device OCR for coding agents with secrets redacted before anything leaves your Mac. cheapshot-paste: pasted images reach the model as that redacted text instead of pixels."
+    "description": "Plugins from all-caps-dev. cheapshot: on-device OCR for coding agents with secrets redacted before the text leaves your Mac. cheapshot-paste: pasted images reach the model as that redacted text instead of pixels."
   },
   "plugins": [
     {

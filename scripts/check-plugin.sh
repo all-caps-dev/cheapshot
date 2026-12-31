@@ -109,12 +109,12 @@ done
 # a line without it.
 for page in README.md site/src/content/docs/claude-code.md site/src/content/docs/use.md \
   site/src/content/docs/redaction.md site/src/content/docs/mcp.md; do
-  for phrase in '`#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.' \
+  for phrase in '`#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.' \
     'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.'; do
     grep -Fq "$phrase" "$page" || { echo "$page missing $phrase"; exit 1; }
   done
 done
-for phrase in '`#pixels raw` sends nothing on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.' \
+for phrase in '`#pixels raw` does not send the original on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.' \
   'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.'; do
   grep -Fq "$phrase" site/src/content/docs/codex.md || { echo "codex.md missing $phrase"; exit 1; }
 done

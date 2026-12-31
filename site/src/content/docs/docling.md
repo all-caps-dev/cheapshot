@@ -16,6 +16,11 @@ Docling is not part of cheapshot. The cheapshot binary stays a single Swift
 program with no Python, and `docling-save` is a shell script in `scripts/` that
 you run beside it.
 
+**Only one file in the folder is redacted:** `report.ocr-pages.txt`, the page text from
+cheapshot. The folder also keeps the original PDF, Docling's own text and the pictures, with
+nothing hidden. If the PDF holds anything private, give your agent that one file, not the
+folder.
+
 ## Why Docling
 
 cheapshot gives an agent the words on each page, in reading order, with a

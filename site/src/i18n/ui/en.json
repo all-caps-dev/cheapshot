@@ -1,4 +1,6 @@
 {
+  "sidebar.setup": "Set up",
+  "sidebar.features": "What it does",
   "sidebar.intro": "Introduction",
   "sidebar.install": "Install",
   "sidebar.use": "Use",
@@ -12,15 +14,10 @@
   "sidebar.mcp": "MCP",
   "sidebar.codex": "Codex & ChatGPT",
   "sidebar.codex-image-guard": "Codex image guard",
-  "sidebar.research": "Research",
-  "sidebar.research.video-frames": "Video frames",
-  "sidebar.research.structured-output": "Structured output",
-  "sidebar.research.pdf-pipeline": "PDF pipeline",
-  "sidebar.research.no-llm": "No LLM in the pipeline",
   "sidebar.credits": "Credits",
   "nav.intro": "Introduction",
   "nav.install": "Install",
   "nav.use": "Use",
   "nav.credits": "Credits",
-  "footer": "© 2026 ALL CAPS RESEARCH & DESIGN. MIT. [Source](https://github.com/all-caps-dev/cheapshot)."
+  "footer": "© 2026 ALL CAPS RESEARCH & DESIGN. MIT. [Source](https://github.com/all-caps-dev/cheapshot). This site counts visits with [Plausible](https://plausible.io/data-policy) on our own server, without cookies."
 }

@@ -123,7 +123,7 @@ pdftotext report.pdf - | cheapshot --text - --cost-of report.pdf --via auto_ocr
   pixel size, read from the file's metadata.
 - `text_tokens` is the estimate every run uses, about four characters per token, of the exact
   redacted text the run printed; `redactions` is that text's hit count. Both are counted on
-  this machine; nothing leaves it.
+  this machine, with no network.
 
 The cost file's type comes from its name, as for a file read: a `.pdf` is a PDF, an image type
 is an image, a text name (a `.md`) is refused, and any other name (no type, a `.docx`) is
@@ -169,7 +169,7 @@ are not comparable. `--by-mode` splits the same window, biggest saving first:
 cheapshot --ledger --by-mode
 ```
 
-```
+```text wrap=false
 cheapshot ledger  (10 days, by mode)
   mode        runs    inputs   image tokens   text tokens          saved     %  redactions
   video        939     68275      125892675       8203393      117689282    93        2923
@@ -210,7 +210,7 @@ cheapshot --ledger --by-session
 writes it verbatim as a `session` key. Without the flag the key is absent, so every line
 written before this existed stays byte-identical and still decodes.
 
-```
+```text wrap=false
 cheapshot ledger  (2 days, by session)
   session                                 runs    inputs   image tokens   text tokens          saved     %  redactions
   (untagged)                                 1       884        1515000        194110        1320890    87         323

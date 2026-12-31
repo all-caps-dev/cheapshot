@@ -1,11 +1,15 @@
 ---
 title: The words in an image are often all your agent needs
-description: On-device OCR with Apple's Vision framework gives any LLM, even one that can't read images, the words in your screenshots, screen recordings and PDFs, with secrets redacted before anything leaves your Mac.
+description: On-device OCR with Apple's Vision framework gives any LLM, even one that can't read images, the words in your screenshots, screen recordings and PDFs, with secrets redacted before the text leaves your Mac.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 import CostRepeats from '../../components/CostRepeats.astro';
 import OnYourMac from '../../components/OnYourMac.astro';
+
+**Start here:** [Install cheapshot](/install/), step by step, for
+Claude Code in the Claude desktop app or the terminal. For terminal commands, see
+[Use](/use/).
 
 Models with vision often don't need an entire image. A terminal, an error
 dialog, or a settings pane is just words, and the words cost a small fraction
@@ -21,7 +25,9 @@ own cheapshot ledger:
 | PDFs, 111 runs | 68%, or 314,168 tokens |
 | Screenshots and PDFs, 4,159 runs | 82%, or 4,481,773 tokens |
 
-Video is counted separately: 96%, or 306,430 tokens across 50 runs.
+These are image tokens, on the images and PDFs cheapshot read. Images it let
+through whole are not counted. Video is counted separately: 96%, or 306,430
+tokens across 50 runs.
 
 Over 30, 60 and 90 days, screenshots saved 86%, 83% and 84%. The screenshot
 numbers are a minimum: most were counted under an [older
@@ -39,9 +45,10 @@ secrets redacted. [Redaction](/redaction/) explains what gets
 redacted and what it can miss.
 </Aside>
 
-When the Claude Code plugin finds no text in a photo, it lets the image load
-normally. An image that still reads blank after a retry is denied instead,
-since OCR likely failed.
+When Claude opens a photo by its path and cheapshot finds no text in it, the
+image loads normally. A screenshot that still reads blank after a retry is denied
+instead, since OCR likely failed. A pasted image with no text is not sent; try
+`#pixels` for a masked copy.
 
 When an image has text and the picture matters too, type
 [`#pixels`](/claude-code/#masked-images) after Claude reads it to
@@ -60,9 +67,6 @@ Cheapshot also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi throu
 [supported apps](/install/#supported-apps), which also lists what isn't
 protected and what is untested.
 
-**Start here:** [Install cheapshot](/install/), step by step, for the
-desktop app or the terminal. For terminal commands, see [Use](/use/).
-
 <OnYourMac />
 
 ## Savings grow with every turn
@@ -79,7 +83,8 @@ count by 750, **1,018 image tokens became 37 text tokens, 96% saved.**
 
 A model has no memory between turns. Each time you press Return, it reads the
 whole conversation again from start to finish, including every image you
-pasted. You pay for each screenshot on every turn until the session ends.
+pasted. You pay for each screenshot on every turn until the session ends
+or is compacted.
 
 The table below shows one screenshot across a long conversation that is never
 compacted. It scales the 1,018 to 37 example above, measured under the earlier
