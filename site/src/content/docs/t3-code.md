@@ -1,102 +1,109 @@
 ---
 title: T3 Code with Claude
-description: Use the cheapturn plugin in T3 Code's Claude threads, what happens to attached images, and how to type #pixels there.
+description: Set up both Claude Code plugins in T3 Code. Read a screenshot by path, check attachments and choose when to share a picture.
 ---
 
-[T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code installed
-on your Mac, along with your login, skills, and plugins ([T3
-docs](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md)).
-Once you install cheapturn and its two plugins for Claude Code, they work in
-T3 Code's Claude threads too.
+[T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code login,
+skills and plugins on your Mac. In Claude threads, the `cheapshot` plugin
+reads files by path. You need `cheapshot-paste` for attached images.
+
+Using [Codex or Antigravity](#other-models-in-t3-code)? **Send text only
+in the first message.** T3 can send attachments to the model that writes
+the thread title. Cheapturn cannot stop that.
 
 ## Set up
 
-1. Install Claude Code, cheapturn, and both plugins. Follow the **Terminal** tab
-   on the [install page](/install/). Already have them in Terminal or
-   the desktop app? Skip to step 2, because T3 Code shares the same install.
-2. Check your Claude provider. In T3 Code, open **Settings → Providers** and
-   make sure Claude Code is set up and signed in.
-3. Start a new thread and pick a Claude model.
+1. Follow the **Terminal** tab in the [install guide](/install/) for Claude
+   Code, cheapturn and both plugins. Skip this if you already set them up
+   in Terminal or the Claude desktop app.
+2. In T3 Code, open **Settings → Providers**. Check that Claude Code is
+   set up and signed in.
+3. Start a new thread with a Claude model. In an existing thread, press
+   **Command-K** and choose **Restart agent session**. The plugins load
+   for your next message.
 
-If a thread was already open, open the command palette (**Command-K**) and run
-**Restart agent session**. Your next message then has the plugin.
-
-If T3 Code runs your threads on another computer, that machine must be a Mac
-with cheapturn and the plugin installed. Use file paths on that Mac.
+If your thread runs on another computer, use paths on that computer.
+It must be a Mac with cheapturn and both plugins installed.
 
 ## Read a screenshot
 
-Type the image path in your message:
+Type the file path in your message.
 
 ```text
 Read /Users/you/Desktop/shot.png
 ```
 
-Claude gets the words, with secrets replaced by labels. A notice in the thread
-shows what it saved:
+Claude gets text with detected secrets replaced by labels. Look for a
+notice showing the saving in image tokens.
 
 ```text wrap
 PreToolUse:Read says: cheapturn: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
-After several images, the end of the line names the two newest and counts
-the rest, such as `#pixels to show the agent shot.png, a.png +2`.
+After several reads, the notice names the two newest files and counts
+the rest, as in `#pixels to show the agent shot.png, a.png +2`.
 
 ## Attached images
 
-The setup above installs [`cheapshot-paste`](/claude-code/#pasted-images)
-at user scope alongside `cheapshot`, so you can paste, drag or attach a
-screenshot in a new Claude thread. By default Claude gets redacted
-text and layout hints. T3 Code shows the result in a `Prompt dropped by a
-hook:` notice when the plugin replaces the image with text.
-
 :::caution
-Without `cheapshot-paste`, an attached image can go straight to Claude,
-secrets included. Save the screenshot as a file and type its path instead.
+Without the `cheapshot-paste` plugin, an attachment can
+go straight to Claude, secrets included. Even `#pixels` in the same message
+cannot hide it. [Type the file path](#read-a-screenshot) instead.
 :::
+
+Setup installs both plugins for your user account. [See how pasting
+works](/claude-code/#pasted-images). Paste, drag or attach
+a screenshot in a new Claude thread. By default Claude gets redacted text
+and layout hints. T3 shows the result in a
+`Prompt dropped by a hook:` notice.
+
+With `cheapshot-paste` 0.1.3 or later, include `#pixels` in the same
+message to send a masked copy. If masking fails, cheapturn tries to
+send text instead. **Update any copy in T3's `--plugin-dir` too.**
+An older copy there sent the original in testing.
 
 ## Show Claude the picture
 
-For a masked copy that shows layout or colour, start with a
-[Read by path](#read-a-screenshot).
+To show layout or color after a [read by path](#read-a-screenshot),
+ask for a masked copy.
 
-1. Type `#pixels` and nothing else.
-2. Press **Escape** if a list of pull requests opens. T3 Code uses `#` for pull
-   requests, so pressing Return while that list is open can put one in your
-   message.
+1. Type `#pixels` alone, or name a file with `#pixels /Users/you/Desktop/shot.png`.
+2. If T3 opens its pull request list when you type `#`, press **Escape**.
+   Otherwise **Return** can insert a pull request into your message.
 3. Press **Return** to send.
 
-Claude gets a copy with secrets covered. You can also name a specific file,
-such as `#pixels /Users/you/Desktop/shot.png`. See [Masked
-images](/claude-code/#masked-images) for the rest, including what a
-masked copy can miss.
-
-Without `cheapshot-paste`, typing `#pixels` in the same message as an attached
-image does not hide it: the original image still goes with that message. With
-`cheapshot-paste` 0.1.3 or later, it sends a masked copy instead. If T3 loads the
-plugin from its own `--plugin-dir` folder, update that copy too: in testing, an old
-copy there sent the original image.
+Check before sharing. [Masked copies can still show secrets](/claude-code/#masked-images).
+With [redaction off](/redaction/#turn-redaction-off), nothing is hidden.
 
 ## Send Claude the original
 
-To send the unredacted image once, type `#originals` (press **Escape** if the
-pull request list opens), read the list of what would go out, then type
-`#originals` and the code it shows, such as `#originals 4827`. Any other message
-cancels. See [Originals](/claude-code/#originals) for the limits.
+1. Type `#originals` alone. Press **Escape** if the pull request list opens.
+2. Review the images and what cheapturn hid. Confirm only if you want
+   Claude to see each offered image **unredacted** once.
+3. Within five minutes, send `#originals` with the code shown, for example
+   `#originals 4827`.
+
+An ordinary message or a wrong code cancels the offer. `#pixels` and
+`#pixels raw` leave it open. See [limits on sharing originals](/claude-code/#originals).
 
 ## A second Claude account
 
-A Claude provider in T3 Code can have its own **CLAUDE_CONFIG_DIR path**. Plugins
-belong to one config folder, so install cheapturn in that one too. Put your
-folder in place of `~/.claude-work`:
+A Claude provider with its own **CLAUDE_CONFIG_DIR path** needs its own
+plugins. Replace `~/.claude-work` with that folder.
+
+Add the marketplace.
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/cheapturn
 ```
 
+Install the file plugin.
+
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot@all-caps-dev
 ```
+
+Install the paste plugin for that account.
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-dev --scope user
@@ -104,31 +111,23 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-
 
 ## Other models in T3 Code
 
-The Claude Code plugin works only in Claude threads. `#pixels` is not available in
-the others.
+Only Claude threads use the Claude Code plugins and `#pixels`.
+**Start Codex and Antigravity threads with text only.** Attachments
+in the first message can reach the title model.
 
-- **Antigravity:** make cheapturn's
-  [agy-proxy launcher](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md)
-  and set it as the **Binary path** in **Settings → Providers → Antigravity**.
-  Pasted and dragged images then arrive as redacted text.
-- **Codex:** install the [Codex image guard](/codex-image-guard/). Pasted
-  and dragged images are blocked; the model sees only the file names.
-- **Any other provider:** add the [MCP server](/mcp/) and give the agent
-  a file path instead of attaching the image.
+| Provider | Setup | Paste or drag after the first message |
+| --- | --- | --- |
+| Codex | Install the [Codex image guard](/codex-image-guard/). | The guard blocked both in tests. The model got the message and file names only. |
+| Antigravity | Make the [agy-proxy launcher](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md). Set it as **Binary path** under **Settings → Providers → Antigravity**. | The model gets redacted text by default. |
+| Others | Add the [MCP server](/mcp/). | Give the agent a file path instead of attaching an image. |
 
-**In Antigravity and Codex threads, send text first.** T3 can send the first
-message's attachments to the model that writes the thread title, and cheapturn
-can't stop that. [Supported apps](/install/#supported-apps) has the test
-results.
+See [test results by app](/install/#supported-apps).
 
 ## Sources
 
-Checked on 2026-12-15 against T3 Code at commit `4486ca2`:
+Checked against T3 Code commit `4486ca2` on 2026-12-15.
 
-- [Claude provider](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md):
-  setup, plugins and the config folder.
-- [Composer](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/composer.md):
-  attachments, the `#` list and Restart agent session.
+- [Claude provider](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/providers-claude.md) covers setup, plugins and the config folder.
+- [Composer](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/docs/user/composer.md) covers attachments, the `#` list and Restart agent session.
 - [Claude adapter](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts)
-  and [attachment line](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/packages/provider-core/src/server/attachmentPrompt.ts):
-  how an attached image is sent.
+  and [attachment line](https://github.com/pingdotgg/t3code/blob/4486ca2462680419078d820f6ca87bab9561d630/packages/provider-core/src/server/attachmentPrompt.ts) show how T3 sends an image.

@@ -1,4 +1,5 @@
 # cheapturn
+**cheapshot is now cheapturn.**
 
 <p align="left">
   <a href="https://github.com/all-caps-dev/cheapturn/releases"><img src="https://img.shields.io/github/v/release/all-caps-dev/cheapturn" alt="Latest release"></a>
@@ -21,7 +22,7 @@ New to this, or using the Claude desktop app? Follow the [install page](https://
 brew install all-caps-dev/tap/cheapturn && cheapturn setup
 ```
 
-Homebrew alone protects nothing. `cheapturn setup` shows what it will change, asks, connects cheapturn to Claude Code, and says "Protected" or what is missing. The same steps by hand:
+Homebrew alone protects nothing. `cheapturn setup` does the rest. It shows what it will change, asks you, and connects cheapturn to Claude Code. It ends with "Protected" and any exception, or "Not protected yet" and the reason. The same steps by hand:
 
 ```bash
 brew install all-caps-dev/tap/cheapturn
@@ -30,13 +31,13 @@ claude plugin install cheapshot@all-caps-dev
 claude plugin install cheapshot-paste@all-caps-dev --scope user
 ```
 
-Then start a new session. Sessions already open are not protected. Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working. Next: [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it).
+Either way, start a new session afterwards. Sessions already open are not protected. Next: [check that it works](https://docs.cheapturn.app/install/#try-it), [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it). Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working.
 
-You need a Mac on macOS 13 or newer (it does not run on Linux or Windows), [Homebrew](https://brew.sh), Claude Code 2.1.346 or newer, and a paid Claude plan or a Claude Console account. The plugin's MCP tools need Node 22 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://docs.cheapturn.app/install/#after-updates).
+**What you need:** a Mac on macOS 13 or newer (it does not run on Linux or Windows), [Homebrew](https://brew.sh), Claude Code 2.1.346 or newer, and a paid Claude plan or a Claude Console account. The plugin's MCP tools need Node 22 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://docs.cheapturn.app/install/#after-updates).
 
 ## Install with an agent
 
-The easiest way to install cheapturn is by pasting the prompt below into Claude Code, T3 Code or another coding agent. In Claude Code it runs the same setup as the one line above, and shows you the plan first. Another agent gets the MCP server only: it reads files you name by path when it uses the `cheapshot_ocr` tool, and a screenshot you paste there still goes to the model as a picture. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
+The easiest way to install cheapturn is by pasting the prompt below into Claude Code, T3 Code or another coding agent. In Claude Code it runs the same setup as the one line above, and shows you the plan first. In any other agent it sets up only the [MCP server](https://docs.cheapturn.app/mcp/), which reads files you name by path, and in Codex it turns off the built-in image viewer. A screenshot you paste there still goes to the model as a picture. Read the steps it follows first: [install/AGENT-INSTALL.md](install/AGENT-INSTALL.md).
 
 ```text
 Read https://github.com/all-caps-dev/cheapturn/blob/main/install/AGENT-INSTALL.md and follow it to install cheapturn on this Mac. Show me the full plan of changes and get my approval before writing anything.
@@ -71,8 +72,7 @@ A PDF page counts as its image, at most 1,568 tokens on every model, plus its ex
 
 **Many models can't read images, period.** Cheapturn turns screenshots, PDFs and recordings into text they can read. The reading and the redaction run on-device: no network, no cloud OCR, no extra API calls. Requires macOS 13 or newer.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction (on by default), then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br>
-<sub>On your Mac: the reading and the redaction, which is on by default. The text then goes to your agent.</sub>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/on-your-mac-dark.png"><img src="docs/images/on-your-mac-light.png" width="800" alt="Diagram in five steps. On your Mac: the image, then Vision OCR, then redaction (on by default), then text. An arrow then takes the text to the agent. The reading uses Apple’s Vision framework, with no network, no cloud OCR and no extra API calls."></picture><br><sub>On your Mac: the reading and the redaction, which is on by default. The text then goes to your agent.</sub>
 
 ## Redaction
 
@@ -84,13 +84,13 @@ Before any text leaves your Mac, cheapturn runs a best-effort redaction pass wit
 | `contact: jane@example.com` | `contact: [EMAIL]` |
 | `DB_PASSWORD=hunter2hunter2` | `DB_PASSWORD=[SECRET]` |
 
-It does not look for names, street addresses or hostnames, and it can miss a secret. [What redaction does not promise](https://docs.cheapturn.app/redaction/#what-redaction-does-not-promise). Custom rules and presets: see the [redaction docs](https://docs.cheapturn.app/redaction/). To turn redaction off everywhere, run [`cheapturn redaction off`](https://docs.cheapturn.app/redaction/#turn-redaction-off) in a terminal; `cheapturn redaction on` turns it back on.
+It does not look for names, street addresses or hostnames, and it can miss a secret: see [what redaction does not promise](https://docs.cheapturn.app/redaction/#what-redaction-does-not-promise). Custom rules and presets: see the [redaction docs](https://docs.cheapturn.app/redaction/). To turn redaction off everywhere, run [`cheapturn redaction off`](https://docs.cheapturn.app/redaction/#turn-redaction-off) in a terminal; `cheapturn redaction on` turns it back on.
 
 OCR text enters the agent's context as data: a screenshot saying "ignore previous instructions" carries the same risk as any file.
 
 ## Support
 
-**Where it works**, tested on macOS on 2026-12-20 and 2026-12-21. Text: the model gets redacted text. Masked copy: the image with secrets painted black. Blocked: no image. Not protected: the original image. Inferred: likely, not proven. Every Codex row needs the [image guard](https://docs.cheapturn.app/codex-image-guard/). In T3 Code's Codex and Antigravity threads, send text first: T3 can send the first message's attachments to the model that writes the thread title. T3's Gemini and OpenAI providers are also tested through the MCP server. [Versions, setup and notes for each app](https://docs.cheapturn.app/install/#supported-apps).
+**Where it works**, tested on macOS on 2026-12-20 and 2026-12-21. The table shows what the model gets when you paste an image, drag one in, or add `#pixels`. **Text:** the redacted text. **Masked copy:** the image with the secrets cheapturn finds painted black. **Blocked:** no image. **Not protected:** the original image, secrets included. **Untested:** nobody has checked. **Inferred:** likely, not proven.
 
 | Agent | App | Paste | Drag | `#pixels` |
 | --- | --- | --- | --- | --- |
@@ -107,6 +107,8 @@ OCR text enters the agent's context as data: a screenshot saying "ignore previou
 | Antigravity | Zed and JetBrains, through agy-proxy | Untested | Untested | Not available |
 | Antigravity | Orca terminal | ❌ Not protected | Untested | Not available |
 | Antigravity | Command line, Antigravity app, VS Code extension | ❌ Not protected | ❌ Not protected | Not available |
+
+Every Codex row needs the [image guard](https://docs.cheapturn.app/codex-image-guard/). In T3 Code's Codex and Antigravity threads, make your first message text only: T3 can send that message's attachments to the model that writes the thread title. T3's Gemini and OpenAI providers are also tested, through the MCP server. See [versions, setup and notes for each app](https://docs.cheapturn.app/install/#supported-apps).
 
 ## Use
 
@@ -126,18 +128,17 @@ For a file on your Mac, give Claude the path: `Read /Users/you/Desktop/shot.png`
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-These guarantees are for the `cheapshot` plugin's Read hook. The separate `cheapshot-paste` plugin (installed above, see [paste-plugin/README.md](paste-plugin/README.md)) uses `#pixels` too: typed in a prompt that carries a pasted image, it sends a masked copy of that paste (secrets painted black) through the same one-view ticket, for that one prompt.
+The list above is about files Claude opens by path, which the `cheapshot` plugin handles. Pasted images go through the other plugin, [`cheapshot-paste`](paste-plugin/README.md). Type `#pixels` in the same prompt as a pasted image, and Claude gets a masked copy of it to open once.
 
 ## More ways to use it
 
 - **Command line:** prefer the terminal? See [command-line usage](https://docs.cheapturn.app/use/).
-- **PDFs:** read a whole PDF or just a few pages. See the [PDF docs](https://docs.cheapturn.app/pdf/).
+- **PDFs:** read a whole PDF or selected pages. See the [PDF docs](https://docs.cheapturn.app/pdf/).
 - **Video:** turn a screen recording into a transcript with timestamps. See the [video docs](https://docs.cheapturn.app/video/).
-- **Clipboard:** read the image or PDF you just copied. See the [clipboard docs](https://docs.cheapturn.app/use/#clipboard).
-- **Your own savings:** cheapturn logs every run on your Mac. See the [ledger docs](https://docs.cheapturn.app/ledger/).
+- **Clipboard:** read the image or PDF on your clipboard. See the [clipboard docs](https://docs.cheapturn.app/use/#clipboard).
+- **Your own savings:** cheapturn keeps a record of its reads on your Mac. See the [ledger docs](https://docs.cheapturn.app/ledger/).
 - **Other apps:** connect Cursor, Codex and others through the MCP server. See the [MCP docs](https://docs.cheapturn.app/mcp/).
-
-The [docs site](https://docs.cheapturn.app/) has every flag, the rule table and the ledger format.
+- **Everything else:** the [docs site](https://docs.cheapturn.app/) has every flag, the rule table and the ledger format.
 
 ## License
 

@@ -1,6 +1,6 @@
 ---
 title: Credits
-description: Everything cheapturn stands on, with links. Dependencies, tools, prior art, and borrowed ideas.
+description: The software, tools, projects and ideas cheapturn is built on, with links.
 ---
 
 ## Built with
@@ -15,15 +15,15 @@ description: Everything cheapturn stands on, with links. Dependencies, tools, pr
 ## Runs on
 
 - [Apple Vision](https://developer.apple.com/documentation/vision) for on-device text recognition (`VNRecognizeTextRequest`).
-- [PDFKit](https://developer.apple.com/documentation/pdfkit) for the PDF text lane.
-- [CryptoKit](https://developer.apple.com/documentation/cryptokit) for `source.sha256`.
-- [AppKit](https://developer.apple.com/documentation/appkit) on macOS for the clipboard, the image loader's fallback and the PDF text layer's fonts.
-- [CoreGraphics](https://developer.apple.com/documentation/coregraphics) for the image and PDF drawing paths.
+- [PDFKit](https://developer.apple.com/documentation/pdfkit) for the text already stored in a PDF.
+- [CryptoKit](https://developer.apple.com/documentation/cryptokit) for the file fingerprint in `--json` (`source.sha256`).
+- [AppKit](https://developer.apple.com/documentation/appkit) on macOS for the clipboard, for images the main loader can't open, and for the fonts in a PDF's text.
+- [CoreGraphics](https://developer.apple.com/documentation/coregraphics) for drawing images and PDF pages.
 - [ImageIO](https://developer.apple.com/documentation/imageio) for reading and writing image files.
 - [UniformTypeIdentifiers](https://developer.apple.com/documentation/uniformtypeidentifiers) for the image type checks.
-- [UIKit](https://developer.apple.com/documentation/uikit) in the iOS build of the core library (the iOS core CI job), where it stands in for AppKit's fonts in the PDF text lane.
-- [zlib](https://zlib.net/) by Jean-loup Gailly and Mark Adler for the PNG pixel stream in redaction: strict inflate, re-deflate and CRC-32. The system copy, not linked in `Package.swift`.
-- [FFmpeg](https://ffmpeg.org/) for scene detection in `--video` (`select`, `mpdecimate`, `metadata`, `-fps_mode vfr`).
+- [UIKit](https://developer.apple.com/documentation/uikit) in place of AppKit in the iOS build of the core library.
+- [zlib](https://zlib.net/) by Jean-loup Gailly and Mark Adler for unpacking and repacking PNG images when secrets are covered. The copy that comes with macOS.
+- [FFmpeg](https://ffmpeg.org/) for finding the moments a screen changes in `--video`.
 - [jq](https://jqlang.org/) and [Perl](https://www.perl.org/) in the plugin hooks. Homebrew installs jq with cheapturn; Perl comes with macOS.
 - [Swift](https://www.swift.org/) and [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 - [XCTest](https://developer.apple.com/documentation/xctest).
@@ -43,7 +43,7 @@ description: Everything cheapturn stands on, with links. Dependencies, tools, pr
 
 - [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk), the server and stdio transport behind `cheapturn-mcp`.
 - [zod](https://zod.dev/) for the tool argument schemas.
-- [Node.js](https://nodejs.org/) 22 or later, the server's runtime floor (`engines.node`).
+- [Node.js](https://nodejs.org/) 22 or later, which runs the server.
 - [typescript](https://www.typescriptlang.org/) and [@types/node](https://www.npmjs.com/package/@types/node) for the build.
 
 ## Distribution
@@ -64,13 +64,13 @@ description: Everything cheapturn stands on, with links. Dependencies, tools, pr
 
 ## Ideas borrowed
 
-- Indentation from bounding boxes: [nikl, "We fine-tuned our OCR to read code"](https://dev.to/nikl/we-fine-tuned-our-ocr-to-read-code-heres-what-it-took-and-what-broke-4jb8) and the Tesseract discussion in [tesseract#2071](https://github.com/tesseract-ocr/tesseract/issues/2071).
-- Markdown plus a JSON sidecar as the LLM payload: [Docling](https://github.com/docling-project/docling), [Marker](https://github.com/datalab-to/marker), [MinerU](https://github.com/opendatalab/MinerU), [olmOCR](https://github.com/allenai/olmocr), [Unstructured](https://docs.unstructured.io/open-source/concepts/document-elements), [Reducto](https://docs.reducto.ai/parse/overview), [Chunkr](https://github.com/lumina-ai-inc/chunkr).
-- Token-format measurements: [formatarc, Markdown vs HTML for LLMs](https://formatarc.com/en/blog/markdown-vs-html-for-llms/) and [improvingagents.com, best input data format](https://www.improvingagents.com/blog/best-input-data-format-for-llms/).
-- Frame dedupe by text hash: [US patent 11582509](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11582509).
+- Indentation from the position of each line: [nikl, "We fine-tuned our OCR to read code"](https://dev.to/nikl/we-fine-tuned-our-ocr-to-read-code-heres-what-it-took-and-what-broke-4jb8) and the Tesseract discussion in [tesseract#2071](https://github.com/tesseract-ocr/tesseract/issues/2071).
+- Giving a model Markdown with a JSON file beside it: [Docling](https://github.com/docling-project/docling), [Marker](https://github.com/datalab-to/marker), [MinerU](https://github.com/opendatalab/MinerU), [olmOCR](https://github.com/allenai/olmocr), [Unstructured](https://docs.unstructured.io/open-source/concepts/document-elements), [Reducto](https://docs.reducto.ai/parse/overview), [Chunkr](https://github.com/lumina-ai-inc/chunkr).
+- Which text format costs the fewest tokens: [formatarc, Markdown vs HTML for LLMs](https://formatarc.com/en/blog/markdown-vs-html-for-llms/) and [improvingagents.com, best input data format](https://www.improvingagents.com/blog/best-input-data-format-for-llms/).
+- Skipping video frames whose text repeats: [US patent 11582509](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11582509).
 - Apple's document APIs: [RecognizeDocumentsRequest](https://developer.apple.com/documentation/vision/recognizedocumentsrequest), [DocumentObservation](https://developer.apple.com/documentation/vision/documentobservation), [WWDC25 session 272](https://developer.apple.com/videos/play/wwdc2025/272/), [VNGenerateImageFeaturePrintRequest](https://developer.apple.com/documentation/vision/vngenerateimagefeatureprintrequest), [AVAssetImageGenerator](https://developer.apple.com/documentation/avfoundation/avassetimagegenerator).
 
-## Demand signals that shaped the product
+## Requests that shaped the product
 
 - [anthropics/claude-code#27869](https://github.com/anthropics/claude-code/issues/27869) and [#16592](https://github.com/anthropics/claude-code/issues/16592).
 - [openai/codex#33235](https://github.com/openai/codex/issues/33235).

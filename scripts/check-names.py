@@ -85,7 +85,7 @@ KEEP_NAMES = [
      "hook files, temp files and markers that installed copies match on"),
     (r"--cheapshot\b", "an option of agy-proxy/src/make-launcher.ts"),
     (r"cheapturn\|#?cheapshot\b", "code that takes both names"),
-    (r"old ids, `cheapshot`|[Ff]ormerly named cheapshot|old name was cheapshot|cheapshot is now called cheapturn"
+    (r"old ids, `cheapshot`|[Ff]ormerly named cheapshot|old name was cheapshot|cheapshot is now (?:called )?cheapturn"
      r"|cheapshot(?:-allow)?`? (?:still works|is the old name)"
      r"|older, which was called cheapshot|Already have cheapshot, the old name|Cheapturn was called cheapshot until|command -v cheapturn cheapshot|only `cheapshot` is there"
      r"|product was called cheapshot|Bash\(cheapshot allow|`cheapshot:cheap(?:shot|turn)`|id is `cheapshot|older `cheapshot`"

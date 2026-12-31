@@ -1,109 +1,97 @@
 ---
 title: Save a PDF with Docling
-description: docling-save, a companion script that keeps a PDF as Docling markdown, Docling JSON, the pictures and cheapturn's redacted page text, in one folder.
+description: Save one PDF with headings, tables, pictures and page text. Learn which file to check before you share it.
 ---
+
+To keep a PDF's structure as well as its words, run this from the cheapturn
+repository with [Docling installed](#install-docling).
 
 ```bash
 scripts/docling-save report.pdf --dest ~/papers
 ```
 
-`docling-save` keeps one PDF as a folder that an agent can read later without
-the PDF. It calls two tools. [Docling](https://github.com/docling-project/docling)
-reads the structure of each page, and cheapturn reads the text on each page,
-including the words inside screenshots.
+You'll see the page and picture counts, the start of the PDF's SHA-256 hash,
+then the path to the new folder, `~/papers/report/`.
 
-Docling is not part of cheapturn. The cheapturn binary stays a single Swift
-program with no Python, and `docling-save` is a shell script in `scripts/` that
-you run beside it.
+:::caution
+**Only `report.ocr-pages.txt` goes through cheapturn's redaction.** Check that
+[redaction is on](/redaction/#turn-redaction-off) before you run the script.
+It can miss things. Read the file before sharing it. For a private PDF, give
+your agent only that checked file. The folder includes the original PDF,
+Docling's text and the pictures with nothing hidden.
+:::
 
-**Only one file in the folder is redacted:** `report.ocr-pages.txt`, the page text from
-cheapturn. The folder also keeps the original PDF, Docling's own text and the pictures, with
-nothing hidden. If the PDF holds anything private, give your agent that one file, not the
-folder.
-
-## Why Docling
-
-cheapturn gives an agent the words on each page, in reading order, with a
-marker between pages. Docling gives the agent the structure around those words,
-so the agent knows where it is in the document:
-
-- Headings. Docling marks the large titles on a page as markdown headings. An
-  agent can see where a topic starts and go to one section instead of reading
-  a whole document of flat lines. On a 114 page slide deck, Docling found 77
-  headings.
-- Tables. Docling rebuilds a table as a markdown table with rows and columns.
-  On a 90 page deck, a slide with a grid of punch card codes came out as a 24
-  row table instead of a column of loose characters.
-- Pictures in place. Each picture sits in the markdown where it sat on the
-  page, as a link into `images/`, so the agent knows which text belongs with
-  which picture.
-- Positions. The JSON records the page and the position of every heading,
-  paragraph, table and picture, so a later tool can cite the page an answer
-  came from.
-
-Docling decides what a heading is from the size and the place of the text, and
-it does not judge meaning. On slides, a large quote or a large number also
-becomes a heading, e.g., a slide that shows only a dollar figure. Read the
-headings as a map of the document, and do not treat them as an outline the
-author wrote.
+If the text file is missing, check `manifest.json`. A value of `"page_text": null`
+means the script couldn't find or run cheapturn successfully. It looks for
+cheapturn's second name, `cheapshot`, on your `PATH`. The folder can still be
+created without the page text.
 
 ## What the folder holds
 
-For `report.pdf`, the script writes `report/` with six things. The files take the
-folder's name, so `--name` changes them too:
+Here's what you'll find for `report.pdf`. The files named `report.*` take
+their name from the folder, even when you change it with `--name`.
 
-| File | What it is |
+| File or folder | What you get |
 |---|---|
-| `report.pdf` | The original file, byte for byte |
-| `report.docling.md` | Docling's markdown: headings, text, tables, and links to the pictures |
-| `report.docling.json` | Docling's full record, with the page and position of every item |
-| `images/` | Every picture Docling cut out of the pages |
-| `report.ocr-pages.txt` | cheapturn's page by page text, redacted, with `--- page N ---` markers |
-| `manifest.json` | The source file name, its SHA-256, page and picture counts, the Docling version, and the date |
+| `report.ocr-pages.txt` | [Cheapturn's page text](/pdf/) in reading order, with `--- page N ---` markers, when available |
+| `report.docling.md` | Markdown with headings, paragraphs, tables and picture links |
+| `report.docling.json` | Docling's full record, including each item's page and position for citations |
+| `images/` | Pictures Docling extracted, linked in place in the Markdown |
+| `report.pdf` | The original PDF, byte for byte |
+| `manifest.json` | Source filename, SHA-256, page and picture counts, Docling version, date and page text filename |
 
-The picture links in the markdown are relative (`images/...`), so the folder
-still works after you move it.
+The Markdown links use relative paths (`images/...`). Move the folder as a
+unit to keep them working.
+
+## Why Docling
+
+Use headings to jump to a section. [Docling](https://github.com/docling-project/docling)
+found 77 headings in one 114-page slide deck. It uses size and position, so
+a large quote or dollar figure can look like a heading too.
+
+Tables keep related values together. In a 90-page deck, Docling turned a grid
+of punch card codes into a 24-row Markdown table.
 
 ## Why both tools
 
-Docling keeps a screenshot as a picture, so the words inside a screenshot are
-not in its markdown. cheapturn reads every page with Apple Vision, so its text
-file has those words, and it redacts emails, phone numbers and keys first. On
-a 90 page slide deck, Docling's markdown held about 3,900 words and cheapturn's
-page text about 5,300.
-
-When cheapturn is not on your `PATH`, or it fails on the PDF, the script skips the
-page text and the manifest has `"page_text": null`.
+Docling can keep a screenshot as a picture and leave its words out of the
+Markdown. Cheapturn uses Apple Vision to read each page, including text in
+pictures. By default it hides matches such as emails, phone numbers and keys.
+On a 90-page deck, Docling returned about 3,900 words and cheapturn about 5,300.
 
 ## Install Docling
 
-The script needs Docling 2 and, for OCR, its `rapidocr` engine with
-`onnxruntime` in the same Python environment:
+Install Docling 2 and `onnxruntime` in the same Python environment. Docling
+uses `onnxruntime` for optical character recognition (OCR) with `rapidocr`.
 
 ```bash
 uv tool install docling --with onnxruntime
 ```
 
-The script looks for Docling as `$DOCLING`, then `docling` on your `PATH`, then
-`~/.local/share/docling-venv/bin/docling`. Pass `--no-ocr` to skip Docling's OCR
-when `onnxruntime` is missing; cheapturn's page text still covers the words on
-the pages.
+The `scripts/docling-save` shell script looks for `$DOCLING`, then `docling`
+on your `PATH`, then `~/.local/share/docling-venv/bin/docling`. Cheapturn itself
+is a single Swift program and needs no Python.
 
 ## Options
 
-- `--name <slug>` sets the folder name. The default is the file name in lower
-  case, with every run of other characters turned into a hyphen, so
-  `My Deck & Notes.pdf` becomes `my-deck-notes`.
-- `--dest <folder>` sets where the folder goes. The default is `./docling-save`.
-- `--no-ocr` turns off Docling's OCR.
-- `--force` replaces a folder that already exists. Without it, the script stops
-  rather than overwrite anything.
+Choose where to save the folder and how to handle an existing copy.
 
-The script does all its work in a temporary folder and copies the finished
-folder into place at the end, so a synced folder such as Dropbox never holds a
-half-written copy.
+| Option | Effect |
+|---|---|
+| `--dest <folder>` | Choose the parent folder. The default is `./docling-save`. |
+| `--name <slug>` | Set the folder name. By default the script lowercases the filename and replaces runs of characters outside `a-z` and `0-9` with hyphens. `My Deck & Notes.pdf` becomes `my-deck-notes`. |
+| `--no-ocr` | Skip Docling's OCR if `onnxruntime` is missing. Cheapturn still tries to read the pages. |
+| `--force` | Delete and replace an existing output folder. Otherwise the script stops. |
+
+The script prepares the files in a temporary folder before copying them to
+the destination. If you use Dropbox, wait for the copy and sync to finish.
 
 ## Exit codes
 
-0 when the folder was written, 1 when the input or Docling failed or the folder
-already exists and `--force` was not given, 2 for a usage error.
+Check the exit code to see whether the script saved the folder.
+
+| Code | Meaning |
+|---|---|
+| `0` | Folder written. Page text is optional. |
+| `1` | Input or Docling failed, or the folder exists without `--force`. |
+| `2` | Incorrect usage or `--help`. |

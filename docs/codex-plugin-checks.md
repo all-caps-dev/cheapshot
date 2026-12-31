@@ -32,7 +32,7 @@ Checks 1 and 2 test the hook, so the model must have no other way to read the im
   ```
 
 - move aside any `AGENTS.md` that tells the model to use `cheapshot_ocr`;
-- start Codex with `codex --enable view_image`, check `/mcp` lists no cheapturn server, and ask for the tool by name: "Use the view_image tool on ~/Desktop/fake-key.png. Do not use any other tool."
+- start Codex with `codex --enable view_image`, check `/mcp` lists no `cheapshot` MCP server (its key keeps the old name), and ask for the tool by name: "Use the view_image tool on ~/Desktop/fake-key.png. Do not use any other tool."
 
 Proof that the hook ran, after each request: the last line of the cheapturn ledger says `"read_hook"`.
 
@@ -60,7 +60,7 @@ Then run `cheapturn allow ~/Desktop/fake-key.png` in a terminal and ask again. P
 
 ## 2. A broken install blocks the call
 
-1. Rename the binary: `mv "$(command -v cheapturn)" "$(command -v cheapturn).off"`.
+1. Rename the binary's second name, which is the one the hook looks for: `mv /opt/homebrew/bin/cheapshot /opt/homebrew/bin/cheapshot.off` (on an Intel Mac, `/usr/local/bin`). Renaming only `cheapturn` breaks nothing. Unset `CHEAPSHOT_BIN`, and check that no other folder on PATH holds a copy.
 2. Ask Codex to view the PNG.
 3. Rename it back.
 

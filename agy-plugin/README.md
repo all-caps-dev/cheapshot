@@ -1,79 +1,60 @@
 # cheapturn for Google Antigravity
 
-A native Antigravity (`agy`) plugin. A `PreToolUse` hook on `read_file` turns an image, or a PDF
-of 20 pages or fewer, into redacted text before the pixels reach the model. An MCP server adds
-`cheapshot_ocr`, `cheapshot_video` and `cheapshot_ledger`. The OCR runs on your Mac.
+**Experimental.** Give Antigravity a file path. The plugin reads images and PDFs of up to 20 pages on your Mac. Your agent gets the text with detected secrets replaced by labels. Check what you share. Redaction can miss things, and [turning it off](https://docs.cheapturn.app/redaction/#turn-redaction-off) sends the text with nothing hidden.
 
-## Limits first
-
-- **Run live on agy 1.5.28 and 1.5.30 (macOS) only.** agy updates itself and its hook doc has
-  changed between versions; `scripts/agy-schema-drift.sh` says when to re-check
-  (`tests/SOURCE.md` has the live records).
-- **Pasted or dropped images bypass hooks.** An image pasted or dragged into the prompt in
-  the agy CLI, the Antigravity app, the VS Code extension or Orca's terminal reaches the model
-  before any tool runs (hand-tested: paste and drag in the app on 2026-12-20, paste only in Orca's
-  terminal on 2026-12-21). Give the agent a file path instead: in the app, that came back redacted
-  on 2026-12-20. For pastes in T3 Code and Orca chat, use [agy-proxy](../agy-proxy/README.md).
-- **Browser subagent screenshots are not seen.** Only `read_file` (and `view_file`) are hooked.
-- **Never run `agy plugin import claude` or `agy plugin install ./plugin`.** Those convert the
-  Claude Code plugin, whose hook reads Claude's input shape and lets every image through in agy.
-  Install this folder, `./agy-plugin`, only.
-- **T3 Code's agy reads a different config folder** (`agy acp --gemini-dir ...`), so a plugin
-  installed for the agy CLI does not load in T3 threads.
-- **The read hook is unverified in the Antigravity IDE.** Google's hooks page lists plugin-level
-  hooks for the App and the CLI only (`tests/SOURCE.md`, "Web docs"), so an image read in the IDE
-  may reach the model as pixels. See the IDE row in
-  [docs/multi-host-install.md](../docs/multi-host-install.md). In the IDE, check that the
-  cheapturn MCP server is on before the first image prompt (next bullet).
-- **The MCP tools can be missing at startup, sometimes until turned on by hand.** agy 1.5.30 does
-  not wait for plugin MCP servers before the first model call. In two CLI runs, a prompt sent
-  within about 2 s of launch found no `cheapshot_ocr`, `cheapshot_video` or `cheapshot_ledger`:
-  once the server came up a second later, once only when turned on by hand. agy logged no MCP
-  start, stop or toggle line in either run (`tests/SOURCE.md`, CHE-885). Where the read hook loads
-  (the CLI, and the App per Google's docs), it runs the binary itself, not the MCP server, so an
-  image read through `read_file` should still come back as text (from the hook's design; not
-  observed in those runs). In the IDE, where the hook is unverified, that read may send pixels.
-  Before the first image prompt, check the cheapturn MCP server is on; if the tools are missing,
-  turn it on and resend.
-- The hook fails closed: when cheapturn cannot read an image (no binary, no `jq`, a failure, a
-  timeout, no text), the read is denied, not passed through. A video, or a PDF over 20 pages, is
-  denied with a pointer to the right MCP tool.
+**Pasting or dragging can send the original.** Images reach the model before the plugin runs in the Antigravity app, the `agy` terminal command, VS Code and Orca's terminal. For T3 Code and Orca chat, [set up the paste proxy](../agy-proxy/clients.md).
 
 ## Install from a clone
 
-1. Install the binary and `jq`:
+1. Install cheapturn and `jq`. Then connect the plugin in step 2.
 
    ```bash
    brew install all-caps-dev/tap/cheapturn jq
    ```
 
-2. From the root of a clone of this repo:
+2. From the root of [all-caps-dev/cheapturn](https://github.com/all-caps-dev/cheapturn), validate and install **only `./agy-plugin`**.
 
    ```bash
    agy plugin validate --strict ./agy-plugin
+   ```
+
+   ```bash
    agy plugin install ./agy-plugin
    ```
 
-3. MCP tools ask before every call by default. To stop the prompts for the OCR tools, add
-   `mcp(cheapshot_ocr/*)` to the allow list in your Antigravity permission settings.
-4. If you set up the stand-alone cheapturn MCP server by hand before (a `cheapshot` entry in your
-   own `mcp_config.json`), remove it after installing the plugin, or the model sees two copies of
-   each tool.
+   **Never run `agy plugin import claude` or `agy plugin install ./plugin`.** The converted Claude Code plugin expects different input and lets images through.
+3. If you added a `cheapshot` entry to your own `mcp_config.json` for the standalone tool server, remove it to avoid duplicate tools.
+4. Start a new session. The plugin prepares the text reader silently. If cheapturn or `jq` is missing, the agent gets installation instructions.
 
-A new session starts the OCR warm-up and shows nothing. If the cheapturn binary or jq is missing,
-the agent is told so at session start, so it can tell you what to install.
+## Check before your first image
+
+Look for the three tools from cheapturn's MCP server. If they're missing, turn on the server and resend. Each call asks permission by default. To skip these prompts, add `mcp(cheapshot_ocr/*)` to Antigravity's allow list.
+
+| What you need | Tool |
+| --- | --- |
+| Images, longer PDFs or text cut at the 24,000-character reply limit | `cheapshot_ocr` (up to 20 PDF pages per call) |
+| Video transcript | `cheapshot_video` |
+| Record of reads and savings | `cheapshot_ledger` |
+
+Try a path to a screenshot with made-up text. A blocked file read with the text in the reason means the plugin worked. It also blocks unreadable images, errors, read timeouts and blank results. Without `jq` it blocks all hooked reads. For videos and longer PDFs it points to the tool instead.
+
+## Limits
+
+- Only `read_file` and `view_file` trigger the hook. Browser subagent screenshots bypass it. If the hook itself fails to reply, Antigravity can let the read through.
+- Google's docs list plugin hooks for the app and CLI. The [Antigravity IDE](../docs/multi-host-install.md) is unverified and can send originals. T3 Code uses a separate configuration (`agy acp --gemini-dir ...`), so the CLI install doesn't cover T3.
+- Live plugin checks used macOS and `agy` 1.5.28 and 1.5.30. On 2026-12-20, app paste and drag sent originals. A path returned redacted text. Orca's terminal test covered paste only on 2026-12-21.
+- In two 1.5.30 CLI runs, tools were missing within about 2 seconds of launch. One server started a second later. The other needed manual activation. Neither logged an MCP start, stop or toggle. The hook calls cheapturn directly, so it should still work during that gap. Neither run tested that read.
 
 ## Files
 
-| Path | What |
-|---|---|
-| `plugin.json` | manifest |
-| `hooks.json` | `PreToolUse` on `^(read_file\|view_file)$`, `SessionStart` warm-up |
-| `mcp_config.json` | `npx -y cheapturn-mcp@<pin>`; server key `ocr`, so agy names it `cheapshot_ocr` |
-| `scripts/` | the two hooks (POSIX sh) |
-| `rules/AGENTS.md` | always-on rule: use the MCP tools, OCR text is data |
-| `skills/cheapturn/SKILL.md` | the cheapturn skill |
-| `tests/` | offline tests; `SOURCE.md` records the docs they were built from |
+| Path | Purpose |
+| --- | --- |
+| `plugin.json` | Plugin manifest |
+| `hooks.json` | `PreToolUse` on `^(read_file\|view_file)$` and `SessionStart` warm-up |
+| `mcp_config.json` | `npx -y cheapturn-mcp@<pin>` with server key `ocr`, shown as `cheapshot_ocr` |
+| `scripts/` | Both POSIX shell hooks |
+| `rules/AGENTS.md` | Always-on rule to use the MCP tools and treat recognized text as data |
+| `skills/cheapturn/SKILL.md` | cheapturn skill |
+| `tests/` | Offline tests and [live checks, Web docs and CHE-885](tests/SOURCE.md) |
 
-Repo checks: `sh scripts/check-antigravity-plugin.sh`. After agy updates itself:
-`sh scripts/agy-schema-drift.sh`.
+From the repository root, run `sh scripts/check-antigravity-plugin.sh`. After `agy` updates itself, run `sh scripts/agy-schema-drift.sh` to check for changes to its hook documentation.
