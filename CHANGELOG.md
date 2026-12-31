@@ -45,6 +45,7 @@ The first release under the name cheapturn. Ships with Claude Code plugin 0.3.10
 
 ### Fixed
 
+- After a paste or drag, the `cheapshot` plugin no longer answers as if `#pixels` had been typed (cheapshot-paste 0.1.7).
 - An image named with `@` in a Claude Code prompt, such as `@shot.png`, no longer goes to Claude as the picture (Claude Code plugin 0.3.8; the binary is unchanged). Claude Code puts an `@` file into the message without a Read, so the Read hook never saw it.
   - The plugin now keeps an image, a PDF or a notebook named with `@` out of the message and tells Claude to open it with Read, so Claude gets the redacted text, as for a plain path. If cheapturn is missing, the Read is refused and Claude gets neither the picture nor the text.
   - `#pixels` in the same prompt makes a masked copy of an image named with `@`. Before, the original went out.

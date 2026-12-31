@@ -376,7 +376,7 @@ class NoText extends Error {
 
 /** The block the model gets for an image that read as empty twice and was not sent. */
 export function emptyNotice(label: string): string {
-  return `[${label}: cheapturn found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with #pixels. Do not open the image file yourself.]`
+  return `[${label}: cheapturn found no readable text, even after a retry. It may be a photo or an OCR miss. The image was NOT sent. If you need to see it, ask the user first; they can resend it with \`#pixels\`. Do not open the image file yourself.]`
 }
 
 /**
@@ -784,7 +784,7 @@ export const T3_ATTACHMENTS = '.t3/userdata/attachments'
 /** Level 04: what the model reads in place of the withheld attachments. */
 export function withheldNotice(n: number, pixelsAsked: boolean): string {
   const s = n === 1 ? '' : 's'
-  const pixels = pixelsAsked ? ' #pixels was typed, but at level 04 it needs #cheapturn-allow first.' : ''
+  const pixels = pixelsAsked ? ' `#pixels` was typed, but at level 04 it needs #cheapturn-allow first.' : ''
   return `[cheapturn: ${n} attachment${s} withheld at level 04 (lockdown): no pixels, no text.${pixels} Do not open any attachment file. If you need ${n === 1 ? 'it' : 'them'}, ask the user; they type #cheapturn-allow and attach again.]`
 }
 
@@ -1151,7 +1151,7 @@ export function layoutBlock(
     const snip = b.snippet.length > 24 ? `${b.snippet.slice(0, 23)}…` : b.snippet
     const offset = (b.minX + b.maxX) / 2 - width / 2
     out.push(
-      `${i + 1}. ${which} "${snip}": x ${r(b.minX)}-${r(b.maxX)}, y ${r(b.minY)}-${r(b.maxY)}; ` +
+      `${i + 1}. ${which} "${neutralise(snip)}": x ${r(b.minX)}-${r(b.maxX)}, y ${r(b.minY)}-${r(b.maxY)}; ` +
         `margins L${r(b.minX)} R${r(width - b.maxX)}; centre ${signed(offset)} (${signed((offset * 100) / width)}%); ${alignmentOf(b, width, blocks)}`,
     )
   })
@@ -1240,7 +1240,7 @@ export function warmIfStale(deps: Pick<Deps, 'run' | 'getHome'>, hasImages: bool
  * this line. The image itself is never sent.
  */
 export function notSentNotice(n: number, why: string): string {
-  return `[cheapturn: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]`
+  return `[cheapturn: ${n} image${n === 1 ? '' : 's'} not sent (${why}). Paste again, or add \`#pixels\` to send a masked copy. Do not open the image file yourself.]`
 }
 
 /**
@@ -2093,13 +2093,17 @@ export function readingStatus(n: number): string {
 /**
  * One line after the OCR blocks from level 01 up: the person approves
  * pixels, never the model.
+ *
+ * `#pixels` sits in backticks here and in every notice the model gets. Bare, after a space,
+ * the cheapshot plugin's prompt hook reads it in the resubmit as the person asking for a
+ * masked copy (keywordMode, PixelsPrompt.swift).
  */
 export const ASK_FIRST_NOTE =
-  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with secrets painted black. Do not request or open the image file yourself.]'
+  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with `#pixels` for a copy with secrets painted black. Do not request or open the image file yourself.]'
 
 /** ASK_FIRST_NOTE while `cheapshot redaction off` is on: a #pixels copy has nothing painted. */
 export const ASK_FIRST_OFF_NOTE =
-  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with #pixels for a copy with nothing hidden, since redaction is off. Do not request or open the image file yourself.]'
+  '[cheapturn: if this text is too unclear and you need to see the image, ask the user first; they can resend it with `#pixels` for a copy with nothing hidden, since redaction is off. Do not request or open the image file yourself.]'
 
 /**
  * `Image #N (filename)`, or `Image #N` alone from level 02 up, where no file name is shown

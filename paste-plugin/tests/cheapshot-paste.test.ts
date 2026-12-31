@@ -620,7 +620,7 @@ describe('core', () => {
     expect(h.submits[0]?.text).toBe(
       'what does this say?\n\n' +
         '[cheapturn: 1 image not sent (cheapturn did not finish in ' + WRAPPER_TIMEOUT_MS / 1000 + ' s). ' +
-        'Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]',
+        'Paste again, or add `#pixels` to send a masked copy. Do not open the image file yourself.]',
     )
   })
 
@@ -1052,9 +1052,22 @@ describe('core', () => {
     expect(LOCK.startsWith(TMP + '/')).toBe(false)
   })
 
+  test('a drag with no #pixels: nothing the model gets reads as a typed #pixels to the other plugin\'s prompt hook', async () => {
+    // The rule of PixelsPrompt.keywordMode: at the start or after a space, and no letter, digit or _ after it.
+    const typedPixels = /(^|\s)#pixels(?![\p{L}\p{N}_])/iu
+    const h = harness(argv => ok(cheapshotJson(argv.slice(2))), { text: 'ok' }, { mode: 'none' })
+    await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), bottom().next)
+    expect(h.submits[0]!.text).toContain(ASK_FIRST_NOTE)
+    for (const text of [h.submits[0]!.text, ASK_FIRST_OFF_NOTE, emptyNotice('Image #1'), notSentNotice(1, 'x'), withheldNotice(1, true),
+      layoutBlock('Image #1', { width: 400, height: 200 }, [{ text: 'try #pixels to show the agent the image', bbox: [1, 2, 100, 20] }])!]) {
+      expect(text).toContain('#pixels')
+      expect(text).not.toMatch(typedPixels)
+    }
+  })
+
   test('helpers', () => {
     expect(notSentNotice(1, 'x')).toBe(
-      '[cheapturn: 1 image not sent (x). Paste again, or add #pixels to send a masked copy. Do not open the image file yourself.]',
+      '[cheapturn: 1 image not sent (x). Paste again, or add `#pixels` to send a masked copy. Do not open the image file yourself.]',
     )
     expect(notSentText('  ', 3, 'y')).toBe(notSentNotice(3, 'y'))
     expect(heldBack('x')).toBe(
@@ -1955,7 +1968,7 @@ describe('level 04', () => {
     await createHandler(h.deps)(submitted({ text: 'colours? #pixels', attachments: [IMAGE] }), b.next)
     expect(b.entered).toHaveLength(0)
     expect(text(h)).toBe('colours?\n\n' + withheldNotice(1, true))
-    expect(withheldNotice(1, true)).toContain('#pixels was typed, but at level 04 it needs #cheapturn-allow first.')
+    expect(withheldNotice(1, true)).toContain('`#pixels` was typed, but at level 04 it needs #cheapturn-allow first.')
   })
 
   test('#cheapturn-allow: writes the 0600 timestamp, this prompt runs at 01, marker stripped', async () => {
