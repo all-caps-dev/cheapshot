@@ -1791,6 +1791,11 @@ case "$(printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 # Pre-push review: the commands printed for the user spell a dash path absolute (from the
 # working directory), since `allow` has no "--" form and refuses an argument that starts with "-".
 case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"cheapturn allow '$PWD/-dash.png'"*) pass "dash path: user's allow command is absolute";; *) fail "dash path allow command: $o";; esac
+# A program older than 0.8.0 has only the name cheapshot: the commands for a person must exist there.
+fresh
+mkdir "$T/oldbin"; ln -s "$fake/cheapshot" "$T/oldbin/cheapshot"
+o=$(input "-dash.png" | PATH="$T/oldbin:$NOBIN_PATH" FAKE_EXIT=2 FAKE_STDERR='cheapshot: unknown option --' ${HOOK_SH:-sh} "$hook" 2>/dev/null); denied "old program only"
+case "$(printf '%s' "$o" | jq -r '.systemMessage')" in *"cheapturn allow"*) fail "old program only: names a command it lacks: $o";; *"cheapshot allow '$PWD/-dash.png'"*) pass "old program only: the allow command uses its name";; *) fail "old program only: allow command: $o";; esac
 # The absolute entry `cheapshot allow` writes for that command matches a Read of the relative path.
 fresh
 grant "$(($(date +%s) + 200))" "$PWD/-dash.pdf" > "$G/allow"
@@ -3012,7 +3017,7 @@ fi
 [ -f "\$TMPDIR/compiled" ] && [ "\${READ_HANGS:-0}" = 0 ] || sleep 60
 exec "$fake/cheapshot" "\$@"
 EOF
-chmod +x "$ROOT/cold-bin/cheapshot"
+chmod +x "$ROOT/cold-bin/cheapshot"; cp "$fake/cheapturn" "$ROOT/cold-bin/"
 first_hook() { # $1 the warm-up's seconds, $2 the test budget
   t0=$(date +%s)
   o=$(input /tmp/shot.png | PATH="$ROOT/cold-bin:$PATH" WARM_S=$1 CHEAPSHOT_NO_WARM=0 CHEAPSHOT_TEST_HOOK_BUDGET=$2 ${HOOK_SH:-sh} "$hook" 2>/dev/null)

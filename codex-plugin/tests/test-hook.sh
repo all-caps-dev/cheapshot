@@ -385,6 +385,14 @@ fresh
 input /tmp/shot.png > "$TMPDIR/in"; o=$(cd "$fake" && env PATH=".:$NOBIN_PATH" "$HS" "$hook" <"$TMPDIR/in" 2>"$TMPDIR/stderr"); code=$?
 check_contract "relative PATH entry"; has_reason "relative PATH entry" "not installed"; not_called "relative PATH entry"
 
+# A program older than 0.8.0 has only the name cheapshot: the commands for a person must exist there.
+fresh
+mkdir "$T/oldbin"; ln -s "$fake/cheapshot" "$T/oldbin/cheapshot"
+input /tmp/shot.png > "$TMPDIR/in"; run_path "$T/oldbin:$NOBIN_PATH"
+check_contract "old program only"
+has_msg "old program only" "cheapshot allow '/tmp/shot.png'"
+has_msg "old program only" "cheapshot mask '/tmp/shot.png'"
+
 # 13. OCR status. Empty text always denies (a photo too: no pass in Codex); flagged text goes through.
 fresh
 input /tmp/shot.png > "$TMPDIR/in"; run FAKE_EMPTY_TEXT=1

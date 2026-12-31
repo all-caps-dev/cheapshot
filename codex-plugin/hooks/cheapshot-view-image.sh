@@ -92,6 +92,11 @@ reply() {
   exit 0
 }
 
+# The name to print in commands for a person. A program older than 0.8.0 has only the name
+# cheapshot, which is also the one this hook runs.
+cli=cheapshot
+command -v cheapturn >/dev/null 2>&1 && cli=cheapturn
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing. The matcher already limits this hook to view_image, so every
   # call is denied with a fixed reply. The model's reason names no fix; the user's does.
@@ -239,9 +244,9 @@ case "$path" in -*) sep="--" ;; esac
 cpath="$rpath"
 # Shell-quoted path for the commands the user is shown: macOS screenshot names carry spaces.
 qp() { jq -rn --arg p "$cpath" '$p | @sh'; }
-noext_allow=" (This file has no extension, so cheapturn allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and view that path.)"
+noext_allow=" (This file has no extension, so $cli allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and view that path.)"
 with_noext_allow() {
-  case "$1" in *"cheapturn allow "*) [ -z "$ext" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;; esac
+  case "$1" in *"$cli allow "*) [ -z "$ext" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;; esac
   printf '%s' "$1"
 }
 
@@ -412,7 +417,7 @@ failed() {
   mdeny="cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
     deny "cheapturn could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapturn: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapturn --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
+         "cheapturn: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run $cli --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ ! -e "$rpath" ] && [ ! -L "$rpath" ] && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # Nothing to keep out, but view_image must not run on a name the hook did not read: if a file
     # appeared there before the tool ran, it would go to the model unread.
@@ -422,23 +427,23 @@ failed() {
     deny "$mdeny" "cheapturn: $1 Denied view_image on $path in text-only mode."
   elif [ -n "$sep" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
     deny "$mdeny" \
-         "cheapturn: this cheapturn binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied view_image on $path. Update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapturn allow $qpath")"
+         "cheapturn: this cheapturn binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied view_image on $path. Update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif [ "$timeout_hint" = 1 ]; then
     deny "$mdeny" \
-         "cheapturn: $1 Denied view_image on $path. Run it again to retry, or crop it to the part you need and view that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapturn allow $qpath")"
+         "cheapturn: $1 Denied view_image on $path. Run it again to retry, or crop it to the part you need and view that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
     deny "$mdeny" \
-         "cheapturn: $path is too tall to read: $band_msg. Denied view_image on $path. Crop or split it into shorter images and view those, or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapturn allow $qpath")"
+         "cheapturn: $path is too tall to read: $band_msg. Denied view_image on $path. Crop or split it into shorter images and view those, or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif [ -z "$older_type" ] && [ -f "$rpath" ] && [ "$rpath" = "${rpath%%"$nl"*}" ] \
        && /usr/bin/grep -qxF "cheapshot: cannot read $rpath" "$errf" 2>/dev/null; then
     # A newer image name (.raw, .hdr, .dcm ...) or no extension: often not an image at all, and a
     # file that will not decode cannot be allowed either. Name the redacted text route, to the
     # user only.
     deny "cheapturn could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
-         "cheapturn: $path will not decode as an image. Denied view_image on $path. If it is not an image, its text can be read with redaction: cheapturn --text $qpath. If it is an image, convert it to PNG and view that copy."
+         "cheapturn: $path will not decode as an image. Denied view_image on $path. If it is not an image, its text can be read with redaction: $cli --text $qpath. If it is an image, convert it to PNG and view that copy."
   else
     deny "$mdeny" \
-         "cheapturn: $1$(err_detail) Denied view_image on $path. Fix the install (brew reinstall all-caps-dev/tap/cheapturn; run cheapturn $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapturn allow $qpath")"
+         "cheapturn: $1$(err_detail) Denied view_image on $path. Fix the install (brew reinstall all-caps-dev/tap/cheapturn; run $cli $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   fi
 }
 
@@ -857,7 +862,7 @@ fi
 
 oldallow="$tmp/cheapshot-allow"
 if [ "$text_only" != 1 ] && [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
-  mask_note="(There is a recent $oldallow, where cheapturn no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapturn allow or mask, that binary is older than this plugin: update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run the command again.)"
+  mask_note="(There is a recent $oldallow, where cheapturn no longer looks for allow or mask entries, so nothing in it was used. If you just ran $cli allow or mask, that binary is older than this plugin: update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run the command again.)"
 fi
 
 # Every read passes --all-rules, so what the agent sees gets every built-in redaction rule. Flags
@@ -986,7 +991,7 @@ nt_stale=
 if [ -z "$text" ]; then
   # Nothing recognised. Every empty result denies: the pixels may hold text OCR missed, and even
   # a photo with no text may carry location metadata. The user can look and allow it once.
-  maskhint=" (or cheapturn mask $qpath for a copy with any text it finds blacked out, then give the agent the path it prints after \"masked: \")"
+  maskhint=" (or $cli mask $qpath for a copy with any text it finds blacked out, then give the agent the path it prints after \"masked: \")"
   [ "$mask_ok" = 1 ] || maskhint=""
   extra=""
   case " $ocr " in
@@ -1005,7 +1010,7 @@ if [ -z "$text" ]; then
   fi
   [ "$mask_ok" != 1 ] && [ -z "$extra" ] && extra=" $mask_upgrade"
   deny "cheapturn: $why, so the pixels were kept out. If you need the picture, ask the user to approve it; do not read it another way." \
-       "cheapturn: $why, so view_image was denied. Look at the image first. To show the agent the picture once, as a copy with no location or camera metadata, run in a terminal: $(with_noext_allow "cheapturn allow $qpath$maskhint").$extra$nt_stale"
+       "cheapturn: $why, so view_image was denied. Look at the image first. To show the agent the picture once, as a copy with no location or camera metadata, run in a terminal: $(with_noext_allow "$cli allow $qpath$maskhint").$extra$nt_stale"
 fi
 
 # Text was found but OCR was retried, came back thin, or reported no clear status: the redacted
@@ -1023,9 +1028,9 @@ user_ok="Done: read as text."
 user_line="cheapturn: $user_ok $it image tokens -> $tt text tokens."
 if [ "$text_only" != 1 ]; then
   model_line="$model_line If you need the pixels for layout, ask the user to approve it."
-  user_line="$user_line To show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+  user_line="$user_line To show the agent the pixels, run in a terminal: $cli allow $qpath"
   if [ "$mask_ok" = 1 ]; then
-    user_line="$user_line (or cheapturn mask $qpath for a copy with the redacted and low-confidence lines blacked out, then give the agent the path it prints after \"masked: \")"
+    user_line="$user_line (or $cli mask $qpath for a copy with the redacted and low-confidence lines blacked out, then give the agent the path it prints after \"masked: \")"
   else
     user_line="$user_line $mask_upgrade"
   fi

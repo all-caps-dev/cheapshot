@@ -2315,6 +2315,8 @@ describe('layout', () => {
       { label: 'Image #2', text: '', textTokens: 0, imageTokens: 0, redactions: 0, pending: true },
     ]) + `\n\n${REPEAT_LINE_REQUEST}${savingsLine(100, 5)}`
     expect(visiblePaste(text)).toBe('two shots\n\ncheapturn -95% (100→5 tok), 1 secret redacted, 1 image NOT sent')
+    // A session from before the rename has the old name in its stored text: the same short line.
+    expect(visiblePaste(text.replace(/cheapturn/g, 'cheapshot'))).toBe(visiblePaste(text))
   })
 
   test('size not in the header: sips answers; sips fails too: no layout block, the paste still goes on', async () => {

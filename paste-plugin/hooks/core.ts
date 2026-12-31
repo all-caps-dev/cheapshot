@@ -1985,15 +1985,15 @@ export function buildText(typed: string, images: readonly OcrImage[], level: Lev
   return [stripAttachmentPaths(typed, true), ...blocks, ...(note ? [note] : [])].filter(s => s !== '').join('\n\n')
 }
 
-/** An OCR block header buildText wrote; group 1 is the redaction count, group 2 is set when redaction was off. */
-const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by cheapturn: OCR text, (?:no secrets found|(\d+) secrets? redacted|(redaction is OFF))\]$/gm
+/** An OCR block header buildText wrote, also under the old name in a resumed session; group 1 is the redaction count, group 2 is set when redaction was off. */
+const OCR_HEADER = /^\[Image #\d+[^\n]*, read on device by (?:cheapturn|cheapshot): OCR text, (?:no secrets found|(\d+) secrets? redacted|(redaction is OFF))\]$/gm
 
 /** A pendingNotice or emptyNotice block: an image of the paste that was NOT sent. */
-const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by cheapturn|cheapturn found no readable text)/gm
+const NOT_SENT_HEADER = /^\[Image #\d+(?: \([^()\n]*\))?: (?:still being read on device by (?:cheapturn|cheapshot)|(?:cheapturn|cheapshot) found no readable text)/gm
 
 /** The savings line the model is asked to repeat, at the very end: groups 1 and 2 are text and image tokens. */
 const REPEAT_FIGURES = new RegExp(
-  `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}cheapturn: [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
+  `\\n\\n${REPEAT_LINE_REQUEST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:cheapturn|cheapshot): [^\\n]*  ~([\\d,]+) vs ~([\\d,]+) tokens$`,
 )
 
 /**
@@ -2013,7 +2013,7 @@ export function visiblePaste(text: string): string {
   const first = /(?:^|\n\n)\[Image #1(?: \([^()\n]*\))?[:,] /g
   let start: number | undefined
   for (const match of text.matchAll(first)) start = match.index
-  if (start === undefined || !text.includes(', read on device by cheapturn: OCR text, ', start)) return text
+  if (start === undefined || !/, read on device by (?:cheapturn|cheapshot): OCR text, /.test(text.slice(start))) return text
   const rest = text.slice(start)
   const headers = [...rest.matchAll(OCR_HEADER)]
   const figures = REPEAT_FIGURES.exec(rest)

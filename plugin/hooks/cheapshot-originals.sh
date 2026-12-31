@@ -35,7 +35,8 @@ trap 'exit 1' HUP INT TERM
 # Strict mode promises that only a terminal allow or CHEAPSHOT_PASSTHROUGH=1
 # releases pixels, and a hook cannot prove a person typed this.
 if [ "${CHEAPSHOT_STRICT:-0}" = 1 ]; then
-  o_block "cheapturn: #originals is off under CHEAPSHOT_STRICT=1. To send an original, run cheapturn allow <path> in a terminal."
+  cli=cheapshot; command -v cheapturn >/dev/null 2>&1 && cli=cheapturn
+  o_block "cheapturn: #originals is off under CHEAPSHOT_STRICT=1. To send an original, run $cli allow <path> in a terminal."
   exit 0
 fi
 if [ "${CHEAPSHOT_PASSTHROUGH:-0}" = 1 ]; then

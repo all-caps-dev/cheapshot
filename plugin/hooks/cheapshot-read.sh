@@ -260,6 +260,11 @@ raw_kind() {
   return 0
 }
 
+# The name to print in commands for a person. A program older than 0.8.0 has only the name
+# cheapshot, which is also the one this hook runs.
+cli=cheapshot
+command -v cheapturn >/dev/null 2>&1 && cli=cheapturn
+
 # The binary is not on PATH: never installed, or away for a moment while Homebrew upgrades it. The
 # model's reason names no fix; the user's message ends with $gone_fix. Neither holds a character
 # JSON would need escaped, since the jq-missing branch prints them in static JSON.
@@ -525,9 +530,9 @@ pdf_name=
 qp() { if [ -n "$tgt_img" ]; then jq -rn --arg p "$t" '$p | @sh'; else jq -rn --arg p "$cpath" '$p | @sh'; fi; }
 img_allow=" (This .pdf name links to an image, so the allow command above names the image itself: run it, then Read that path. An allow made through the .pdf name is not honoured.)"
 txt_allow=" (This .pdf name links to a file that is neither an image nor a PDF: Read the target by its own name instead; the allow command above is not needed.)"
-noext_allow=" (This file has no extension, so cheapturn allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
+noext_allow=" (This file has no extension, so $cli allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and Read it.)"
 with_img_allow() {
-  case "$1" in *"cheapturn allow "*)
+  case "$1" in *"$cli allow "*)
     # An extensionless image target (doc.pdf -> blob) cannot be allowed by name either (review).
     [ -n "$tgt_txt" ] && [ -n "$tgt_img" ] && { printf '%s%s' "$1" "$txt_allow"; return; }
     [ -n "$tgt_img" ] && [ -z "$te" ] && { printf '%s%s' "$1" "$noext_allow"; return; }
@@ -799,15 +804,15 @@ out_of_time() {
   else
     why="cheapturn: could not read $path in time: the read passed the hook's $budget s budget, so the hook stopped it before Claude Code's 120 s hook timeout (which would send the file unredacted)."
   fi
-  run="cheapturn $qpath"
-  { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && run="$run (for a big PDF, a page range at a time: cheapturn --pages 1-5 $qpath)"
+  run="$cli $qpath"
+  { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && run="$run (for a big PDF, a page range at a time: $cli --pages 1-5 $qpath)"
   if [ "$strict" = 1 ]; then
     setting_up && deny_setting_up
     deny "cheapturn could not read $path in time, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
-         "$why Strict mode denied the Read. For the redacted text, run cheapturn directly in a terminal: $run"
+         "$why Strict mode denied the Read. For the redacted text, run $cli directly in a terminal: $run"
   else
     ask "cheapturn can't read this $fmt in time. Send it anyway?" \
-        "$why Yes sends the $fmt to the agent as it is, with no redaction; no keeps it out. For the redacted text, run cheapturn directly in a terminal: $run"
+        "$why Yes sends the $fmt to the agent as it is, with no redaction; no keeps it out. For the redacted text, run $cli directly in a terminal: $run"
   fi
   exit 0
 }
@@ -980,7 +985,7 @@ failed() {
     # The line that says why, never a warning printed before it. With no temp file there is none.
     f_rl=$(/usr/bin/grep -E -m1 "$rules_re" "$errf" 2>/dev/null | cut -c12-200)
     deny "cheapturn could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapturn: a rules file is broken${f_rl:+ ($f_rl)}. Denied the Read of $path. Run cheapturn --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
+         "cheapturn: a rules file is broken${f_rl:+ ($f_rl)}. Denied the Read of $path. Run $cli --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ -n "$pdf_name" ] && [ -n "${pages:-}" ] \
        && /usr/bin/grep -q '^cheapshot: .* has no pages$' "$errf" 2>/dev/null; then
     # CHE-835: PDFSource.openChecked checks the page count before the range, so a platform
@@ -1012,13 +1017,13 @@ failed() {
     # same version will not help, an update will (PR #21 review).
     qpath=$(qp)
     deny "cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapturn: this cheapturn binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied the Read of $path. Update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), or look at the image and, to show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+         "cheapturn: this cheapturn binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied the Read of $path. Update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), or look at the image and, to show the agent the pixels, run in a terminal: $cli allow $qpath"
   elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 2 ]; then
     # CHE-400: the tgt_pdf timeout (set in out_of_time). The binary reads the target as a PDF, so a
     # page range is what reads faster; there is no image to crop. The model is told neither.
     qpath=$(qp)
     deny "cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapturn: $1 Denied the Read of $path. For the redacted text, run cheapturn directly in a terminal, a page range at a time: cheapturn --all-rules --pages 1-5 $qpath"
+         "cheapturn: $1 Denied the Read of $path. For the redacted text, run $cli directly in a terminal, a page range at a time: $cli --all-rules --pages 1-5 $qpath"
   elif [ -z "$pdf_name" ] && [ "${timeout_hint:-0}" = 1 ]; then
     # CHE-147: the binary's own Vision timeout on an image (set in out_of_time). Nothing about
     # the install is broken: a retry may work, and the pixels still need a person's
@@ -1028,14 +1033,14 @@ failed() {
     qpath=$(qp)
     setting_up && deny_setting_up
     deny "cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapturn: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+         "cheapturn: $1 Denied the Read of $path. Run it again to retry, or crop it to the part you need and read that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: $cli allow $qpath"
   elif [ -z "$pdf_name" ] && band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
     # CHE-221: the image is taller than the bands cover (OCR.swift, Bands.maxBands). Nothing about
     # the install is broken and a retry or reinstall reads it no better, so name the size limit:
     # crop or split it, or allow it once. The model is told neither.
     qpath=$(qp)
     deny "cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapturn: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+         "cheapturn: $path is too tall to read: $band_msg. Denied the Read of $path. Crop or split it into shorter images and read those, or look at the image and, to show the agent the pixels, run in a terminal: $cli allow $qpath"
   elif [ -z "$pdf_name" ] && [ -z "$older_type" ] && [ -z "${tgt_pdf:-}" ] \
        && [ -f "$rpath" ] && [ "$rpath" = "${rpath%%"$nl"*}" ] \
        && /usr/bin/grep -qxF "cheapshot: cannot read $rpath" "$errf" 2>/dev/null; then
@@ -1046,13 +1051,13 @@ failed() {
     # goes to the user only (Neon, third round): a Bash run would sidestep a Read deny rule.
     qpath=$(jq -rn --arg p "$cpath" '$p | @sh')
     deny "cheapturn could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
-         "cheapturn: $path will not decode as an image. Denied the Read of $path. If it is not an image, its text can be read with redaction: cheapturn --text $qpath. If it is an image, convert it to PNG and read that copy."
+         "cheapturn: $path will not decode as an image. Denied the Read of $path. If it is not an image, its text can be read with redaction: $cli --text $qpath. If it is an image, convert it to PNG and read that copy."
   elif [ -z "$pdf_name" ]; then
     # The user can fix the install, or look at the image and allow it once. `cheapshot allow`
     # needs the binary to start, which a crash during OCR does not rule out.
     qpath=$(qp)
     deny "cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way." \
-         "cheapturn: $1$(err_detail) Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapturn; run cheapturn $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+         "cheapturn: $1$(err_detail) Denied the Read of $path. Fix the install (brew reinstall all-caps-dev/tap/cheapturn; run $cli $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: $cli allow $qpath"
   elif [ "$strict" = 1 ]; then
     deny "cheapturn could not read $path, and strict mode keeps the pixels out. Tell the user; do not retry another way." \
          "cheapturn: $1 Strict mode denied the Read of $path."
@@ -1063,13 +1068,13 @@ failed() {
     # out here, so this must not fail open: the pixels would skip the built-in redaction too.
     qpath=$(qp)
     deny "cheapturn could not check its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapturn: $1 The hook could not make a temp file in $errf_where to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix that folder, or fix the rules file or unset CHEAPSHOT_RULES; run cheapturn $qpath in a terminal to see the error."
+         "cheapturn: $1 The hook could not make a temp file in $errf_where to catch the binary's error, and CHEAPSHOT_RULES is set, so a broken rules file cannot be ruled out. Denied the Read of $path. Fix that folder, or fix the rules file or unset CHEAPSHOT_RULES; run $cli $qpath in a terminal to see the error."
   elif [ "$errf" = /dev/null ] && [ -n "${pages:-}" ] && [ "${ed_none:-0}" != 1 ]; then
     # CHE-822: no temp file, so the out-of-range check above could not see the binary's error. A
     # failed run with pages may be a range past the PDF's end, so it must not fail open either. Not
     # for unreadable output from a run that exited 0 (ed_none): a range past the end never gets one.
     deny "cheapturn could not read pages $pages of $path. Tell the user; do not retry another way." \
-         "cheapturn: $1 The hook could not make a temp file in $errf_where to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix that folder, or run cheapturn --pages $pages $(qp) in a terminal to see the error."
+         "cheapturn: $1 The hook could not make a temp file in $errf_where to catch the binary's error, so a pages range past the end of the PDF cannot be ruled out. Denied the Read of $path. Fix that folder, or run $cli --pages $pages $(qp) in a terminal to see the error."
   else
     range_hint=
     [ -n "$pages" ] || range_hint=' For redacted text instead, answer no and ask the agent to Read a page range (for example pages: "1-5").'
@@ -1243,7 +1248,7 @@ read_copies() {
     # CHE-920: priv_dir refuses a read-copies inside $TMPDIR or /tmp before it looks at what is there.
     rc_fix="it is inside \$TMPDIR ($tmp) or /tmp, which other programs you run can write: set CHEAPSHOT_HOME to a folder outside them"
   elif [ ! -e "$readdir" ] && [ ! -L "$readdir" ]; then
-    rc_fix="it could not be made: the cheapturn folder ${grants%/grants} must exist and be yours to write (running cheapturn allow or mask once in a terminal makes it)"
+    rc_fix="it could not be made: the cheapturn folder ${grants%/grants} must exist and be yours to write (running $cli allow or mask once in a terminal makes it)"
   elif [ -L "$readdir" ] || [ ! -d "$readdir" ] || [ ! -O "$readdir" ]; then
     rc_fix="it is a symlink, not a folder, or another user's: remove it"
   else
@@ -1632,7 +1637,7 @@ fi
 oldallow="$tmp/cheapshot-allow"
 # CHE-855 review: find looks at that one path (-prune), never lists $TMPDIR, which an agent can fill.
 if [ -z "$mask_note" ] && [ -n "$(find "$tmp/cheapshot-allow" -prune -type f -mmin -5 2>/dev/null)" ]; then
-  mask_note="(There is a recent $oldallow, where cheapturn no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapturn allow or mask, that binary is older than this plugin: update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run the command again.)"
+  mask_note="(There is a recent $oldallow, where cheapturn no longer looks for allow or mask entries, so nothing in it was used. If you just ran $cli allow or mask, that binary is older than this plugin: update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run the command again.)"
 fi
 
 # CHE-903 #originals: a person approved one unredacted view of this image with
@@ -1890,13 +1895,13 @@ if { [ -n "$pdf_name" ] || [ -n "$tgt_pdf" ]; } && [ -z "$pages" ]; then
       # (#141 review: whether Read honours pages on an image name was never measured). So a long
       # PDF behind an image-named link is denied in every mode, with the terminal page range.
       deny "$path links to a PDF with $count pages. Tell the user; do not retry another way." \
-           "cheapturn: $path links to a PDF with $count pages, too long to read as-is. For $rt of a range, run from Bash: cheapturn --all-rules --pages 1-5 $path"
+           "cheapturn: $path links to a PDF with $count pages, too long to read as-is. For $rt of a range, run from Bash: $cli --all-rules --pages 1-5 $path"
     elif [ "$strict" = 1 ]; then
       deny "$path has $count pages. Read it again with pages (for example pages: \"1-5\") to get $rt of a range." \
            "cheapturn: $path has $count pages; strict mode asked the agent for a page range."
     else
       ask "This PDF has $count pages. For $rt instead, answer no and ask the agent to Read a page range (for example pages: \"1-5\"). Send it to the model as-is with embedded images unredacted?" \
-          "cheapturn: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For $rt, run cheapturn --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
+          "cheapturn: $path has $count pages. If you allow this Read, the model will receive the PDF as-is with embedded images unredacted. For $rt, run $cli --all-rules --pages 1-5 $(qp) in a terminal (if it says \"unknown option --all-rules\", omit that flag)."
     fi
     exit 0
   fi
@@ -2046,7 +2051,7 @@ if [ -z "$text" ]; then
     nt_stale=
     [ "${stale:-0}" = 1 ] && nt_stale=" The allow entry for this file came from an older cheapturn binary and was not honoured; update cheapturn, then run allow again."
     deny "cheapturn found no text in $path, and Read would show this file type as raw bytes with its metadata, so it was kept out. Tell the user; do not retry another way." \
-         "cheapturn: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: cheapturn allow $qpath (if allow does not say it made a copy, update cheapturn first: brew update && brew upgrade all-caps-dev/tap/cheapturn).$nt_stale"
+         "cheapturn: no text in $path, and Claude Code's Read shows a .$type_ext file as raw bytes, metadata included, not as pixels. Denied the Read of $path. To show the agent the picture once, as a copy with no location, camera or date metadata, run in a terminal: $cli allow $qpath (if allow does not say it made a copy, update cheapturn first: brew update && brew upgrade all-caps-dev/tap/cheapturn).$nt_stale"
     exit 0
   fi
   if [ "$masked_path" = 1 ]; then
@@ -2100,7 +2105,7 @@ if [ -z "$text" ]; then
   # to decode PDF bytes as an image.
   # Below 0.6.1, or on an unknown version, the user is told to update before masking, and the
   # mask command is not named (see mask_ok above).
-  maskhint=" (or cheapturn mask $qpath for a copy with any text it finds blacked out)"
+  maskhint=" (or $cli mask $qpath for a copy with any text it finds blacked out)"
   [ "$mask_ok" = 1 ] || maskhint=""
   { [ "$ext" = pdf ] || [ -n "$tgt_pdf" ]; } && maskhint=""
   if [ "$mask_ok" != 1 ] && [ "$ext" != pdf ] && [ -z "$tgt_pdf" ]; then
@@ -2111,7 +2116,7 @@ if [ -z "$text" ]; then
     esac
   fi
   deny "cheapturn: $why, so the pixels were kept out. Tell the user; do not read it another way." \
-       "cheapturn: $why, so the Read was denied. Look at the image first. To show the agent the pixels, run in a terminal: cheapturn allow $qpath$maskhint.$extra"
+       "cheapturn: $why, so the Read was denied. Look at the image first. To show the agent the pixels, run in a terminal: $cli allow $qpath$maskhint.$extra"
   exit 0
 fi
 
@@ -2160,7 +2165,7 @@ savings() {
 qpath=$(qp)
 say=""
 user_ok="Done: read as text."
-user_line="cheapturn: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: cheapturn allow $qpath"
+user_line="cheapturn: $user_ok $it image tokens -> $tt text tokens. To show the agent the pixels, run in a terminal: $cli allow $qpath"
 # The result shape picks the checks above, but mask refuses any .pdf name (Runner.swift checks the
 # path's own extension, with no link resolution), so a .pdf with an image-shaped or ambiguous
 # result still gets the ask-the-user line. So does an image-named link to a .pdf: mask would pass
@@ -2190,7 +2195,7 @@ elif selection=$(remember_image 2>/dev/null) && [ -n "$selection" ]; then
     user_line="cheapturn: Read as text. #pixels to show the agent $selection"
   fi
   if [ "${stale:-0}" = 1 ]; then
-    user_line="$user_line. For the original, run in a terminal: cheapturn allow $qpath"
+    user_line="$user_line. For the original, run in a terminal: $cli allow $qpath"
   fi
 else
   model_line="cheapturn: $it image tokens -> $tt text tokens. If you need the layout, ask the user to type #pixels with $qpath (or #pixels raw to request the original)."

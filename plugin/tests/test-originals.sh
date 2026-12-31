@@ -37,7 +37,7 @@ fi
 case "$*" in --note-passthrough*) exit 0 ;; esac
 exec "$FAKE_BIN" "$@"
 EOF
-chmod +x "$root/bin/cheapshot"
+chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
 export PATH="$root/bin:$PATH"
 
 start_session() { echo '{"session_id":"s1"}' | sh "$hooks/cheapshot-warm.sh" session; }

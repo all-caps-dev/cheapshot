@@ -34,7 +34,7 @@ if [ "$(printf '%s' "$out" | jq -r '.images[0].status // empty' 2>/dev/null)" = 
 fi
 printf '%s\n' "$out"
 EOF
-  chmod +x "$root/bin/cheapshot"
+  chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
   PATH="$root/bin:$PATH"
 else
   mkdir "$root/bin"
@@ -71,7 +71,7 @@ if [ "$1" = prompt-pixels ]; then
 fi
 exec "$FAKE_BIN" "$@"
 EOF
-  chmod +x "$root/bin/cheapshot"
+  chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
   PATH="$root/bin:$PATH"
 fi
 export PATH
