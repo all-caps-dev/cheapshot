@@ -128,6 +128,7 @@ KEEP_IN = [
     (SHELL, r"(?<=[\w}\"'*>])/cheapshot(?![\w/-])(?<!all-caps-dev/cheapshot)(?<!/tap/cheapshot)", CALL),
     (["Makefile"], r"bin-path\)/cheapshot\b", "code names: the SwiftPM product"),
     (HOOKS, r"\bcli=cheapshot\b", "names the command an old version has"),
+    (["mcp/src/*.ts", "paste-plugin/hooks/core.ts"], r"\|\| command -v cheapshot\b|\bcheapshot --(?:list-rules|rules)\b", "names the command an old version has"),
     (["*/tests/test-hook.sh"], r"\bcheapshot (?:allow|mask) '", "tests of the command an old version has"),
     (HOOKS + TESTS, r"'(?:s/)?\^(?:try: )?cheapshot\b[^']*'", STDERR),
     (HOOKS + TESTS, r"'cheapshot(?:: unknown option| prompt-pixels )[^']*'", STDERR),

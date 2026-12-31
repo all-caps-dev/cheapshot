@@ -16,7 +16,7 @@ export const RUN_TIMEOUT_MS = 10 * 60 * 1000;
  *  that ignores or blocks on SIGTERM cannot hold the call open either. */
 export const KILL_GRACE_MS = 5 * 1000;
 const INSTALL = "Install it: brew install all-caps-dev/tap/cheapturn"
-  + '. Already installed? Set CHEAPSHOT_BIN to the path that "command -v cheapturn" prints, then restart the app';
+  + '. Already installed? Set CHEAPSHOT_BIN to the path that "command -v cheapturn || command -v cheapshot" prints, then restart the app';
 
 /** Runs the cheapshot binary found on PATH (or CHEAPSHOT_BIN) and captures everything. Never throws
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other

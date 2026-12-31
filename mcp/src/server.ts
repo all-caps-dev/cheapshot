@@ -356,9 +356,10 @@ export const REDACTION_OFF_NOTE = "redaction is OFF (cheapturn redaction off), s
 export const REDACTION_UNCONFIRMED = "cheapturn did not confirm the text was redacted, and did not say the user turned " +
   "redaction off, so nothing was returned. Tell the user to update cheapturn; do not read the file another way.";
 
-/** The reply when the binary's stderr is, or may be, a rules file's error. */
+/** The reply when the binary's stderr is, or may be, a rules file's error. Its command has the name
+ *  this server runs, which old and new versions both have. */
 export const RULES_FILE_BROKEN = "cheapturn: a rules file is broken, so nothing was read. Its error is not shown here, " +
-  "because it can quote a rule. Tell the user to run cheapturn --list-rules in a terminal to see the error and fix " +
+  "because it can quote a rule. Tell the user to run cheapshot --list-rules in a terminal to see the error and fix " +
   "the file (with the same CHEAPSHOT_RULES value, if this server's settings set one); do not read the file another way.";
 
 /** A stderr line the binary prints when a rules file cannot load: the opening both hooks deny on. */

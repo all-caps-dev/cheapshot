@@ -1322,8 +1322,9 @@ export function createHandler(deps: Deps) {
 
     // Exit 2 with no output: most often an older binary refusing --via auto_ocr, but also a
     // rules file that is not valid or any other uncaught error. The wrapper drops stderr.
+    // The command has the name this plugin runs, which old and new versions both have.
     if (ran.exitCode === EX_USAGE && ran.stdout.trim() === '') {
-      throw new PassThrough('cheapturn refused its arguments (exit 2): needs cheapturn 0.7.1 or newer; on a newer binary, run `cheapturn --rules ~/.config/cheapshot/redaction-rules.json <image>` in a terminal to see why (for example a rules file that is not valid)')
+      throw new PassThrough('cheapturn refused its arguments (exit 2): needs cheapturn 0.7.1 or newer; on a newer binary, run `cheapshot --rules ~/.config/cheapshot/redaction-rules.json <image>` in a terminal to see why (for example a rules file that is not valid)')
     }
 
     // cheapshot exits non-zero when any file failed (its JSON then has a per-file error).
