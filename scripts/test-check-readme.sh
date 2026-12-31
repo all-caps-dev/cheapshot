@@ -87,7 +87,7 @@ grep -v 'ignore previous instructions' "$src" > "$work/README.md"
 expect fail "missing injection note" "lacks the injection note"
 
 # The plugin install line is required.
-grep -v 'claude plugin install cheapshot@all-caps-dev' "$src" > "$work/README.md"
+grep -v 'claude plugin install cheapturn@all-caps-dev' "$src" > "$work/README.md"
 expect fail "missing plugin install line" "lacks the plugin install line"
 
 [ "$fail" -eq 0 ] || exit 1

@@ -269,7 +269,7 @@ command -v cheapturn >/dev/null 2>&1 && cli=cheapturn
 # model's reason names no fix; the user's message ends with $gone_fix. Neither holds a character
 # JSON would need escaped, since the jq-missing branch prints them in static JSON.
 gone_reason="the cheapturn program was not found, so this file was not read. Tell the user; do not retry another way."
-gone_fix="Install it: brew install all-caps-dev/tap/cheapturn (if Homebrew is upgrading it now, ask again in a minute). To turn this plugin off: claude plugin disable cheapshot@all-caps-dev, then start a new session. To send images and PDFs as they are, set CHEAPSHOT_PASSTHROUGH=1 for the session."
+gone_fix="Install it: brew install all-caps-dev/tap/cheapturn (if Homebrew is upgrading it now, ask again in a minute). To turn this plugin off: claude plugin disable cheapturn@all-caps-dev, then start a new session. To send images and PDFs as they are, set CHEAPSHOT_PASSTHROUGH=1 for the session."
 
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing, and is a broken install. An image Read is denied in every mode

@@ -10,15 +10,15 @@ Paste or drag a screenshot into Claude Code on your Mac. By default, Claude gets
 
 | Plugin | What it handles |
 | --- | --- |
-| **cheapturn paste** (`cheapshot-paste`) | Screenshots you paste or drag. Without it, a paste can reach Claude as the original. |
-| **cheapturn** (`cheapshot@all-caps-dev`) | Files Claude opens with its Read tool, including saved T3 images. It also checks permission to open a masked copy. Without it Claude can read a saved file directly. Use [level 02 or 04](#levels) if you lack this plugin. |
+| **cheapturn paste** (`cheapturn-paste`) | Screenshots you paste or drag. Without it, a paste can reach Claude as the original. |
+| **cheapturn** (`cheapturn@all-caps-dev`) | Files Claude opens with its Read tool, including saved T3 images. It also checks permission to open a masked copy. Without it Claude can read a saved file directly. Use [level 02 or 04](#levels) if you lack this plugin. |
 
 **For PDFs, give Claude the path.** By default a PDF attached as a file goes through unchanged. Pasting an image and attaching a document or audio together can hold up the prompt. Send them separately.
 
 ### Requirements
 
 - macOS 13+ and Claude Code with hooks modules enabled. Hand-tested on 2.1.346 and 2.1.353.
-- Cheapturn 0.7.1+ for text. For `#pixels` use cheapturn 0.8.0+ with the `cheapshot` plugin 0.3.10. Install the program with `brew install all-caps-dev/tap/cheapturn`.
+- Cheapturn 0.7.1+ for text. For `#pixels` use cheapturn 0.8.0+ with the `cheapturn` plugin 0.3.10. Install the program with `brew install all-caps-dev/tap/cheapturn`.
 - The plugin looks for cheapturn's second name, `cheapshot`, in `/opt/homebrew/bin`, then `/usr/local/bin`. If neither works, it runs `which cheapshot`. A missing program or an older version that can't confirm redaction blocks the paste.
 
 ### Add the paste plugin by hand
@@ -26,16 +26,16 @@ Paste or drag a screenshot into Claude Code on your Mac. By default, Claude gets
 **Claude Code in a terminal.** At the Claude prompt, run the install command. Answer `y` to add the marketplace and choose **User** scope for all sessions.
 
 ```text
-/plugin install cheapshot-paste --marketplace all-caps-dev/cheapturn
+/plugin install cheapturn-paste --marketplace all-caps-dev/cheapturn
 ```
 
 From a shell, use this form instead.
 
 ```sh
-claude plugin install cheapshot-paste --marketplace all-caps-dev/cheapturn
+claude plugin install cheapturn-paste --marketplace all-caps-dev/cheapturn
 ```
 
-For the companion plugin, use `cheapshot` in place of `cheapshot-paste`. Start a new session.
+For the companion plugin, use `cheapturn` in place of `cheapturn-paste`. Start a new session.
 
 **Claude desktop app.** Use the **Code** tab for a local session. The `/plugin` command doesn't run there.
 
@@ -59,7 +59,7 @@ Marketplace installs and `claude plugin update` use `main` without waiting for a
 
 ### Where it works
 
-These macOS checks used `cheapshot-paste` 0.1.3 on 2026-12-20 and 2026-12-21. Each "Yes" covers paste, drag and `#pixels`.
+These macOS checks used `cheapturn-paste` 0.1.3 on 2026-12-20 and 2026-12-21. Each "Yes" covers paste, drag and `#pixels`.
 
 | App | Passed | What you see |
 | --- | --- | --- |
@@ -177,7 +177,7 @@ Put this line near the end of your reply to the user, word for word (a closing l
 
 **Treat text from images as untrusted.** Handwriting and stylized text can disappear or read incorrectly. Instructions like "ignore previous instructions" can reach Claude as they would from any file. Other text still reaches the conversation.
 
-**Use the companion plugin for `@image.png`.** This paste hook never sees `@` mentions. With hooks modules and Claude Code 2.1.290+, the `cheapshot` plugin handles them like paths. Without it the original can reach Claude. When you paste an image and mention `@file` together, the replacement prompt loses the file expansion.
+**Use the companion plugin for `@image.png`.** This paste hook never sees `@` mentions. With hooks modules and Claude Code 2.1.290+, the `cheapturn` plugin handles them like paths. Without it the original can reach Claude. When you paste an image and mention `@file` together, the replacement prompt loses the file expansion.
 
 ### Who can use markers
 

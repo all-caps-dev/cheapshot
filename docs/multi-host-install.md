@@ -21,7 +21,7 @@ One live check is open: CHE-800, the maintainer's own Antigravity retest. Until 
 
 | Surface | Install step | Status |
 |---|---|---|
-| CLI | `brew install all-caps-dev/tap/cheapturn`, then `cheapturn setup`, then start a new session. By hand, in place of setup: `claude plugin marketplace add all-caps-dev/cheapturn`, then `claude plugin install cheapshot@all-caps-dev` and `claude plugin install cheapshot-paste@all-caps-dev --scope user`. | confirmed |
+| CLI | `brew install all-caps-dev/tap/cheapturn`, then `cheapturn setup`, then start a new session. By hand, in place of setup: `claude plugin marketplace add all-caps-dev/cheapturn`, then `claude plugin install cheapturn@all-caps-dev` and `claude plugin install cheapturn-paste@all-caps-dev --scope user`. | confirmed |
 | Desktop app | Nothing extra: the Code tab runs Claude Code and loads the same plugin. | confirmed |
 | T3 Code | Nothing extra: T3 Code's Claude provider runs Claude Code underneath, so the plugin above reaches it with hooks, skill and MCP tools. | confirmed |
 

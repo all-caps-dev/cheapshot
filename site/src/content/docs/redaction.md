@@ -236,7 +236,7 @@ Rules can also come from another file:
 - `--rules <file>` names a file for one run.
 - `$CHEAPSHOT_RULES` names a file for every run. The Claude Code Read hook and the MCP server follow it
   too. See [Custom rules in Claude Code](/claude-code/#custom-rules).
-- For pasted images, the `cheapshot-paste` plugin uses `~/.config/cheapshot/redaction-rules.json`
+- For pasted images, the `cheapturn-paste` plugin uses `~/.config/cheapshot/redaction-rules.json`
   in place of the files above, if that file exists.
 
 When you write a rule:
@@ -280,7 +280,7 @@ Reads through the plugins and the MCP server use every built-in rule, whatever y
 
 | Read | Built-in rules that run |
 |---|---|
-| Claude Code Read hook, Codex hook, `cheapshot-paste` (0.1.7 or later), cheapturn-mcp, `cheapturn mask` | Always all of them |
+| Claude Code Read hook, Codex hook, `cheapturn-paste` (0.1.7 or later), cheapturn-mcp, `cheapturn mask` | Always all of them |
 | `cheapturn` run in a terminal, `--clipboard`, `cheapturn redact` | The ones your file leaves on |
 
 Custom rules apply to both.
@@ -361,11 +361,11 @@ After Claude reads an image by path, type `#pixels` to let it see the picture. C
 masked copies of up to four recent images it read, newest first. Add a file path to choose one image. The
 steps are on the [Claude Code page](/claude-code/#masked-images).
 
-For an image you paste, the separate [`cheapshot-paste` plugin](/claude-code/#pasted-images) sends redacted
-text. Type `#pixels` in the same prompt to send a masked copy (cheapshot-paste 0.1.3 or later; older
+For an image you paste, the separate [`cheapturn-paste` plugin](/claude-code/#pasted-images) sends redacted
+text. Type `#pixels` in the same prompt to send a masked copy (cheapturn-paste 0.1.3 or later; older
 versions sent the original with nothing covered).
 
-What follows applies only to the `cheapshot` plugin's Read hook:
+What follows applies only to the `cheapturn` plugin's Read hook:
 
 > **Would `#pixels` show secrets?** Mostly no. `#pixels` sends a masked copy: every secret its rules catch in the image is covered with a black box before the model sees it. All of this is with redaction on: after [`cheapturn redaction off`](#turn-redaction-off), nothing in the copy is covered.
 >

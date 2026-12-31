@@ -6,7 +6,7 @@
 // the rest: the text, the redaction, every switch, and the refusal when cheapshot is missing.
 //
 // It needs Claude Code 2.1.290 (`prompt.mention`). An older one does not load this module and says
-// so; the hooks in hooks.json still run there. That is why this is not in cheapshot-paste: an
+// so; the hooks in hooks.json still run there. That is why this is not in cheapturn-paste: an
 // event name an older Claude Code does not know would stop that whole plugin from loading.
 
 import type { Register } from 'claude-code'

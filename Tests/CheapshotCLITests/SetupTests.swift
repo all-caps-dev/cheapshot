@@ -58,8 +58,8 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(first.code, 0, first.err)
         let expected = [
             "plugin marketplace add all-caps-dev/cheapturn",
-            "plugin install cheapshot@all-caps-dev --scope user",
-            "plugin install cheapshot-paste@all-caps-dev --scope user",
+            "plugin install cheapturn@all-caps-dev --scope user",
+            "plugin install cheapturn-paste@all-caps-dev --scope user",
         ]
         XCTAssertEqual(claude.changes, expected)
         let question = first.out.range(of: "Go ahead?")!.lowerBound
@@ -76,11 +76,11 @@ final class SetupTests: XCTestCase {
 
     func testAPluginThatDidNotGoInIsNotProtected() throws {
         let claude = FakeClaude()
-        claude.lost = "cheapshot-paste@all-caps-dev"
+        claude.lost = "cheapturn-paste@all-caps-dev"
         let result = try setup(claude)
         XCTAssertEqual(result.code, 1)
         XCTAssertTrue(result.err.contains("Not protected yet: "), result.err)
-        XCTAssertTrue(result.err.contains("cheapshot-paste@all-caps-dev"), result.err)
+        XCTAssertTrue(result.err.contains("cheapturn-paste@all-caps-dev"), result.err)
         XCTAssertFalse(result.out.contains("\nProtected: "), result.out)
     }
 
@@ -116,13 +116,13 @@ final class SetupTests: XCTestCase {
         XCTAssertFalse(result.out.contains("\nProtected"), result.out)
     }
 
-    /// Both plugins are in and on, but this cheapshot-paste sends the original image on `#pixels`.
+    /// Both plugins are in and on, but this cheapturn-paste sends the original image on `#pixels`.
     func testAnOldPastePluginIsNotProtected() throws {
         let old = FakeClaude()
         old.version = "0.1.2"
         let outdated = try setup(old)
         XCTAssertEqual(outdated.code, 1)
-        XCTAssertTrue(outdated.err.contains("claude plugin update cheapshot-paste@all-caps-dev"), outdated.err)
+        XCTAssertTrue(outdated.err.contains("claude plugin update cheapturn-paste@all-caps-dev"), outdated.err)
         XCTAssertFalse(outdated.out.contains("\nProtected: "), outdated.out)
     }
 

@@ -9,7 +9,7 @@
 # has its models loaded before the agent reads a real image. The cold refusal in the Read hook
 # stays as the backstop.
 #
-# Ported from the cheapshot-paste mod (its warmUp and warmIfStale, 2026-11-22): at most one
+# Ported from the cheapturn-paste mod (its warmUp and warmIfStale, 2026-11-22): at most one
 # warm-up every 90 s (measured there: warm after 30, 60 and 120 s idle, cold at 240 s), session
 # start and prompts share the throttle, and a prompt with an image skips it. Differences: the
 # throttle is one stamp file per user, not a per-session clock, so it holds across sessions; and

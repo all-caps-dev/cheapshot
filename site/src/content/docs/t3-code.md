@@ -4,8 +4,8 @@ description: Set up both Claude Code plugins in T3 Code. Read a screenshot by pa
 ---
 
 [T3 Code](https://github.com/pingdotgg/t3code) uses the Claude Code login,
-skills and plugins on your Mac. In Claude threads, the `cheapshot` plugin
-reads files by path. You need `cheapshot-paste` for attached images.
+skills and plugins on your Mac. In Claude threads, the `cheapturn` plugin
+reads files by path. You need `cheapturn-paste` for attached images.
 
 Using [Codex or Antigravity](#other-models-in-t3-code)? **Send text only
 in the first message.** T3 can send attachments to the model that writes
@@ -46,7 +46,7 @@ the rest, as in `#pixels to show the agent shot.png, a.png +2`.
 ## Attached images
 
 :::caution
-Without the `cheapshot-paste` plugin, an attachment can
+Without the `cheapturn-paste` plugin, an attachment can
 go straight to Claude, secrets included. Even `#pixels` in the same message
 cannot hide it. [Type the file path](#read-a-screenshot) instead.
 :::
@@ -57,7 +57,7 @@ a screenshot in a new Claude thread. By default Claude gets redacted text
 and layout hints. T3 shows the result in a
 `Prompt dropped by a hook:` notice.
 
-With `cheapshot-paste` 0.1.3 or later, include `#pixels` in the same
+With `cheapturn-paste` 0.1.3 or later, include `#pixels` in the same
 message to send a masked copy. If masking fails, cheapturn tries to
 send text instead. **Update any copy in T3's `--plugin-dir` too.**
 An older copy there sent the original in testing.
@@ -100,13 +100,13 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add all-caps-dev/chea
 Install the file plugin.
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot@all-caps-dev
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapturn@all-caps-dev
 ```
 
 Install the paste plugin for that account.
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapshot-paste@all-caps-dev --scope user
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install cheapturn-paste@all-caps-dev --scope user
 ```
 
 ## Other models in T3 Code

@@ -18,7 +18,7 @@ with the command that fixes it, printed under the table.
 
 | Check | Installed copy | Compared with |
 |---|---|---|
-| Claude Code plugins | every `cheapshot` and `cheapshot-paste` entry in each Claude home's `plugins/installed_plugins.json` | `plugin/`, `paste-plugin/` (version and every file but `tests/`) |
+| Claude Code plugins | every `cheapturn` and `cheapturn-paste` entry in each Claude home's `plugins/installed_plugins.json` | `plugin/`, `paste-plugin/` (version and every file but `tests/`) |
 | `--plugin-dir` copies | folders that running `claude` processes load with `--plugin-dir`, plus `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | the same folders |
 | Antigravity plugin | `~/.gemini/config/plugins/cheapshot` | `agy-plugin/` |
 | Codex image guard | `/etc/codex/cheapshot/guard.py`, `cheapshot-view-image.sh` (sha256) | `codex-guard/guard.py`, `codex-plugin/hooks/cheapshot-view-image.sh` |

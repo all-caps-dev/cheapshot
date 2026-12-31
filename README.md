@@ -27,11 +27,11 @@ Homebrew alone protects nothing. `cheapturn setup` does the rest. It shows what 
 ```bash
 brew install all-caps-dev/tap/cheapturn
 claude plugin marketplace add all-caps-dev/cheapturn
-claude plugin install cheapshot@all-caps-dev
-claude plugin install cheapshot-paste@all-caps-dev --scope user
+claude plugin install cheapturn@all-caps-dev
+claude plugin install cheapturn-paste@all-caps-dev --scope user
 ```
 
-Either way, start a new session afterwards. Sessions already open are not protected. Next: [check that it works](https://docs.cheapturn.app/install/#try-it), [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it). Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working.
+Either way, start a new session afterwards. Sessions already open are not protected. Next: [check that it works](https://docs.cheapturn.app/install/#try-it), [what is covered](https://docs.cheapturn.app/install/#what-is-covered), [how to update](https://docs.cheapturn.app/install/#update), and [how to remove it](https://docs.cheapturn.app/install/#remove-it). Cheapturn was called cheapshot until version 0.8.0. If you installed it under that name, [swap the plugins](https://docs.cheapturn.app/install/#already-have-cheapshot-the-old-name). Settings still start with `CHEAPSHOT_`.
 
 **What you need:** a Mac on macOS 13 or newer (it does not run on Linux or Windows), [Homebrew](https://brew.sh), Claude Code 2.1.346 or newer, and a paid Claude plan or a Claude Console account. The plugin's MCP tools need Node 22 or newer. Video reading needs ffmpeg. Updated Node, Codex or an app since? See [after updates](https://docs.cheapturn.app/install/#after-updates).
 
@@ -128,7 +128,7 @@ For a file on your Mac, give Claude the path: `Read /Users/you/Desktop/shot.png`
 >
 > These are limits on the plugin, not a sandbox. They do not hold for an agent that can run any command as you, change files outside your project without asking, or send prompts into your session and read the replies.
 
-The list above is about files Claude opens by path, which the `cheapshot` plugin handles. Pasted images go through the other plugin, [`cheapshot-paste`](paste-plugin/README.md). Type `#pixels` in the same prompt as a pasted image, and Claude gets a masked copy of it to open once.
+The list above is about files Claude opens by path, which the `cheapturn` plugin handles. Pasted images go through the other plugin, [`cheapturn-paste`](paste-plugin/README.md). Type `#pixels` in the same prompt as a pasted image, and Claude gets a masked copy of it to open once.
 
 ## More ways to use it
 

@@ -8,9 +8,9 @@ for f in .claude-plugin/marketplace.json plugin/.claude-plugin/plugin.json plugi
   jq -e . "$f" >/dev/null || { echo "$f is not valid JSON"; exit 1; }
 done
 test "$(jq -r .name .claude-plugin/marketplace.json)" = "all-caps-dev" || { echo "marketplace name must be all-caps-dev"; exit 1; }
-test "$(jq -r '.plugins[0].name' .claude-plugin/marketplace.json)" = "cheapshot" || { echo "marketplace plugin name must be cheapshot"; exit 1; }
+test "$(jq -r '.plugins[0].name' .claude-plugin/marketplace.json)" = "cheapturn" || { echo "marketplace plugin name must be cheapturn"; exit 1; }
 test "$(jq -r '.plugins[0].source' .claude-plugin/marketplace.json)" = "./plugin" || { echo "marketplace source must be ./plugin"; exit 1; }
-test "$(jq -r .name plugin/.claude-plugin/plugin.json)" = "cheapshot" || { echo "plugin name must be cheapshot"; exit 1; }
+test "$(jq -r .name plugin/.claude-plugin/plugin.json)" = "cheapturn" || { echo "plugin name must be cheapturn"; exit 1; }
 jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' plugin/.claude-plugin/plugin.json >/dev/null || { echo "plugin.json needs a semver version"; exit 1; }
 # Claude Code offers an update from the marketplace entry's version, so the two must agree
 # or the plugin shows an update that never arrives.
@@ -80,17 +80,17 @@ if grep -o 'cheapturn-mcp@[0-9][0-9.]*' install/AGENT-INSTALL.md | grep -vxF "$w
 test "$(jq -r .mcpServers plugin/.claude-plugin/plugin.json)" = "./.mcp.json" || { echo "plugin.json mcpServers pointer wrong"; exit 1; }
 test -x plugin/scripts/cheapshot-statusline.sh || { echo "status line script is not executable"; exit 1; }
 plugin/tests/test-statusline.sh
-# The second plugin, cheapshot-paste (a hooks module). Its tests need `claude plugin test`, which
+# The second plugin, cheapturn-paste (a hooks module). Its tests need `claude plugin test`, which
 # CI does not have, so only the manifests are checked here.
 paste=paste-plugin/.claude-plugin/plugin.json
 for f in "$paste" paste-plugin/hooks/hooks.json; do
   jq -e . "$f" >/dev/null || { echo "$f is missing or not valid JSON"; exit 1; }
 done
-test "$(jq -r .name "$paste")" = "cheapshot-paste" || { echo "paste-plugin name must be cheapshot-paste"; exit 1; }
-test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .source' .claude-plugin/marketplace.json)" = "./paste-plugin" \
-  || { echo "marketplace source for cheapshot-paste must be ./paste-plugin"; exit 1; }
-test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .version' .claude-plugin/marketplace.json)" = "$(jq -r .version "$paste")" \
-  || { echo "marketplace.json cheapshot-paste version must equal paste-plugin plugin.json version"; exit 1; }
+test "$(jq -r .name "$paste")" = "cheapturn-paste" || { echo "paste-plugin name must be cheapturn-paste"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapturn-paste") | .source' .claude-plugin/marketplace.json)" = "./paste-plugin" \
+  || { echo "marketplace source for cheapturn-paste must be ./paste-plugin"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapturn-paste") | .version' .claude-plugin/marketplace.json)" = "$(jq -r .version "$paste")" \
+  || { echo "marketplace.json cheapturn-paste version must equal paste-plugin plugin.json version"; exit 1; }
 jq -e '.modules == ["./register.ts"]' paste-plugin/hooks/hooks.json >/dev/null || { echo "paste-plugin hooks.json must name ./register.ts"; exit 1; }
 echo "ok: plugin manifests"
 

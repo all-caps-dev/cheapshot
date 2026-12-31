@@ -15,14 +15,14 @@ enum Setup {
     static let oldSource = "all-caps-dev/cheapshot"
     /// Each plugin and what it covers. Both are needed: one reads files, the other reads pastes.
     static let plugins = [
-        (id: "cheapshot@all-caps-dev", covers: "image files Claude opens by path"),
-        (id: "cheapshot-paste@all-caps-dev", covers: "screenshots you paste or drag"),
+        (id: "cheapturn@all-caps-dev", covers: "image files Claude opens by path"),
+        (id: "cheapturn-paste@all-caps-dev", covers: "screenshots you paste or drag"),
     ]
-    /// The oldest Claude Code cheapshot-paste was hand-tested on (paste-plugin/README.md). The kind
+    /// The oldest Claude Code cheapturn-paste was hand-tested on (paste-plugin/README.md). The kind
     /// of plugin it is needs 2.1.287 (https://code.claude.com/docs/en/plugins/mods); nobody has
     /// tested a paste on anything older than this, so an older one is not called protected.
     static let minimumClaude = "2.1.346"
-    /// cheapshot-paste before this sends the original image on `#pixels` (paste-plugin/README.md).
+    /// cheapturn-paste before this sends the original image on `#pixels` (paste-plugin/README.md).
     static let minimumPaste = "0.1.3"
 
     /// What the outside world does for setup; tests pass stubs.
@@ -81,7 +81,7 @@ enum Setup {
         let missing = try notInstalled(claude)
         var steps: [[String]] = []
         if !known { steps.append(["plugin", "marketplace", "add", source]) }
-        // A marketplace added long ago may not list cheapshot-paste yet, so refresh it first.
+        // A marketplace added long ago may not list cheapturn-paste yet, so refresh it first.
         else if !missing.isEmpty { steps.append(["plugin", "marketplace", "update", marketplace]) }
         // `install` also turns on a plugin that is installed but off.
         steps += missing.map { ["plugin", "install", $0.id, "--scope", "user"] }
@@ -188,7 +188,7 @@ enum Setup {
         return rows
     }
 
-    /// An older cheapshot-paste is installed and on, but its `#pixels` sends the original image.
+    /// An older cheapturn-paste is installed and on, but its `#pixels` sends the original image.
     private static func checkPasteVersion(_ claude: ([String]) -> (code: Int32, out: String, err: String)) throws {
         let paste = plugins[1].id
         let row = try list(claude, ["plugin", "list", "--json"]).first {
@@ -196,7 +196,7 @@ enum Setup {
         }
         let version = row?["version"] as? String ?? "of an unknown version"
         guard version.first?.isNumber == true, version.compare(minimumPaste, options: .numeric) != .orderedAscending else {
-            throw NotYet(why: "cheapshot-paste \(version) is installed, and before \(minimumPaste) `#pixels` sends the original image.\nRun these, then `cheapturn setup` again:\n  claude plugin marketplace update \(marketplace)\n  claude plugin update \(paste)")
+            throw NotYet(why: "cheapturn-paste \(version) is installed, and before \(minimumPaste) `#pixels` sends the original image.\nRun these, then `cheapturn setup` again:\n  claude plugin marketplace update \(marketplace)\n  claude plugin update \(paste)")
         }
     }
 
@@ -248,7 +248,7 @@ enum Setup {
         }
     }
 
-    /// The paste level file when it holds 00, the one level where cheapshot-paste sends some pictures
+    /// The paste level file when it holds 00, the one level where cheapturn-paste sends some pictures
     /// as they are (paste-plugin/README.md, "Levels"). The person chose it, so setup says so and goes on.
     private static func openPasteLevel(_ io: CLIIO) -> String? {
         let file = io.home + "/.config/cheapshot/paste-mode"

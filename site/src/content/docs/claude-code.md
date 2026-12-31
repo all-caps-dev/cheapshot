@@ -26,8 +26,8 @@ plugins. The name after `@` identifies the marketplace.
 
 | Plugin | What it reads |
 | --- | --- |
-| `cheapshot-paste@all-caps-dev` | Screenshots you paste or drag into a message |
-| `cheapshot@all-caps-dev` | Files you name by path, including PDFs |
+| `cheapturn-paste@all-caps-dev` | Screenshots you paste or drag into a message |
+| `cheapturn@all-caps-dev` | Files you name by path, including PDFs |
 
 **Start a new session.** In the desktop app, quit with **Command-Q** and
 reopen it first. The [first read](#the-first-read-after-an-install) can take
@@ -36,7 +36,7 @@ company settings can block plugins. The same plugins run in VS Code,
 [T3 Code](/t3-code/), Orca and Herdr. See [tested apps](/install/#supported-apps).
 
 :::caution
-Without `cheapshot-paste`, pasted or dragged screenshots go to Claude
+Without `cheapturn-paste`, pasted or dragged screenshots go to Claude
 unchanged, secrets included. The plugins don't cover desktop **Chat** or
 **Cowork**, claude.ai, mobile or cloud sessions. [Check what's covered](/install/#what-is-covered).
 :::
@@ -94,7 +94,7 @@ look for a line like this one.
 cheapturn: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
 ```
 
-The desktop app folds this into **used plugin cheapshot**. When you get
+The desktop app folds this into **used plugin cheapturn**. When you get
 the `#pixels` hint, the plugin asks Claude to repeat the saving near the
 end of its reply. For totals, ask "How many tokens has cheapturn saved?"
 The `cheapshot_ledger` tool checks the [ledger](/ledger/), the record
@@ -135,7 +135,7 @@ Use `#pixels` when Claude needs the picture. Claude gets one view of a
 cheapturn finds.
 
 :::caution
-[Update the plugins](/install/#update) first. **Versions of `cheapshot-paste`
+[Update the plugins](/install/#update) first. **Versions of `cheapturn-paste`
 before 0.1.3 sent the original unmasked.** For paths, use plugin 0.3.10
 and cheapturn 0.8.0 or later. With [redaction turned off](/redaction/#turn-redaction-off),
 nothing is covered.
@@ -259,11 +259,11 @@ To turn off individual features, set one of these for Claude Code.
 To remove both plugins, run these two commands in Terminal.
 
 ```bash
-claude plugin uninstall cheapshot@all-caps-dev
+claude plugin uninstall cheapturn@all-caps-dev
 ```
 
 ```bash
-claude plugin uninstall cheapshot-paste@all-caps-dev
+claude plugin uninstall cheapturn-paste@all-caps-dev
 ```
 
 Start a new session. In the desktop app, quit with **Command-Q** and
@@ -279,11 +279,11 @@ For example, you might see `cheapturn: 41.2k saved`.
    from your settings. In Terminal with `jq`, use this command.
 
    ```bash
-   cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapshot@all-caps-dev") | .installPath')/scripts/cheapshot-statusline.sh" ~/.claude/cheapshot-statusline.sh
+   cp "$(claude plugin list --json | jq -r '.[] | select(.id=="cheapturn@all-caps-dev") | .installPath')/scripts/cheapshot-statusline.sh" ~/.claude/cheapshot-statusline.sh
    ```
 
    Without `jq`, copy it by hand from
-   `~/.claude/plugins/cache/all-caps-dev/cheapshot/<version>/scripts/cheapshot-statusline.sh`.
+   `~/.claude/plugins/cache/all-caps-dev/cheapturn/<version>/scripts/cheapshot-statusline.sh`.
    Replace `<version>` with your installed plugin version.
 
 2. Add this `statusLine` entry to `~/.claude/settings.json` unless you already have one.
@@ -311,7 +311,7 @@ macOS update, macOS takes about 30 seconds to prepare Vision. If the file
 wasn't sent, ask again in a minute.
 
 For a file by path, Claude Code shows `cheapturn: checking the file (the first image after an install can take about 30 seconds)`.
-For a paste, `cheapshot-paste` 0.1.5 or later waits for setup and shows
+For a paste, `cheapturn-paste` 0.1.5 or later waits for setup and shows
 `cheapturn: getting ready on this Mac, about 30 seconds` in the terminal.
 The desktop app and T3 Code show nothing until the paste is ready.
 
@@ -326,7 +326,7 @@ missing from `PATH`, image and PDF Reads stop unless you set
 | Homebrew is upgrading cheapturn | Try the Read again in a minute. |
 | You never installed the program | Run `brew install all-caps-dev/tap/cheapturn`. |
 | The installation is broken | Run `brew reinstall all-caps-dev/tap/cheapturn`. |
-| You removed the program on purpose | Run `claude plugin disable cheapshot@all-caps-dev` and start a new session. |
+| You removed the program on purpose | Run `claude plugin disable cheapturn@all-caps-dev` and start a new session. |
 | `jq` is missing | Run `brew install jq`. |
 
 `cheapturn allow` can't help without the program or `jq`. The plugin
@@ -380,7 +380,7 @@ turns some off. Your custom rules still apply. The MCP tools refuse
 
 ### What the hook does
 
-The `cheapshot` plugin adds a skill, an MCP server (tools Claude can
+The `cheapturn` plugin adds a skill, an MCP server (tools Claude can
 call) and a hook, a check that runs before Claude opens a file. For a
 supported file, the `PreToolUse` hook runs `cheapturn --json --stats`.
 When it finds text, it blocks the original Read. Claude gets the
@@ -401,7 +401,7 @@ The `cheapshot_ocr` and `cheapshot_video` tools also request the line
 The status line uses `saved_real`. If the program lacks `saved_real`
 or `percent_real`, it uses `saved`.
 
-Only `cheapshot-paste` adds layout hints. Read, the MCP tools and the
+Only `cheapturn-paste` adds layout hints. Read, the MCP tools and the
 Codex and Antigravity proxies omit them. `cheapturn --json` and
 `cheapshot_ocr` give [line positions as numbers](/use/#json-output).
 

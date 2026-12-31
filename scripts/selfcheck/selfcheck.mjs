@@ -108,7 +108,9 @@ export function checkoutRow(repo) {
     : row(`checkout (${tilde(repo)})`, 'WARN', `at ${short}, origin/main is ${main.slice(0, 7)}: results compare with this checkout`, `git -C "${repo}" fetch origin && git -C "${repo}" checkout --detach origin/main`);
 }
 
-const PLUGINS = { cheapshot: 'plugin', 'cheapshot-paste': 'paste-plugin' };
+const PLUGINS = { cheapturn: 'plugin', 'cheapturn-paste': 'paste-plugin' };
+// Their ids before 0.8.0. Old and new must not both be on.
+const OLD_PLUGINS = { cheapshot: 'cheapturn', 'cheapshot-paste': 'cheapturn-paste' };
 
 // Claude Code plugins installed from the marketplace, one row per distinct install per home.
 export function claudePluginRows(repo, homes) {
@@ -145,6 +147,10 @@ export function claudePluginRows(repo, homes) {
       }
       if (!entries.length) rows.push(row(`claude plugin ${name} (${tilde(home)})`, 'SKIP', 'not installed'));
     }
+    for (const [old, name] of Object.entries(OLD_PLUGINS)) {
+      if (data.plugins?.[`${old}@${MARKET}`]?.length) rows.push(row(`claude plugin ${old} (${tilde(home)})`, 'FAIL', `old id, now ${name}`,
+        `${env}claude plugin uninstall ${old}@${MARKET}; ${env}claude plugin marketplace update ${MARKET} && ${env}claude plugin install ${name}@${MARKET}  # then start a new session`));
+    }
   }
   if (!seenFiles.size) rows.push(row('claude plugins', 'SKIP', 'no installed_plugins.json in ' + homes.map(tilde).join(', ')));
   return rows;
@@ -178,7 +184,7 @@ function pluginDirRows(repo, extra) {
   const dirs = [...new Set([...configured, ...fromPs.map(abs)])];
   for (const d of dirs) {
     let name; try { name = readJSON(path.join(d, '.claude-plugin', 'plugin.json')).name; } catch { /* not a plugin */ }
-    const src = PLUGINS[name];
+    const src = PLUGINS[name] ?? PLUGINS[OLD_PLUGINS[name]];
     // A folder named in CHEAPSHOT_SELFCHECK_PLUGIN_DIRS must be one of ours; one found in ps may be
     // another plugin, which is not ours to check.
     if (!src) { if (configured.has(d)) rows.push(row(`--plugin-dir (${tilde(d)})`, 'FAIL', 'configured, but no cheapturn plugin.json there')); continue; }

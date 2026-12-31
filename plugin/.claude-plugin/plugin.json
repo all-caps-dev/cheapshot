@@ -1,5 +1,5 @@
 {
-  "name": "cheapshot",
+  "name": "cheapturn",
   "displayName": "cheapturn",
   "description": "On-device OCR for coding agents. A PreToolUse hook intercepts Read on images and PDFs, returns redacted text, and counts the tokens saved; SessionStart and UserPromptSubmit hooks warm Vision up in the background. Needs the cheapturn binary: brew install all-caps-dev/tap/cheapturn.",
   "version": "0.3.10",

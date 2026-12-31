@@ -1,4 +1,4 @@
-// TypeScript. The logic of cheapshot-paste, kept apart from `$` so tests can
+// TypeScript. The logic of cheapturn-paste, kept apart from `$` so tests can
 // hand it fakes: the engine's `$.prompt.media` is no event, so a test cannot
 // answer it through a hook, but it can pass a fake `readMedia` here.
 //
@@ -499,7 +499,7 @@ export function heldBack(why: string): string {
 export const NOT_FOUND = 'the cheapturn program was not found'
 /** For the person only (the drop line and the toast), never in text the model gets. #pixels needs the program too. */
 export const NOT_FOUND_FIX =
-  'Install it: brew install all-caps-dev/tap/cheapturn (if Homebrew is upgrading it now, try again in a minute). To turn this plugin off: claude plugin disable cheapshot-paste@all-caps-dev, then start a new session'
+  'Install it: brew install all-caps-dev/tap/cheapturn (if Homebrew is upgrading it now, try again in a minute). To turn this plugin off: claude plugin disable cheapturn-paste@all-caps-dev, then start a new session'
 
 // Where cheapshot was found: resolved once per module load (a reload
 // resolves it again). Tests call resetBinaryCache() between cases.
@@ -2055,7 +2055,7 @@ export function closingNote(images: readonly OcrImage[], level: Level): string |
  * only mod text T3 Code shows). Later pastes do not repeat it.
  */
 export const FIRST_PASTE_NOTE =
-  'cheapshot-paste is on: pastes are read on device and redacted; #pixels sends a masked copy'
+  'cheapturn-paste is on: pastes are read on device and redacted; #pixels sends a masked copy'
 
 /** The short mode's first-paste note. Same facts, fewer words. */
 export const SHORT_FIRST_NOTE = 'pastes go as redacted text; #pixels sends a masked copy'

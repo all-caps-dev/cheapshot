@@ -245,7 +245,7 @@ for f in shot.png report.pdf; do
   fresh
   o=$(input "/tmp/$f" | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); fail_closed "missing binary, $f" "brew install all-caps-dev/tap/cheapturn"
   m=$(printf '%s' "$o" | jq -r '.systemMessage')
-  case "$m" in *"claude plugin disable cheapshot@all-caps-dev"*"CHEAPSHOT_PASSTHROUGH=1"*) pass "missing binary, $f: names the off switch and the session bypass";; *) fail "missing binary, $f: off switch and bypass: $m";; esac
+  case "$m" in *"claude plugin disable cheapturn@all-caps-dev"*"CHEAPSHOT_PASSTHROUGH=1"*) pass "missing binary, $f: names the off switch and the session bypass";; *) fail "missing binary, $f: off switch and bypass: $m";; esac
   o=$(input "/tmp/$f" | PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null); denied "missing binary, $f, second Read"
   o=$(input "/tmp/$f" | CHEAPSHOT_PASSTHROUGH=1 PATH="$NOBIN_PATH" sh "$hook" 2>/dev/null)
   [ -z "$o" ] && pass "missing binary, $f: CHEAPSHOT_PASSTHROUGH=1 passes" || fail "missing binary, $f: passthrough: $o"

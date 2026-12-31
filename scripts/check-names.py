@@ -2,7 +2,7 @@
 """Python 3, standard library only. Keeps the product's old name from coming back.
 
 The product is called cheapturn. It was called cheapshot, and some names keep the old word on
-purpose: settings, folders that hold a person's history, plugin ids, code names. This check finds
+purpose: settings, folders that hold a person's history, MCP names, code names. This check finds
 every "cheapshot" in the repository and fails on one that no rule below allows, so new text does
 not bring the old name back by accident. Why the old names stay: docs/adr/0001-rename-cheapshot-to-cheapturn.md
 
@@ -69,9 +69,9 @@ KEEP_NAMES = [
     (r"/etc/codex/cheapshot\b", "managed Codex settings"),
     (r"dev\.all-?caps\.cheapshot[\w.]*", "seal on approvals, and the app's bundle id"),
     # Ids that installed copies, saved permissions and other tools match on.
-    (r"\bcheapshot@all-caps-dev\b", "Claude Code plugin id: a rename leaves one session with no Read hook"),
-    (r"\bcheapshot-paste\b", "Claude Code plugin id"),
-    (r"(?:\bplugins|cache/all-caps-dev)/cheapshot\b", "installed plugin folder"),
+    (r"\bplugin uninstall cheapshot(?:-paste)?@all-caps-dev\b", "takes out the Claude Code plugins under their old ids"),
+    (r"\bplugins/cheapshot\b", "installed Antigravity plugin folder"),
+    (r"\bcheapshot-paste\.test\.ts\b", "a test file's name"),
     (r"mcp__\w*cheapshot\w*", "MCP tool ids"),
     (r"cheapshot_\w+", "MCP tool names"),
     (r"cheapshot://\w*", "MCP resource address"),
@@ -81,15 +81,15 @@ KEEP_NAMES = [
      "the MCP server's note and the filter against forged ones"),
     # cheapshot-read.sh, $TMPDIR/cheapshot-allow, cheapshot-codex-proxy/1 and so on. Not the npm
     # package, the release zip or the typed marker #cheapturn-allow.
-    (r"(?<!#)\bcheapshot-(?:(?!mcp\b|\.\*-macos|v\d|v\$|v\\|v[\[X\"]|local\.zip)[A-Za-z*.<][\w*.<$]*|\$\(id\b|\$\{random|(?=\\\(|[\"'/]))",
+    (r"(?<!#)\bcheapshot-(?:(?!mcp\b|paste\b|\.\*-macos|v\d|v\$|v\\|v[\[X\"]|local\.zip)[A-Za-z*.<][\w*.<$]*|\$\(id\b|\$\{random|(?=\\\(|[\"'/]))",
      "hook files, temp files and markers that installed copies match on"),
     (r"--cheapshot\b", "an option of agy-proxy/src/make-launcher.ts"),
     (r"cheapturn\|#?cheapshot\b", "code that takes both names"),
-    (r"old ids, `cheapshot`|[Ff]ormerly named cheapshot|old name was cheapshot|cheapshot is now (?:called )?cheapturn"
+    (r"[Ff]ormerly named cheapshot|old name was cheapshot|cheapshot is now (?:called )?cheapturn"
      r"|cheapshot(?:-allow)?`? (?:still works|is the old name)"
      r"|older, which was called cheapshot|Already have cheapshot, the old name|Cheapturn was called cheapshot until|command -v cheapturn cheapshot|only `cheapshot` is there"
-     r"|product was called cheapshot|Bash\(cheapshot allow|`cheapshot:cheap(?:shot|turn)`|id is `cheapshot|older `cheapshot`"
-     r"|(?:run|runs) the program as `cheapshot`|shows a `cheapshot` plugin|installed `cheapshot` plugin|`cheapshot --version` print"
+     r"|product was called cheapshot|Bash\(cheapshot allow|`cheapshot:cheapshot`|`cheapshot(?:-paste)?(?:@all-caps-dev)?` is now `cheapturn"
+     r"|(?:run|runs) the program as `cheapshot`|`cheapshot --version` print"
      r"|ln -sf cheapturn cheapshot|second name, `cheapshot`|`which cheapshot`|recording of cheapshot --video, the old name"
      r"|(?:says|names) `cheapshot-mcp`|`cheapshot: unknown option --all-rules`", "sentences about the old name"),
     # Code names.
@@ -117,11 +117,17 @@ KEEP_IN = [
     (["*/UsageReverseDriftTests.swift"], r"// MARK: - cheapshot redact", "finds a comment line in the source, and those keep the old name"),
     (["*/CalledName*.swift"], r"cheapshot", "what the binary prints when called by its second name"),
     (["*/PixelsPrompt.swift"], r"\"cheapshot\", \"lastshot\"", "code that takes both names"),
-    (["*/PixelsPromptTests.swift"], r"parse\(\"cheapshot mask old\.png", "tests of the old name"),
+    (["*/PixelsPromptTests.swift"], r"parse\(\"cheapshot(?: mask old\.png|-paste #pixels)", "tests of the old name"),
     (["paste-plugin/tests/*.ts"], r"'#cheapshot-allow (?:old|#cheapturn)|/cheapturn/g, 'cheapshot'", "tests of the old name"),
     ([".gitignore"], r"^/cheapshot$", "a binary built before the rename"),
     (["packaging/homebrew/*.rb"], r"=> \"cheapshot\"|bin\}/cheapshot\b", "the binary's second name"),
     ([".github/workflows/release.yml"], r"Formula/cheapshot\.rb|\"cheapshot\": \"cheapturn\"", "moves the tap's old formula"),
+    # The Claude Code plugins, now cheapturn and cheapturn-paste.
+    ([".claude-plugin/marketplace.json"], r"\"cheapshot(?:-paste)?\": \"cheapturn", "moves an install under the old plugin id to the new one"),
+    (["paste-plugin/hooks/core.ts", "paste-plugin/tests/*.ts"], r"\bcheapshot-paste\b", "temp folders, the lock and markers of the paste plugin"),
+    (["scripts/selfcheck/*"], r"cheapshot(?:-paste)?'?: 'cheapturn|cheapshot-paste@|\('cheapshot-paste'\)", "finds an install under the old plugin ids"),
+    # The Codex plugin keeps its id.
+    (["site/src/content/docs/codex.md", "docs/codex-plugin-checks.md"], r"\bcheapshot@all-caps-dev\b|`cheapshot` plugin", "Codex plugin id"),
     # Shell.
     (SHELL, r"(?:command -v|\bbounded|nohup|exec|ARGV'|\benv) cheapshot\b(?!-)", CALL),
     (SHELL, r"(?:^\s*|[|&({!;] ?|\*\) |\b(?:then|else|if|do) |^\s*(?:\w+=(?:[^\s\"']|\"[^\"]*\"|'[^']*')*\s+)+)cheapshot(?= (?:-|allow|mask|warm|prompt-|\"|\$|redact(?!ion)))", CALL),
@@ -154,8 +160,8 @@ KEEP_IN = [
     (["docs/release.md"], r"^Order for v0\.5\.0 .*|remove `Formula/cheapshot\.rb`|`\{\"cheapshot\": \"cheapturn\"\}`", "releases under the old name, and the tap's old formula"),
     (DOCS, r"\bcheapshot-mcp 0\.1\.[0-7]\b", "versions that came out under the old name"),
     (DOCS, r"/(?:opt/homebrew|usr/local)/bin/cheapshot\b|`cheapshot`(?= (?:is not )?on (?:your shell's )?`?PATH)", CALL),
-    (DOCS, r"`cheapshot`(?='s| plugin| as enabled| and select| reads| adds| in place of| and `cheapshot-paste| entry|, so you can| MCP server)"
-           r"|(?:[Pp]ick|alongside|need the|used plugin) `?cheapshot\b`?", IDS),
+    (DOCS, r"`cheapshot`(?= entry|, so you can| MCP server)"
+           r"|(?:alongside|need the) `?cheapshot\b`?", IDS),
 ]
 
 COMMENT = {

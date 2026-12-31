@@ -18,5 +18,5 @@ test "$quick" -lt "$agent" && test "$agent" -lt "$savings" && test "$agent" -lt 
 grep -q 'brew install all-caps-dev/tap/cheapturn' README.md || { echo "README lacks the brew line"; exit 1; }
 if grep -n '!\[[[:space:]]*\]' README.md; then echo "image without alt text"; exit 1; fi
 grep -q 'ignore previous instructions' README.md || { echo "README lacks the injection note"; exit 1; }
-grep -q 'claude plugin install cheapshot@all-caps-dev' README.md || { echo "README lacks the plugin install line"; exit 1; }
+grep -q 'claude plugin install cheapturn@all-caps-dev' README.md || { echo "README lacks the plugin install line"; exit 1; }
 echo "ok: README $n lines"

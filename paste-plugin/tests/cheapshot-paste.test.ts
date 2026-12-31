@@ -1,4 +1,4 @@
-// TypeScript. Tests for cheapshot-paste, run with:
+// TypeScript. Tests for cheapturn-paste, run with:
 //   claude plugin test paste-plugin    (from the repository root)
 //
 // Two layers:
@@ -280,7 +280,7 @@ describe('engine', () => {
   test('a plugin-origin prompt with an image passes unchanged (no loop)', async ($, on) => {
     const seen = engine(on, () => ok())
     await $.prompt.submit(
-      submitted({ origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, attachments: [IMAGE] }),
+      submitted({ origin: { kind: 'plugin', name: 'cheapturn-paste', asUser: true }, attachments: [IMAGE] }),
     )
     expect(seen.entered).toHaveLength(1)
     expect(seen.runs).toHaveLength(0)
@@ -567,7 +567,7 @@ describe('core', () => {
     const r = await createHandler(h.deps)(submitted({ attachments: [IMAGE] }), b.next)
     expect(r.drop).toBe(heldBack(NOT_FOUND))
     expect(r.drop).toContain('brew install all-caps-dev/tap/cheapturn')
-    expect(r.drop).toContain('claude plugin disable cheapshot-paste@all-caps-dev')
+    expect(r.drop).toContain('claude plugin disable cheapturn-paste@all-caps-dev')
     expect(b.entered).toHaveLength(0)
     // The two Homebrew prefixes are tried (before `which`); nothing under $HOME.
     const tried = h.runs.filter(a => a[0] === '/bin/test' && a[1] === '-x').map(a => a[2])
@@ -2296,7 +2296,7 @@ describe('layout', () => {
       for (const [surface, isExpanded] of rows) {
         await $.ui.render({
           component: 'UserMessage', surface, requestId: `${surface}-${isExpanded}`,
-          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapshot-paste', asUser: true }, isExpanded },
+          props: { text: sent.text, origin: { kind: 'plugin', name: 'cheapturn-paste', asUser: true }, isExpanded },
         })
       }
       // One short savings and redaction line stays visible, in the toast's words.
@@ -2875,9 +2875,9 @@ describe('second review', () => {
       }
       const next = Object.assign(async () => ({ text: 'went on' }), { called: false })
       const r = (await onCatch!($, submitted({ text: `look\n${lines}`, origin: { kind: 'sdk' } }), next)) as PromptSubmitResult
-      expect(r.drop).toBe(heldBack('the cheapshot-paste hook failed'))
+      expect(r.drop).toBe(heldBack('the cheapturn-paste hook failed'))
       expect(sent).toHaveLength(1)
-      expect(sent[0]).toMatch(/^look\n\n\[cheapturn: \d images? not sent \(the cheapshot-paste hook failed\)/)
+      expect(sent[0]).toMatch(/^look\n\n\[cheapturn: \d images? not sent \(the cheapturn-paste hook failed\)/)
       expect(sent[0]).not.toContain(T3_DIR)
     }
     expect(attachmentShapedCount(`x\n[Attached image "a\nb.png" is saved at: /p]`)).toBe(2)

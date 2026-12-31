@@ -1,4 +1,4 @@
-// TypeScript. cheapshot-paste: pasted images reach the model as cheapshot's
+// TypeScript. cheapturn-paste: pasted images reach the model as cheapshot's
 // on-device OCR text instead of pixels. The logic is in ./core; this file
 // wires the engine's `$` into it.
 
@@ -14,7 +14,7 @@ export const register: Register = on => {
   // report every row expanded, so they keep the compact row.
   on('ui.render', { component: 'UserMessage' }, (_$, e, next) => {
     const { origin, text, isExpanded } = e.props
-    if (origin.kind !== 'plugin' || origin.name !== 'cheapshot-paste') return next(e)
+    if (origin.kind !== 'plugin' || origin.name !== 'cheapturn-paste') return next(e)
     if (isExpanded && e.surface === 'terminal') return next(e)
     const visible = visiblePaste(text)
     return visible === text ? next(e) : next({ ...e, props: { ...e.props, text: visible } })
@@ -84,7 +84,7 @@ export const register: Register = on => {
     if (next.called || media === 0) return next(e)
     // Nothing below may throw: this is the last word on the prompt, and it must hold it back.
     try { $.ui.status(undefined) } catch { /* no status surface */ }
-    const why = 'the cheapshot-paste hook failed'
+    const why = 'the cheapturn-paste hook failed'
     // No box to restore the prompt into (T3, an SDK host): resubmit the typed
     // words only (heldWords: no attachment line, no path, no captured-window data)
     // with a visible not-sent line, from a timer as in the handler.

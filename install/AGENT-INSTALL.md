@@ -33,16 +33,21 @@ command -v cheapturn cheapshot
 
 - **`cheapturn` is there.** Don't run `brew install`: Homebrew upgrades an outdated formula on install. Go to the next step.
 
-- **Only `cheapshot` is there.** It is version 0.7.3 or older, from before the rename. Update it before step 3 updates the plugins, because the new plugins tell people to run `cheapturn`, a command those versions don't have:
+- **Only `cheapshot` is there.** It is version 0.7.3 or older, from before the rename. Update it before step 2:
 
   ```bash
   brew update
   brew upgrade all-caps-dev/tap/cheapturn
   ```
 
-  One exception: if the installed `cheapshot` plugin is older than 0.1.9, update the plugins first, with the commands in step 3.
+  Then take out the two old plugins. Setup in step 2 installs the new ones, `cheapturn` and `cheapturn-paste`. Old and new must not both be on.
 
-  If their permission rules name the command, such as `Bash(cheapshot allow:*)`, offer to add the same rules for `cheapturn`, deny rules above all. A rule covers only the name in it.
+  ```bash
+  claude plugin uninstall cheapshot@all-caps-dev
+  claude plugin uninstall cheapshot-paste@all-caps-dev
+  ```
+
+  If their permission rules have the old name, such as `Bash(cheapshot allow:*)` or `mcp__plugin_cheapshot_cheapshot__cheapshot_ocr`, offer to add the same rules for `cheapturn` and `mcp__plugin_cheapturn_cheapshot__cheapshot_ocr`, deny rules above all. A rule covers only the name in it.
 
 Reading video also needs ffmpeg. Ask first, then run `brew install ffmpeg`.
 
@@ -64,20 +69,20 @@ Reading video also needs ffmpeg. Ask first, then run `brew install ffmpeg`.
 
    It ends with "Protected", "Protected, except for some pastes" and what to change, or "Not protected yet" and the reason. Pass that on word for word.
 
-3. If the plugins were already installed, update them too, after the program in step 2. Setup installs `cheapshot-paste` if it was missing, but it doesn't update a plugin that is there.
+3. If the plugins were already installed, update them too, after the program in step 2. Setup installs `cheapturn-paste` if it was missing, but it doesn't update a plugin that is there.
 
    ```bash
    claude plugin marketplace update all-caps-dev
-   claude plugin update cheapshot@all-caps-dev
-   claude plugin update cheapshot-paste@all-caps-dev
+   claude plugin update cheapturn@all-caps-dev
+   claude plugin update cheapturn-paste@all-caps-dev
    ```
 
 4. Tell them to start a new session.
 
 Tell them what they now have:
 
-- `cheapshot` reads image files named by path.
-- `cheapshot-paste` sends screenshots pasted or dragged into a prompt as redacted text instead of pixels. Its `#pixels` sends a masked copy of the paste: a copy with the secrets it found covered.
+- `cheapturn` reads image files named by path.
+- `cheapturn-paste` sends screenshots pasted or dragged into a prompt as redacted text instead of pixels. Its `#pixels` sends a masked copy of the paste: a copy with the secrets it found covered.
 - `#pixels` on a Read and `#originals` need plugin 0.3.10 with cheapturn 0.8.0.
 - Both plugins also work in the Claude desktop app's Code tab and in T3 Code, from that one install.
 - **Not covered:** the desktop app's Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.

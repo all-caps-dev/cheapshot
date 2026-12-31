@@ -273,7 +273,7 @@ cheapturn --via cli shot.png
 | Value | Who passes it |
 |---|---|
 | `read_hook` | A plugin such as the Claude Code one, when the agent opens a file by path |
-| `auto_ocr` | A hook that replaces a pasted image with text, as [`cheapshot-paste`](/claude-code/#pasted-images) does, or reads a file named by path |
+| `auto_ocr` | A hook that replaces a pasted image with text, as [`cheapturn-paste`](/claude-code/#pasted-images) does, or reads a file named by path |
 | `mcp` | cheapturn-mcp, on every image, PDF and video read |
 | `cli` | A person, or a script that wants its reads told apart |
 | `prompt_hook` | A hook that adds text beside a pasted image |

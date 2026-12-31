@@ -91,10 +91,10 @@ original image there, secrets included.
 
    1. In the **Code** tab, click **+** next to the prompt box, then **Plugins →
       Add marketplace**. Enter `all-caps-dev/cheapturn`.
-   2. Choose **Add plugin**, pick **cheapturn** (its id is `cheapshot`) and select
+   2. Choose **Add plugin**, pick **cheapturn** (its id is `cheapturn`) and select
       **User** scope. It reads files you name by path.
    3. Choose **Add plugin** again, pick **cheapturn paste** (its id is
-      `cheapshot-paste`) and select **User** scope. It reads screenshots you paste
+      `cheapturn-paste`) and select **User** scope. It reads screenshots you paste
       or drag.
 
 4. Quit the desktop app with **Command-Q** and reopen it.
@@ -200,21 +200,21 @@ claude plugin marketplace add all-caps-dev/cheapturn
 ```
 
 ```bash
-claude plugin install cheapshot@all-caps-dev
+claude plugin install cheapturn@all-caps-dev
 ```
 
 ```bash
-claude plugin install cheapshot-paste@all-caps-dev --scope user
+claude plugin install cheapturn-paste@all-caps-dev --scope user
 ```
 
-If the marketplace doesn't list `cheapshot-paste`, refresh it and try again.
+If the marketplace doesn't list `cheapturn-paste`, refresh it and try again.
 
 ```bash
 claude plugin marketplace update all-caps-dev
 ```
 
-Check that the list shows `cheapshot@all-caps-dev` and
-`cheapshot-paste@all-caps-dev` as enabled.
+Check that the list shows `cheapturn@all-caps-dev` and
+`cheapturn-paste@all-caps-dev` as enabled.
 
 ```bash
 claude plugin list
@@ -228,11 +228,11 @@ of the `claude plugin` commands.
 ```
 
 ```text
-/plugin install cheapshot@all-caps-dev
+/plugin install cheapturn@all-caps-dev
 ```
 
 ```text
-/plugin install cheapshot-paste@all-caps-dev
+/plugin install cheapturn-paste@all-caps-dev
 ```
 
 </details>
@@ -247,7 +247,7 @@ you never read video.
 brew install ffmpeg
 ```
 
-Cheapturn was called cheapshot until version 0.8.0. The plugins keep their old ids, `cheapshot` and `cheapshot-paste`, and settings still start with `CHEAPSHOT_`, so existing installs keep working.
+Cheapturn was called cheapshot until version 0.8.0. If you installed it under that name, [swap the plugins](#already-have-cheapshot-the-old-name). Settings still start with `CHEAPSHOT_`.
 
 ## Try it
 
@@ -283,7 +283,7 @@ says why. For example, it can end with `, 1 image NOT sent`.
   pause. Wait 30 seconds and paste it again.
 - If the picture has no words in it, type `#pixels` in the prompt with it. Claude
   gets a [masked copy](/claude-code/#masked-images): the picture, with the secrets
-  cheapturn finds covered. This needs cheapshot-paste 0.1.3 or later. Older
+  cheapturn finds covered. This needs cheapturn-paste 0.1.3 or later. Older
   versions sent the original.
 - If nothing is sent then either, save the picture as a file, check it for
   secrets, and use [`cheapturn allow`](/claude-code/#the-escape-hatch). Then ask Claude
@@ -310,7 +310,7 @@ normal: cheapturn stops Claude from opening the picture and hands it the words.
 **It works if you see one of these:**
 
 - A savings line, for a PNG, JPEG, WebP or GIF. In the desktop app, it is folded into
-  a row named **used plugin cheapshot**, and Claude repeats it near the end of its
+  a row named **used plugin cheapturn**, and Claude repeats it near the end of its
   reply.
 
   ```text wrap
@@ -333,7 +333,7 @@ show Claude the picture after a Read, send
    with **Command-Q** and reopen it first?
 2. Are both plugins on? Look in the **Plugins** menu for **cheapturn** and
    **cheapturn paste**. In `claude plugin list`, their ids are
-   `cheapshot@all-caps-dev` and `cheapshot-paste@all-caps-dev`.
+   `cheapturn@all-caps-dev` and `cheapturn-paste@all-caps-dev`.
 3. For a file, did you paste its path, with no image attached?
 4. Have the `claude` command? Run `cheapturn setup` again. It says what is missing.
 5. Is [jq](https://jqlang.org/) installed? Homebrew installs it with cheapturn.
@@ -400,7 +400,7 @@ screenshot. What the words in the tables mean:
 
 ### Claude
 
-Needs [both plugins](#set-up-cheapturn-with-claude). Tested with cheapshot-paste 0.1.3.
+Needs [both plugins](#set-up-cheapturn-with-claude). Tested with cheapturn-paste 0.1.3.
 
 <div class="fit-phone">
 
@@ -484,13 +484,10 @@ Tested with agy 1.6.1. The first two rows need cheapturn's
 
 Claude Code does not update these plugins on its own, unless you turn that on for
 the marketplace ([Claude Code docs](https://code.claude.com/docs/en/discover-plugins)).
-Already have cheapshot, the old name? These steps move you to cheapturn.
+Already have cheapshot, the old name? [Swap the plugins](#already-have-cheapshot-the-old-name) instead.
 
 The `claude plugin` commands need the `claude` command. If you have only the desktop
 app, install it first (step 1 of the **Terminal** tab above).
-
-**Is your `cheapshot` plugin older than 0.1.9?** Do step 2 before step 1.
-`claude plugin list` shows the version.
 
 1. In Terminal, update the program first.
 
@@ -502,9 +499,6 @@ app, install it first (step 1 of the **Terminal** tab above).
    brew upgrade all-caps-dev/tap/cheapturn
    ```
 
-   Type the whole name, as above. On a version from before the rename, a plain
-   `brew upgrade` usually leaves you on the old version and says nothing.
-
 2. Then update the marketplace and both plugins.
 
    ```bash
@@ -512,11 +506,11 @@ app, install it first (step 1 of the **Terminal** tab above).
    ```
 
    ```bash
-   claude plugin update cheapshot@all-caps-dev
+   claude plugin update cheapturn@all-caps-dev
    ```
 
    ```bash
-   claude plugin update cheapshot-paste@all-caps-dev
+   claude plugin update cheapturn-paste@all-caps-dev
    ```
 
 3. Check that you are still protected.
@@ -528,14 +522,47 @@ app, install it first (step 1 of the **Terminal** tab above).
 4. Start a new session. In the desktop app, quit with **Command-Q** and reopen it
    first.
 
-If you come from 0.7.3 or older, which was called cheapshot:
+### Already have cheapshot, the old name?
 
-- Keep the order above, unless your plugin is older than 0.1.9. The new plugins tell you to run `cheapturn`, and those
-  versions don't have that command.
-- A permission rule covers only the command name in it. If you have one, such as
-  `Bash(cheapshot allow:*)`, add the same rule for `cheapturn`, especially deny rules. Rules for the MCP tools keep working.
-- Masked copies, `cheapturn allow` and `#originals` need the `cheapshot` plugin 0.3.10
-  and cheapturn 0.8.0 or later.
+The two plugins have new names too: `cheapshot` is now `cheapturn`, and
+`cheapshot-paste` is now `cheapturn-paste`. Take the old ones out and put the new
+ones in. **Old and new must not both be on.**
+
+1. In Terminal, update the program. Type the whole name: a plain `brew upgrade`
+   usually leaves you on the old version and says nothing.
+
+   ```bash
+   brew update
+   ```
+
+   ```bash
+   brew upgrade all-caps-dev/tap/cheapturn
+   ```
+
+2. Uninstall the two old plugins.
+
+   ```bash
+   claude plugin uninstall cheapshot@all-caps-dev
+   ```
+
+   ```bash
+   claude plugin uninstall cheapshot-paste@all-caps-dev
+   ```
+
+3. Install the two new ones. This adds `cheapturn` and `cheapturn-paste`, then
+   checks that you are protected.
+
+   ```bash
+   cheapturn setup
+   ```
+
+4. Start a new session. In the desktop app, quit with **Command-Q** and reopen it
+   first. Until then, don't paste or open anything private.
+
+Your settings and savings history stay. If you wrote permission rules with the old
+name, such as `Bash(cheapshot allow:*)` or `mcp__plugin_cheapshot_cheapshot__cheapshot_ocr`,
+add the same rules for `cheapturn` and `mcp__plugin_cheapturn_cheapshot__cheapshot_ocr`,
+especially deny rules.
 
 ## After updates
 
@@ -559,11 +586,11 @@ After this, screenshots go to Claude as pictures again.
    both plugins under **+ → Plugins → Manage plugins**.
 
    ```bash
-   claude plugin uninstall cheapshot-paste@all-caps-dev
+   claude plugin uninstall cheapturn-paste@all-caps-dev
    ```
 
    ```bash
-   claude plugin uninstall cheapshot@all-caps-dev
+   claude plugin uninstall cheapturn@all-caps-dev
    ```
 
    ```bash
