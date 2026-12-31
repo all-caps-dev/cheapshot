@@ -42,7 +42,7 @@ const USAGE = `usage: node scripts/selfcheck/selfcheck.mjs [--repo <dir>] [--liv
 Environment (lists are colon-separated):
   CHEAPSHOT_SELFCHECK_CLAUDE_HOMES   Claude config dirs (default ~/.claude)
   CHEAPSHOT_SELFCHECK_PLUGIN_DIRS    --plugin-dir copies to check besides those running processes load
-  CHEAPSHOT_SELFCHECK_AGY_PLUGIN     installed Antigravity plugin (default ~/.gemini/config/plugins/cheapshot)
+  CHEAPSHOT_SELFCHECK_AGY_PLUGIN     installed Antigravity plugin (default ~/.gemini/config/plugins/cheapturn)
   CHEAPSHOT_SELFCHECK_CODEX_GUARD    managed Codex guard folder (default /etc/codex/cheapshot)
   CHEAPSHOT_SELFCHECK_AGY_LAUNCHER   generated agy launcher (default ~/.cheapshot/agy-proxy/agy)
   CHEAPSHOT_SELFCHECK_PROXY_CLONES   other checkouts a proxy runs from (the codex desktop launcher's)
@@ -209,6 +209,11 @@ function agyPluginRow(repo, dir) {
     ? row(`agy plugin (${tilde(dir)})`, 'FAIL', `installed ${have}, repo ${want}; ${diffNote(diffs)}`,
         `agy plugin validate --strict "${repo}/agy-plugin" && agy plugin install "${repo}/agy-plugin"  # then start a new session`)
     : row(`agy plugin (${tilde(dir)})`, 'PASS', `installed ${have}, repo ${want}`);
+}
+
+// The plugin's folder before 0.8.0. Old and new must not both be there.
+function oldAgyPluginRows(dir) {
+  return exists(dir) ? [row(`agy plugin (${tilde(dir)})`, 'FAIL', 'old id, now cheapturn', `rm -r "${dir}"  # then install agy-plugin and start a new session`)] : [];
 }
 
 // The managed guard files are root-owned copies of two repo files (codex-image-guard.md).
@@ -428,7 +433,8 @@ function main(argv) {
     checkoutRow(ctx.repo),
     ...claudePluginRows(ctx.repo, list(env.CHEAPSHOT_SELFCHECK_CLAUDE_HOMES).length ? list(env.CHEAPSHOT_SELFCHECK_CLAUDE_HOMES) : [path.join(HOME, '.claude')]),
     ...pluginDirRows(ctx.repo, list(env.CHEAPSHOT_SELFCHECK_PLUGIN_DIRS)),
-    agyPluginRow(ctx.repo, env.CHEAPSHOT_SELFCHECK_AGY_PLUGIN || path.join(HOME, '.gemini/config/plugins/cheapshot')),
+    agyPluginRow(ctx.repo, env.CHEAPSHOT_SELFCHECK_AGY_PLUGIN || path.join(HOME, '.gemini/config/plugins/cheapturn')),
+    ...oldAgyPluginRows(path.join(HOME, '.gemini/config/plugins/cheapshot')),
     ...codexGuardRows(ctx.repo, ctx.guard),
     ...proxyRows(ctx.repo, launcher, list(env.CHEAPSHOT_SELFCHECK_PROXY_CLONES)),
     ...binaryRows(ctx.repo, ctx.bin),

@@ -69,11 +69,11 @@ KEEP_NAMES = [
     (r"/etc/codex/cheapshot\b", "managed Codex settings"),
     (r"dev\.all-?caps\.cheapshot[\w.]*", "seal on approvals, and the app's bundle id"),
     # Ids that installed copies, saved permissions and other tools match on.
-    (r"\bplugin uninstall cheapshot(?:-paste)?@all-caps-dev\b", "takes out the Claude Code plugins under their old ids"),
-    (r"\bplugins/cheapshot\b", "installed Antigravity plugin folder"),
+    (r"\bplugin (?:uninstall cheapshot(?:-paste)?|remove cheapshot)@all-caps-dev\b", "takes out the Claude Code and Codex plugins under their old ids"),
+    (r"\bold `cheapshot` folder\b|the `cheapshot` folder in `~/\.gemini", "takes out the Antigravity plugin under its old id"),
     (r"\bcheapshot-paste\.test\.ts\b", "a test file's name"),
     (r"mcp__\w*cheapshot\w*", "MCP tool ids"),
-    (r"cheapshot_\w+", "MCP tool names"),
+    (r"(?<!mcp\()cheapshot_\w+", "MCP tool names"),
     (r"cheapshot://\w*", "MCP resource address"),
     (r"mcp_?servers[.\]\[\"']+cheapshot\b", "MCP server key"),
     (r"\w*cheapshotProxy\w*", "marker that launchers check"),
@@ -106,7 +106,7 @@ TESTS = ["plugin/tests/*", "codex-plugin/tests/*", "agy-plugin/tests/*", "mcp/te
          "codex-proxy/test/*", "agy-proxy/test/*", "scripts/selfcheck/test/*"]
 CALL = "calls the binary by its second name, which old and new versions both have"
 STDERR = "matches what the binary prints when called by its second name"
-IDS = "plugin ids and MCP server keys"
+IDS = "MCP server keys"
 KEEP_IN = [
     (["*.swift"], r"\"cheapshot\.(?:ocr|prompt-pixels)\"|org\.cheapshot\.probe", "names of threads and test items"),
     (["*.swift"], r"windowsJoin\(local, \"cheapshot\"|\\cheapshot\\ledger|PathComponent\(\"cheapshot\"\)",
@@ -125,9 +125,7 @@ KEEP_IN = [
     # The Claude Code plugins, now cheapturn and cheapturn-paste.
     ([".claude-plugin/marketplace.json"], r"\"cheapshot(?:-paste)?\": \"cheapturn", "moves an install under the old plugin id to the new one"),
     (["paste-plugin/hooks/core.ts", "paste-plugin/tests/*.ts"], r"\bcheapshot-paste\b", "temp folders, the lock and markers of the paste plugin"),
-    (["scripts/selfcheck/*"], r"cheapshot(?:-paste)?'?: 'cheapturn|cheapshot-paste@|\('cheapshot-paste'\)", "finds an install under the old plugin ids"),
-    # The Codex plugin keeps its id.
-    (["site/src/content/docs/codex.md", "docs/codex-plugin-checks.md"], r"\bcheapshot@all-caps-dev\b|`cheapshot` plugin", "Codex plugin id"),
+    (["scripts/selfcheck/*"], r"cheapshot(?:-paste)?'?: 'cheapturn|cheapshot-paste@|\('cheapshot-paste'\)|\.gemini/config/plugins/cheapshot'", "finds an install under the old plugin ids"),
     # Shell.
     (SHELL, r"(?:command -v|\bbounded|nohup|exec|ARGV'|\benv) cheapshot\b(?!-)", CALL),
     (SHELL, r"(?:^\s*|[|&({!;] ?|\*\) |\b(?:then|else|if|do) |^\s*(?:\w+=(?:[^\s\"']|\"[^\"]*\"|'[^']*')*\s+)+)cheapshot(?= (?:-|allow|mask|warm|prompt-|\"|\$|redact(?!ion)))", CALL),
@@ -150,12 +148,8 @@ KEEP_IN = [
      "marketplaces added before the rename show the old repository"),
     (["mcp/src/run.ts"], r"`cheapshot: unknown option \$\{flag", STDERR),
     (["mcp/test/server.test.ts"], r"\*{0,2}cheapshot(?=.*server|\\n\$\{said)|full\(\"cheapshot\"\)", "forged notes the filter must catch"),
-    # Plugin ids, MCP server keys and the scripts that check them.
-    (["*.json", "scripts/*", *DOCS], r"\"name\": \"cheapshot\"|\"cheapshot\": \{", IDS),
-    (["scripts/check-*.sh"], r"\.name[^)]*\)\" = \"?cheapshot\b(?!-mcp).*", IDS),
-    (["scripts/check-antigravity-plugin.sh"], r"\.cheapshot\b|\[\"cheapshot\"\]|one hook, cheapshot", IDS),
-    (["agy-plugin/tests/*"], r"\.cheapshot\.PreToolUse", IDS),
-    (["scripts/selfcheck/*"], r"\{ cheapshot: 'plugin'|every `cheapshot`", IDS),
+    # MCP server keys.
+    (["*mcp.json", "scripts/*", *DOCS], r"\"cheapshot\": \{", IDS),
     (DOCS, r"\bmcp add cheapshot\b", IDS),
     (["docs/release.md"], r"^Order for v0\.5\.0 .*|remove `Formula/cheapshot\.rb`|`\{\"cheapshot\": \"cheapturn\"\}`", "releases under the old name, and the tap's old formula"),
     (DOCS, r"\bcheapshot-mcp 0\.1\.[0-7]\b", "versions that came out under the old name"),

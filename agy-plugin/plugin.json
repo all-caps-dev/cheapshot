@@ -1,6 +1,6 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "cheapshot",
+  "name": "cheapturn",
   "displayName": "cheapturn",
   "version": "0.1.2",
   "description": "On-device OCR for Antigravity. A PreToolUse hook turns read_file on images and PDFs into redacted text, video is sent to the cheapshot_video tool, and an MCP server offers cheapshot_ocr, cheapshot_video and cheapshot_ledger. Needs the cheapturn binary: brew install all-caps-dev/tap/cheapturn.",

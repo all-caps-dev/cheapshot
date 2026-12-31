@@ -20,7 +20,7 @@ with the command that fixes it, printed under the table.
 |---|---|---|
 | Claude Code plugins | every `cheapturn` and `cheapturn-paste` entry in each Claude home's `plugins/installed_plugins.json` | `plugin/`, `paste-plugin/` (version and every file but `tests/`) |
 | `--plugin-dir` copies | folders that running `claude` processes load with `--plugin-dir`, plus `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | the same folders |
-| Antigravity plugin | `~/.gemini/config/plugins/cheapshot` | `agy-plugin/` |
+| Antigravity plugin | `~/.gemini/config/plugins/cheapturn` | `agy-plugin/` |
 | Codex image guard | `/etc/codex/cheapshot/guard.py`, `cheapshot-view-image.sh` (sha256) | `codex-guard/guard.py`, `codex-plugin/hooks/cheapshot-view-image.sh` |
 | Proxy clones | the checkout the generated `agy` launcher runs, plus `CHEAPSHOT_SELFCHECK_PROXY_CLONES` (name the codex desktop launcher's checkout there) | `agy-proxy/src/`, `codex-proxy/src/` |
 | cheapturn binary | `cheapturn --version` and `--help` | `cheapshotBaseVersion`; the subcommands the plugins call |
@@ -53,7 +53,7 @@ Run `node scripts/selfcheck/selfcheck.mjs --help` for the full list. Lists are c
 |---|---|
 | `CHEAPSHOT_SELFCHECK_CLAUDE_HOMES` | `~/.claude` |
 | `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | none (running processes are always read) |
-| `CHEAPSHOT_SELFCHECK_AGY_PLUGIN` | `~/.gemini/config/plugins/cheapshot` |
+| `CHEAPSHOT_SELFCHECK_AGY_PLUGIN` | `~/.gemini/config/plugins/cheapturn` |
 | `CHEAPSHOT_SELFCHECK_CODEX_GUARD` | `/etc/codex/cheapshot` |
 | `CHEAPSHOT_SELFCHECK_AGY_LAUNCHER` | `~/.cheapshot/agy-proxy/agy` |
 | `CHEAPSHOT_SELFCHECK_PROXY_CLONES` | none |

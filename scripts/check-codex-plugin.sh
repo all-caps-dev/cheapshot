@@ -19,12 +19,12 @@ done
 # Marketplace: Codex reads .agents/plugins/marketplace.json first; source is a ./ path.
 test "$(jq -r .name "$m")" = "all-caps-dev" || { echo "$m name must be all-caps-dev"; exit 1; }
 test "$(jq -r '.plugins | length' "$m")" = 1 || { echo "$m must list exactly one plugin"; exit 1; }
-test "$(jq -r '.plugins[0].name' "$m")" = "cheapshot" || { echo "$m plugin name must be cheapshot"; exit 1; }
+test "$(jq -r '.plugins[0].name' "$m")" = "cheapturn" || { echo "$m plugin name must be cheapturn"; exit 1; }
 test "$(jq -r '.plugins[0].source' "$m")" = "./codex-plugin" || { echo "$m source must be ./codex-plugin"; exit 1; }
 
 # Plugin manifest: hooks are reached only through extensions."com.openai".hooks.
 test "$(jq -r '."$schema"' "$p")" = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" || { echo "$p \$schema changed"; exit 1; }
-test "$(jq -r .name "$p")" = "cheapshot" || { echo "$p name must be cheapshot"; exit 1; }
+test "$(jq -r .name "$p")" = "cheapturn" || { echo "$p name must be cheapturn"; exit 1; }
 jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$p" >/dev/null || { echo "$p needs a semver version"; exit 1; }
 test "$(jq -r '.extensions."com.openai".hooks' "$p")" = "./hooks/hooks.json" || { echo "$p must point extensions.\"com.openai\".hooks at ./hooks/hooks.json"; exit 1; }
 if jq -e 'has("hooks")' "$p" >/dev/null; then echo "$p: a top-level hooks key is not read by Codex; use extensions.\"com.openai\".hooks"; exit 1; fi

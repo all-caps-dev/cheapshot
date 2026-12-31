@@ -436,7 +436,7 @@ else pass "hook code only unsets CHEAPSHOT_PASSTHROUGH"; fi
 # hooks.json's PreToolUse matcher is a regex on the tool name. Against the tool names the web hooks
 # doc lists, it fires on read_file only; view_file is kept (tests/SOURCE.md, "Not in the shipped
 # docs"). jq's regex is not agy's, but this pattern uses only anchors and an alternation.
-matcher=$(jq -r '.cheapshot.PreToolUse[0].matcher' "$here/../hooks.json")
+matcher=$(jq -r '.cheapturn.PreToolUse[0].matcher' "$here/../hooks.json")
 m_hit() { jq -n -e --arg m "$matcher" --arg t "$1" '$t | test($m)' >/dev/null 2>&1; }
 for t in read_file view_file; do
   m_hit "$t" && pass "matcher fires on $t" || fail "matcher misses $t ($matcher)"

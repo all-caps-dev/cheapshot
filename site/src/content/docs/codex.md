@@ -139,10 +139,11 @@ Install [cheapturn and Node](#config) and jq first. Add the marketplace in Termi
 codex plugin marketplace add all-caps-dev/cheapturn
 ```
 
-Install the plugin.
+Install the plugin. If you have the old one, run
+`codex plugin remove cheapshot@all-caps-dev` first: old and new must not both be on.
 
 ```bash
-codex plugin add cheapshot@all-caps-dev
+codex plugin add cheapturn@all-caps-dev
 ```
 
 Trust cheapturn's `PreToolUse` hook in `/hooks` and start a new session.

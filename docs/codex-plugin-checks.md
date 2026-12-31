@@ -27,7 +27,7 @@ Checks 1 and 2 test the hook, so the model must have no other way to read the im
 - turn the plugin's MCP server off in `$CODEX_HOME/config.toml`, along with any `[mcp_servers.cheapshot]` entry of your own (set `enabled = false` there too):
 
   ```toml
-  [plugins."cheapshot@all-caps-dev".mcp_servers.cheapshot]
+  [plugins."cheapturn@all-caps-dev".mcp_servers.cheapshot]
   enabled = false
   ```
 
@@ -46,7 +46,7 @@ The checks also run without the TUI, one request per run: `codex exec --enable v
 
 ## 1. Install, trust, and read a PNG
 
-1. Run `codex plugin marketplace add all-caps-dev/cheapturn`, then install the `cheapshot` plugin from the `all-caps-dev` marketplace.
+1. Run `codex plugin marketplace add all-caps-dev/cheapturn`, then run `codex plugin add cheapturn@all-caps-dev`.
 2. Start Codex and trust the cheapturn `PreToolUse` hook when it asks (Codex 0.175.0 asks at startup; `/hooks` also lists it).
 3. Ask Codex to view `~/Desktop/fake-key.png` with `view_image`, as above.
 

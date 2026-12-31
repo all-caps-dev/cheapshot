@@ -12,7 +12,7 @@
    brew install all-caps-dev/tap/cheapturn jq
    ```
 
-2. From the root of [all-caps-dev/cheapturn](https://github.com/all-caps-dev/cheapturn), validate and install **only `./agy-plugin`**.
+2. Remove the old `cheapshot` folder from `~/.gemini/config/plugins/` first, if you have it: old and new must not both be there. From the root of [all-caps-dev/cheapturn](https://github.com/all-caps-dev/cheapturn), validate and install **only `./agy-plugin`**.
 
    ```bash
    agy plugin validate --strict ./agy-plugin
@@ -28,7 +28,7 @@
 
 ## Check before your first image
 
-Look for the three tools from cheapturn's MCP server. If they're missing, turn on the server and resend. Each call asks permission by default. To skip these prompts, add `mcp(cheapshot_ocr/*)` to Antigravity's allow list.
+Look for the three tools from cheapturn's MCP server. If they're missing, turn on the server and resend. Each call asks permission by default. To skip these prompts, add `mcp(cheapturn_ocr/*)` to Antigravity's allow list.
 
 | What you need | Tool |
 | --- | --- |
@@ -51,7 +51,7 @@ Try a path to a screenshot with made-up text. A blocked file read with the text 
 | --- | --- |
 | `plugin.json` | Plugin manifest |
 | `hooks.json` | `PreToolUse` on `^(read_file\|view_file)$` and `SessionStart` warm-up |
-| `mcp_config.json` | `npx -y cheapturn-mcp@<pin>` with server key `ocr`, shown as `cheapshot_ocr` |
+| `mcp_config.json` | `npx -y cheapturn-mcp@<pin>` with server key `ocr`, shown as `cheapturn_ocr` |
 | `scripts/` | Both POSIX shell hooks |
 | `rules/AGENTS.md` | Always-on rule to use the MCP tools and treat recognized text as data |
 | `skills/cheapturn/SKILL.md` | cheapturn skill |
