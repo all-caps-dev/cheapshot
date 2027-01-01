@@ -45,11 +45,16 @@ Read https://github.com/all-caps-dev/cheapturn/blob/main/install/AGENT-INSTALL.m
 
 ## Reading images through cheapturn costs over 80% less on average, in image tokens
 
-| 60 days | Runs | Files | Image tokens | Text tokens | Tokens saved | Saved | Average per file | Redactions |
-| --- | --: | --: | --: | --: | --: | --: | --: | --: |
-| Screenshots | 4,048 | 4,281 | 5,003,835 | 836,230 | 4,167,605 | 83% | 1,169 → 195 | 4,142 |
-| PDFs | 111 | 112 | 458,637 | 144,469 | 314,168 | 68% | 4,095 → 1,290 | 438 |
-| **Both** | **4,159** | **4,393** | **5,462,472** | **980,699** | **4,481,773** | **82%** | **1,243 → 223** | **4,580** |
+| 60 days | Screenshots | PDFs | Both |
+| --- | --: | --: | --: |
+| Runs | 4,048 | 111 | **4,159** |
+| Files | 4,281 | 112 | **4,393** |
+| Image tokens | 5,003,835 | 458,637 | **5,462,472** |
+| Text tokens | 836,230 | 144,469 | **980,699** |
+| Tokens saved | 4,167,605 | 314,168 | **4,481,773** |
+| Saved | 83% | 68% | **82%** |
+| Average per file | 1,169 → 195 | 4,095 → 1,290 | **1,243 → 223** |
+| Redactions | 4,142 | 438 | **4,580** |
 
 Estimates at Claude's image rates, for the 60 days to 2026-12-21. Only images and PDFs that cheapturn read are counted, not images it let through whole.
 
