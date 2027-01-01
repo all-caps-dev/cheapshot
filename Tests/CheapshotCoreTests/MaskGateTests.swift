@@ -58,7 +58,7 @@ final class MaskGateTests: XCTestCase {
 
     /// The refusal never hands the model the allow command, and does not claim there was no text.
     func testRefusalWording() {
-        XCTAssertFalse(Masker.blankRefusal.contains("cheapshot allow"))
+        XCTAssertFalse(Masker.blankRefusal.contains("cheapturn allow"))
         XCTAssertFalse(Masker.blankRefusal.contains("no text"))
         // CHE-217: a retried read of a non-screenshot is refused too, so the text names no image kind.
         XCTAssertFalse(Masker.blankRefusal.contains("screenshot"))
@@ -121,7 +121,7 @@ final class MaskGateTests: XCTestCase {
 
     /// The thin refusal keeps the allow command out of what the model reads, like the blank one.
     func testThinRefusalWording() {
-        XCTAssertFalse(Masker.thinRefusal.contains("cheapshot allow"))
+        XCTAssertFalse(Masker.thinRefusal.contains("cheapturn allow"))
         XCTAssertTrue(Masker.thinRefusal.contains("a person can approve the original from a terminal"))
         XCTAssertNotEqual(Masker.thinRefusal, Masker.blankRefusal)
     }

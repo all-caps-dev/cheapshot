@@ -35,5 +35,5 @@ command -v jq >/dev/null 2>&1 || exit 0
 { out=$(perl -e 'alarm 5; exec @ARGV' cheapshot --ledger --json --days 7 2>/dev/null </dev/null) || exit 0; } 2>/dev/null
 saved=$(printf '%s' "$out" | jq -r 'if .percent_real != null then (.saved_real // .saved // 0) else (.saved // 0) end')
 case "$saved" in ''|*[!0-9]*) exit 0 ;; esac
-echo "cheapshot: $(short "$saved") saved"
+echo "cheapturn: $(short "$saved") saved"
 exit 0

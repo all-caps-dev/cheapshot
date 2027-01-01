@@ -106,7 +106,7 @@ enum PromptPixels {
                 }
                 switch result {
                 case .failure(let f):
-                    io.err("cheapshot: prompt-pixels: no masked copy of \(candidate.path): \(f.message)\n")
+                    io.err("cheapturn: prompt-pixels: no masked copy of \(candidate.path): \(f.message)\n")
                     outcomes.append(Outcome(source: candidate.path, masked: nil, status: .failed, visionDegraded: f.visionDegraded,
                                             checkTimedOut: f.checkTimedOut))
                 case .success(let png):
@@ -194,13 +194,13 @@ enum PromptPixels {
                      raw: Bool = false, store: PixelsTicketStore, io: CLIIO) -> Outcome {
         let dest = CLI.defaultMaskURL(for: path, tag: raw ? "unredacted" : "masked", io)
         if case .failure(let f) = CLI.writeMaskedCopy({ png }, to: dest, explicitOut: false) {
-            io.err("cheapshot: prompt-pixels: no masked copy of \(path): \(f.message)\n")
+            io.err("cheapturn: prompt-pixels: no masked copy of \(path): \(f.message)\n")
             return Outcome(source: path, masked: nil, status: .failed)
         }
         do { try store.write(original: path, copy: dest.path, session: session, rulesIgnoredKeys: rulesIgnoredKeys, raw: raw) }
         catch {
             try? FileManager.default.removeItem(at: dest)
-            io.err("cheapshot: prompt-pixels: no ticket for the masked copy of \(path): \(describe(error))\n")
+            io.err("cheapturn: prompt-pixels: no ticket for the masked copy of \(path): \(describe(error))\n")
             return Outcome(source: path, masked: nil, status: .failed)
         }
         return Outcome(source: path, masked: dest.path, status: .masked)
@@ -246,7 +246,7 @@ enum PromptPixels {
             io.out(String(decoding: data, as: UTF8.self) + "\n")
             return 0
         } catch {
-            io.err("cheapshot: prompt-pixels: \(error)\n")
+            io.err("cheapturn: prompt-pixels: \(error)\n")
             return 1
         }
     }
@@ -264,55 +264,55 @@ enum PromptPixels {
             var model: [String] = [], person: [String] = []
             if pastedOnly {
                 model.append("#pixels does nothing for a pasted image: it already reached you as pixels.")
-                person.append("cheapshot #pixels: the pasted image already went to the model as pixels; #pixels does nothing for it.")
+                person.append("cheapturn #pixels: the pasted image already went to the model as pixels; #pixels does nothing for it.")
             } else if outcomes.isEmpty {
                 model.append("The prompt says #pixels but names no image file, so nothing was masked.")
-                person.append("cheapshot #pixels: no image file path found in the prompt; nothing was masked. Type the image's path after #pixels.")
+                person.append("cheapturn #pixels: no image file path found in the prompt; nothing was masked. Type the image's path after #pixels.")
             }
             let maskedCount = outcomes.filter { $0.status == .masked }.count
             if !outcomes.isEmpty {
                 if switchedOff {
-                    person.append("cheapshot #pixels: copied \(maskedCount) of \(outcomes.count) file(s). Redaction is OFF, so nothing is hidden in them. To turn it on: cheapshot redaction on")
+                    person.append("cheapturn #pixels: copied \(maskedCount) of \(outcomes.count) file(s). Redaction is OFF, so nothing is hidden in them. To turn it on: cheapturn redaction on")
                 } else {
                     let painted = maskedCount > 0 ? " Lines with secrets or low-confidence text are painted black." : ""
-                    person.append("cheapshot #pixels: masked \(maskedCount) of \(outcomes.count) file(s).\(painted)")
+                    person.append("cheapturn #pixels: masked \(maskedCount) of \(outcomes.count) file(s).\(painted)")
                 }
             }
             // CHE-821: the person only. The keys are escaped to ASCII (RulesMark), so the line
             // cannot be split; the model's context says nothing about the rules file.
             if let keys = rulesMark?.ignoredKeysNotice {
-                person.append("cheapshot #pixels: \(keys).")
+                person.append("cheapturn #pixels: \(keys).")
             }
             for o in outcomes {
                 let path = o.source ?? ""
                 switch o.status {
                 case .masked where switchedOff:
-                    model.append("Copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Redaction is OFF (cheapshot redaction off), so nothing in it is hidden: it may show secrets.")
+                    model.append("Copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Redaction is OFF (cheapturn redaction off), so nothing in it is hidden: it may show secrets.")
                 case .masked:
                     model.append("Masked copy of \(path) for #pixels: use the \(tool) tool on \(o.masked ?? "") to see it (one view, within 5 minutes). Lines with secrets or low-confidence text are painted black; text Vision did not see is not masked.")
                 case .failed:
                     model.append("No masked copy of \(path): masking failed, so it is read as text as usual.")
                     // CHE-837: name a degraded Vision and its fix; the hook drops stderr.
                     person.append(o.visionDegraded
-                        ? "cheapshot #pixels: masking \(path) failed: Vision is degraded on this Mac (free disk space or restart, then retry); the model gets its text instead."
+                        ? "cheapturn #pixels: masking \(path) failed: Vision is degraded on this Mac (free disk space or restart, then retry); the model gets its text instead."
                         : o.checkTimedOut
-                        ? "cheapshot #pixels: masking \(path) failed: Vision did not answer its built-in check in time (retry); the model gets its text instead."
-                        : "cheapshot #pixels: masking \(path) failed; the model gets its text instead.")
+                        ? "cheapturn #pixels: masking \(path) failed: Vision did not answer its built-in check in time (retry); the model gets its text instead."
+                        : "cheapturn #pixels: masking \(path) failed; the model gets its text instead.")
                 case .timeout:
                     model.append("No masked copy of \(path): masking ran out of time, so it is read as text as usual.")
-                    person.append("cheapshot #pixels: masking \(path) ran out of time; the model gets its text instead.")
+                    person.append("cheapturn #pixels: masking \(path) ran out of time; the model gets its text instead.")
                 case .over_cap:
                     model.append("Not masked: \(path). #pixels masks at most \(PixelsPrompt.maxImages) images per prompt.")
-                    person.append("cheapshot #pixels: \(path) was not masked; #pixels masks at most \(PixelsPrompt.maxImages) images per prompt.")
+                    person.append("cheapturn #pixels: \(path) was not masked; #pixels masks at most \(PixelsPrompt.maxImages) images per prompt.")
                 case .missing:
                     model.append("Not masked: no file at \(path).")
-                    person.append("cheapshot #pixels: no file at \(path).")
+                    person.append("cheapturn #pixels: no file at \(path).")
                 case .refused:
                     model.append("One path was not masked: it holds a control or bidi character, so it is not shown.")
-                    person.append("cheapshot #pixels: one path holds a control or bidi character; it was not masked or shown.")
+                    person.append("cheapturn #pixels: one path holds a control or bidi character; it was not masked or shown.")
                 case .pdf_skipped:
                     model.append("Not masked: \(path) is a PDF. PDFs are never masked; it is read as text as usual.")
-                    person.append("cheapshot #pixels: \(path) is a PDF; PDFs are never masked, so the model gets its text.")
+                    person.append("cheapturn #pixels: \(path) is a PDF; PDFs are never masked, so the model gets its text.")
                 }
             }
             // Skipped with redaction switched off: the copy already hides nothing.
@@ -320,9 +320,9 @@ enum PromptPixels {
                 // Nothing raw is granted here: raw pixels still need a person at a terminal.
                 let originals = outcomes.filter { [.masked, .failed, .timeout].contains($0.status) }.compactMap(\.source)
                 if !originals.isEmpty {
-                    model.append("The person asked for raw pixels (#pixels raw). Nothing raw was granted: ask the person to run cheapshot allow in a terminal for the original; the notice shows them the exact line.")
+                    model.append("The person asked for raw pixels (#pixels raw). Nothing raw was granted: ask the person to run cheapturn allow in a terminal for the original; the notice shows them the exact line.")
                     for p in originals {
-                        person.append("cheapshot #pixels raw: to let the model see the raw pixels of \(p), run in a terminal: cheapshot allow \(shellQuote(p))")
+                        person.append("cheapturn #pixels raw: to let the model see the raw pixels of \(p), run in a terminal: cheapturn allow \(shellQuote(p))")
                     }
                 }
             }
@@ -344,19 +344,19 @@ enum PromptPixels {
     /// the ticket is left alone.
     static func redeem(path: String, _ opts: Options, io: CLIIO) -> Int32 {
         guard io.environment[PixelsPrompt.offSwitch] != "1" else {
-            io.err("cheapshot: mask --redeem: refused: #pixels is off (CHEAPSHOT_NO_PIXELS=1)\n")
+            io.err("cheapturn: mask --redeem: refused: #pixels is off (CHEAPSHOT_NO_PIXELS=1)\n")
             return 1
         }
         let ticket: PixelsTicket
         do { ticket = try PixelsTicketStore(environment: io.environment, home: io.home).redeemTicket(path: path, session: opts.session) }
         catch {
-            io.err("cheapshot: mask --redeem: refused: \(describe(error))\n")
+            io.err("cheapturn: mask --redeem: refused: \(describe(error))\n")
             return 1
         }
         // A copy with nothing painted opens only while redaction is still off. On, or a state that
         // cannot be verified, refuses it: no path is printed, and the ticket is used up.
         if ticket.raw == true, RedactionSwitch.state(environment: io.environment, home: io.home).offSince == nil {
-            io.err("cheapshot: mask --redeem: refused: this copy was made while redaction was off, and redaction is on\n")
+            io.err("cheapturn: mask --redeem: refused: this copy was made while redaction was off, and redaction is on\n")
             return 1
         }
         io.out(ticket.copyPath + "\n")
@@ -378,7 +378,7 @@ enum PromptPixels {
     }
 
     /// What a redeem prints on stderr for a copy with nothing painted. The Read hook looks for it.
-    static let unpaintedLine = "cheapshot: mask --redeem: nothing is hidden in this copy: redaction was OFF when it was made\n"
+    static let unpaintedLine = "cheapturn: mask --redeem: nothing is hidden in this copy: redaction was OFF when it was made\n"
 
     /// A short reason for a ticket error, for one stderr line. Names no path.
     static func describe(_ error: Error) -> String {

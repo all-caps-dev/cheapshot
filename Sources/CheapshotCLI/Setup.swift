@@ -10,17 +10,19 @@ import CheapshotCore
 
 enum Setup {
     static let marketplace = "all-caps-dev"
-    static let source = "all-caps-dev/cheapshot"
+    static let source = "all-caps-dev/cheapturn"
+    /// The repository's name before the rename: marketplaces added then still show it.
+    static let oldSource = "all-caps-dev/cheapshot"
     /// Each plugin and what it covers. Both are needed: one reads files, the other reads pastes.
     static let plugins = [
-        (id: "cheapshot@all-caps-dev", covers: "image files Claude opens by path"),
-        (id: "cheapshot-paste@all-caps-dev", covers: "screenshots you paste or drag"),
+        (id: "cheapturn@all-caps-dev", covers: "image files Claude opens by path"),
+        (id: "cheapturn-paste@all-caps-dev", covers: "screenshots you paste or drag"),
     ]
-    /// The oldest Claude Code cheapshot-paste was hand-tested on (paste-plugin/README.md). The kind
+    /// The oldest Claude Code cheapturn-paste was hand-tested on (paste-plugin/README.md). The kind
     /// of plugin it is needs 2.1.287 (https://code.claude.com/docs/en/plugins/mods); nobody has
     /// tested a paste on anything older than this, so an older one is not called protected.
     static let minimumClaude = "2.1.346"
-    /// cheapshot-paste before this sends the original image on `#pixels` (paste-plugin/README.md).
+    /// cheapturn-paste before this sends the original image on `#pixels` (paste-plugin/README.md).
     static let minimumPaste = "0.1.3"
 
     /// What the outside world does for setup; tests pass stubs.
@@ -41,7 +43,7 @@ enum Setup {
 
     static func run(arguments: [String], io: CLIIO, tools: Tools? = nil) -> Int32 {
         guard arguments.isEmpty || arguments == ["--yes"] else {
-            io.err("cheapshot: setup takes no arguments but --yes (do not ask first)\ntry: cheapshot --help\n")
+            io.err("cheapturn: setup takes no arguments but --yes (do not ask first)\ntry: cheapturn --help\n")
             return 2
         }
         do {
@@ -59,8 +61,9 @@ enum Setup {
         guard let path = tools.claudePath() else {
             throw NotYet(why: """
                 the `claude` command is not on this Mac, so nothing was changed.
-                Terminal: install Claude Code (https://code.claude.com/docs/en/setup), then run `cheapshot setup` again.
-                Only the desktop app: add the plugins inside it, https://all-caps-dev.github.io/cheapshot/install/
+                Terminal: install Claude Code (https://code.claude.com/docs/en/setup), then run `cheapturn setup` again.
+                Only the desktop app: add the plugins inside it, https://docs.cheapturn.app/install/
+                Another app, such as Cursor or Codex: https://docs.cheapturn.app/mcp/
                 """)
         }
         let claude = { (arguments: [String]) in tools.claude(path, arguments) }
@@ -69,8 +72,8 @@ enum Setup {
         let row = try list(claude, ["plugin", "marketplace", "list", "--json"]).first { $0["name"] as? String == marketplace }
         let known = row != nil
         // Another repository under the same name would install someone else's plugins.
-        if let repo = row?["repo"] as? String, repo.lowercased() != source.lowercased() {
-            throw NotYet(why: "Claude Code's \"\(marketplace)\" marketplace comes from \(repo), not \(source). Nothing was changed.\nRun `claude plugin marketplace remove \(marketplace)`, then `cheapshot setup` again.")
+        if let repo = row?["repo"] as? String, ![source, oldSource].contains(repo.lowercased()) {
+            throw NotYet(why: "Claude Code's \"\(marketplace)\" marketplace comes from \(repo), not \(source). Nothing was changed.\nRun `claude plugin marketplace remove \(marketplace)`, then `cheapturn setup` again.")
         }
         if known, row?["repo"] == nil {
             io.out("Note: the \"\(marketplace)\" marketplace was not added from GitHub by name, so setup cannot check that it is \(source).\n")
@@ -78,7 +81,7 @@ enum Setup {
         let missing = try notInstalled(claude)
         var steps: [[String]] = []
         if !known { steps.append(["plugin", "marketplace", "add", source]) }
-        // A marketplace added long ago may not list cheapshot-paste yet, so refresh it first.
+        // A marketplace added long ago may not list cheapturn-paste yet, so refresh it first.
         else if !missing.isEmpty { steps.append(["plugin", "marketplace", "update", marketplace]) }
         // `install` also turns on a plugin that is installed but off.
         steps += missing.map { ["plugin", "install", $0.id, "--scope", "user"] }
@@ -86,7 +89,7 @@ enum Setup {
         if steps.isEmpty {
             io.out("Both plugins are already in Claude Code. Nothing to change.\n")
         } else {
-            io.out("cheapshot setup connects cheapshot to Claude Code and the Claude desktop app's Code tab.\nIt will run:\n")
+            io.out("cheapturn setup connects cheapturn to Claude Code and the Claude desktop app's Code tab.\nIt will run:\n")
             for step in steps { io.out("  claude \(step.joined(separator: " "))\n") }
             for plugin in missing { io.out("\(plugin.id) covers \(plugin.covers).\n") }
             io.out("These are user settings, for every project. No other setting changes.\n")
@@ -95,7 +98,7 @@ enum Setup {
                 io.out("Running claude \(step.joined(separator: " "))\n")
                 let result = claude(step)
                 guard result.code == 0 else {
-                    throw NotYet(why: "`claude \(step.joined(separator: " "))` failed:\n\(reason(result))\nFix that, then run `cheapshot setup` again.")
+                    throw NotYet(why: "`claude \(step.joined(separator: " "))` failed:\n\(reason(result))\nFix that, then run `cheapturn setup` again.")
                 }
             }
         }
@@ -104,14 +107,14 @@ enum Setup {
         // A cold Vision start can fail straight away and pass on the next try (CHE-364).
         do { try tools.warm() } catch {
             do { try tools.warm() } catch {
-                throw NotYet(why: "the text reader did not start: \(error)\nRun `cheapshot setup` again.")
+                throw NotYet(why: "the text reader did not start: \(error)\nRun `cheapturn setup` again.")
             }
         }
 
         // Read the state back instead of trusting the exit codes above.
         let still = try notInstalled(claude).map(\.id)
         guard still.isEmpty else {
-            throw NotYet(why: "Claude Code does not list \(still.joined(separator: " or ")) as on.\nLook at `claude plugin list`, then run `cheapshot setup` again.")
+            throw NotYet(why: "Claude Code does not list \(still.joined(separator: " or ")) as on.\nLook at `claude plugin list`, then run `cheapturn setup` again.")
         }
         try checkPasteVersion(claude)
         try checkSwitches(io, managed: tools.managedSettings)
@@ -130,11 +133,15 @@ enum Setup {
             Now restart Claude. Sessions already open are not protected.
               Terminal: start a new session with `claude`.
               Desktop app: quit with Command-Q, reopen it, and start a new session in the Code tab.
-            To check, paste a screenshot with nothing private in it, in each app you use.
-            A line starting "cheapshot -" under your message means it works.
+            To check, copy a screenshot with nothing private in it (Control-Shift-Command-4) and
+            paste it in each app you use. In Terminal, paste with Control-V, not Command-V.
+            A line such as "cheapturn -63% (198→72 tok), 0 secrets" under your message means it works.
+            On a work Mac, do this check first: company settings can stop the plugins, and setup
+            cannot see all of them. No cheapturn line under your message means not protected.
 
-            Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, and any
-            project whose own settings turn off these plugins or all hooks.
+            Still not protected: the desktop app's Chat tab, claude.ai, the mobile app, a PDF you
+            attach as a file, pictures other tools take, and any project whose own settings turn
+            off these plugins or all hooks.
             Redaction can miss things. Check what you share.
 
             """)
@@ -142,12 +149,12 @@ enum Setup {
 
     private static func confirm(_ io: CLIIO, _ tools: Tools) throws {
         guard io.isInteractive else {
-            throw NotYet(why: "nothing was changed, because there is no terminal to ask in.\nTo go ahead, run `cheapshot setup --yes`.")
+            throw NotYet(why: "nothing was changed, because there is no terminal to ask in.\nTo go ahead, run `cheapturn setup --yes`.")
         }
         io.out("Go ahead? [Y/n] ")
         let answer = tools.answer()?.trimmingCharacters(in: .whitespaces).lowercased()
         guard let answer = answer, ["", "y", "yes"].contains(answer) else {
-            throw NotYet(why: "nothing was changed. Run `cheapshot setup` when you are ready.")
+            throw NotYet(why: "nothing was changed. Run `cheapturn setup` when you are ready.")
         }
     }
 
@@ -157,7 +164,7 @@ enum Setup {
     private static func checkVersion(_ printed: String) throws {
         let version = String(printed.prefix { $0.isNumber || $0 == "." })
         guard !version.isEmpty, version.compare(minimumClaude, options: .numeric) != .orderedAscending else {
-            throw NotYet(why: "cheapshot needs Claude Code \(minimumClaude) or later, and this Mac has \(version.isEmpty ? "an unknown version" : version). Nothing was changed.\nRun `claude update`, then `cheapshot setup` again.")
+            throw NotYet(why: "cheapturn needs Claude Code \(minimumClaude) or later, and this Mac has \(version.isEmpty ? "an unknown version" : version). Nothing was changed.\nRun `claude update`, then `cheapturn setup` again.")
         }
     }
 
@@ -181,7 +188,7 @@ enum Setup {
         return rows
     }
 
-    /// An older cheapshot-paste is installed and on, but its `#pixels` sends the original image.
+    /// An older cheapturn-paste is installed and on, but its `#pixels` sends the original image.
     private static func checkPasteVersion(_ claude: ([String]) -> (code: Int32, out: String, err: String)) throws {
         let paste = plugins[1].id
         let row = try list(claude, ["plugin", "list", "--json"]).first {
@@ -189,7 +196,7 @@ enum Setup {
         }
         let version = row?["version"] as? String ?? "of an unknown version"
         guard version.first?.isNumber == true, version.compare(minimumPaste, options: .numeric) != .orderedAscending else {
-            throw NotYet(why: "cheapshot-paste \(version) is installed, and before \(minimumPaste) `#pixels` sends the original image.\nRun these, then `cheapshot setup` again:\n  claude plugin marketplace update \(marketplace)\n  claude plugin update \(paste)")
+            throw NotYet(why: "cheapturn-paste \(version) is installed, and before \(minimumPaste) `#pixels` sends the original image.\nRun these, then `cheapturn setup` again:\n  claude plugin marketplace update \(marketplace)\n  claude plugin update \(paste)")
         }
     }
 
@@ -203,11 +210,11 @@ enum Setup {
             let settings = FileManager.default.contents(atPath: file)
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if settings["disableAllHooks"] as? Bool == true {
-                throw NotYet(why: "\"disableAllHooks\" is true in \(file), which stops both plugins.\nRemove it, then run `cheapshot setup` again.")
+                throw NotYet(why: "\"disableAllHooks\" is true in \(file), which stops both plugins.\nRemove it, then run `cheapturn setup` again.")
             }
             // Claude Code honors this one in company settings only.
             if file == managed, settings["allowManagedHooksOnly"] as? Bool == true {
-                throw NotYet(why: "\"allowManagedHooksOnly\" is true in \(file), which can stop both plugins.\nAsk whoever manages this Mac to allow them, then run `cheapshot setup` again.")
+                throw NotYet(why: "\"allowManagedHooksOnly\" is true in \(file), which can stop both plugins.\nAsk whoever manages this Mac to allow them, then run `cheapturn setup` again.")
             }
             let own = settings["env"] as? [String: Any] ?? [:]
             if own["CHEAPSHOT_HOME"] != nil { homeFile = file }
@@ -215,33 +222,33 @@ enum Setup {
         }
         let inSettings = env["CHEAPSHOT_PASSTHROUGH"].map { "\($0)" }
         if inSettings == "1" || io.environment["CHEAPSHOT_PASSTHROUGH"] == "1" {
-            throw NotYet(why: "CHEAPSHOT_PASSTHROUGH=1 is set, which lets original images through.\nUnset it, then run `cheapshot setup` again.")
+            throw NotYet(why: "CHEAPSHOT_PASSTHROUGH=1 is set, which lets original images through.\nUnset it, then run `cheapturn setup` again.")
         }
         // Claude's reads use the CHEAPSHOT_HOME in its settings. With none there, the terminal passes on
         // this shell's and the desktop app, started from the Dock, uses the default folder. Check each.
         let shellHome = io.environment["CHEAPSHOT_HOME"].flatMap { $0.isEmpty ? nil : $0 }
         let claudeHome = env["CHEAPSHOT_HOME"] as? String
-        var environments = [(io.environment, "Run `cheapshot redaction on`" + (shellHome.map { " with CHEAPSHOT_HOME set to \($0)" } ?? ""))]
+        var environments = [(io.environment, "Run `cheapturn redaction on`" + (shellHome.map { " with CHEAPSHOT_HOME set to \($0)" } ?? ""))]
         if let home = claudeHome, home != shellHome {
             environments.append((io.environment.merging(["CHEAPSHOT_HOME": home]) { $1 },
-                                 "Run `cheapshot redaction on` with CHEAPSHOT_HOME set to \(home), as in \(homeFile)"))
+                                 "Run `cheapturn redaction on` with CHEAPSHOT_HOME set to \(home), as in \(homeFile)"))
         } else if claudeHome == nil, shellHome != nil {
             environments.append((io.environment.filter { $0.key != "CHEAPSHOT_HOME" },
-                                 "Run `env -u CHEAPSHOT_HOME cheapshot redaction on`, for the desktop app"))
+                                 "Run `env -u CHEAPSHOT_HOME cheapturn redaction on`, for the desktop app"))
         }
         for (environment, fix) in environments {
             switch RedactionSwitch.state(environment: environment, home: io.home) {
             case .on(ignored: false): break
             case .off:
-                throw NotYet(why: "`cheapshot redaction off` is in force, so secrets are not hidden.\n\(fix), then `cheapshot setup` again.")
+                throw NotYet(why: "`cheapturn redaction off` is in force, so secrets are not hidden.\n\(fix), then `cheapturn setup` again.")
             // A record the binary cannot use leaves redaction on, but setup promises nothing it cannot read.
             case .on(ignored: true):
-                throw NotYet(why: "the saved redaction switch at \(RedactionSwitch.url(environment: environment, home: io.home).path) cannot be read.\n\(fix), then `cheapshot setup` again.")
+                throw NotYet(why: "the saved redaction switch at \(RedactionSwitch.url(environment: environment, home: io.home).path) cannot be read.\n\(fix), then `cheapturn setup` again.")
             }
         }
     }
 
-    /// The paste level file when it holds 00, the one level where cheapshot-paste sends some pictures
+    /// The paste level file when it holds 00, the one level where cheapturn-paste sends some pictures
     /// as they are (paste-plugin/README.md, "Levels"). The person chose it, so setup says so and goes on.
     private static func openPasteLevel(_ io: CLIIO) -> String? {
         let file = io.home + "/.config/cheapshot/paste-mode"

@@ -6,7 +6,7 @@
 // the rest: the text, the redaction, every switch, and the refusal when cheapshot is missing.
 //
 // It needs Claude Code 2.1.290 (`prompt.mention`). An older one does not load this module and says
-// so; the hooks in hooks.json still run there. That is why this is not in cheapshot-paste: an
+// so; the hooks in hooks.json still run there. That is why this is not in cheapturn-paste: an
 // event name an older Claude Code does not know would stop that whole plugin from loading.
 
 import type { Register } from 'claude-code'
@@ -28,7 +28,7 @@ const NOT_A_PICTURE = /^(?!image\/)[\w-]+\/\S+\s*$|\(No such file or directory\)
 /** What the model reads in place of the picture. */
 export function note(path: string): string {
   return (
-    `[cheapshot: this file was named with @ and is not attached. Open it with the Read tool: \`${path}\`. ` +
+    `[cheapturn: this file was named with @ and is not attached. Open it with the Read tool: \`${path}\`. ` +
     'If a masked copy of it is named in this prompt, open that copy instead.]'
   )
 }

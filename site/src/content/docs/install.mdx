@@ -1,106 +1,101 @@
 ---
 title: Install
-description: Set up cheapshot in the Claude desktop app or in Claude Code in the terminal, step by step.
+description: Set up cheapturn in the Claude desktop app or in Claude Code in the terminal, then check that it works.
 ---
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-cheapshot reads screenshots on your Mac. The setup below installs two Claude
-Code plugins: `cheapshot` reads files you name by path, and `cheapshot-paste`
-reads screenshots you paste or drag into a prompt. Both work in the terminal
-and in a local session in the Claude desktop app's **Code** tab.
+Set up cheapturn, restart Claude, then paste one test screenshot to check that it
+works. After that, Claude gets the words in your screenshots instead of the
+picture, in the terminal and in the Claude desktop app's **Code** tab. Before you
+paste anything private, read [what is covered](#what-is-covered).
 
 ## Requirements
 
-- A Mac on macOS 13 or later. Works on Apple silicon or Intel. Intel is
-  best-effort, since Homebrew moved it to Tier 3 in September 2026.
-- A [paid Claude plan](https://claude.com/pricing). The desktop app's **Code**
-  tab needs one.
-- Homebrew, which installs the tools below. Follow the steps at
-  [brew.sh](https://brew.sh/). Open Terminal (press **Command-Space** and type
-  `Terminal`), paste the command from that page, and press **Return**. It asks
-  for your Mac password.
-- Node 22 or later, from [nodejs.org](https://nodejs.org/en/download). It
-  provides `npx`, which runs the plugin's MCP server.
+- **A Mac on macOS 13 or later.**
+- **A [paid Claude plan](https://claude.com/pricing).** In the terminal, a Claude
+  Console account works too.
+- **Homebrew**, a free program that installs other programs. To get it:
+  1. Open Terminal: press **Command-Space**, type `Terminal` and press **Return**.
+  2. Paste the command from [brew.sh](https://brew.sh/) and press **Return**. It
+     asks for your Mac password.
+  3. When it ends, run the commands it prints under **Next steps**. Without them,
+     Terminal may say `brew: command not found`.
+- **Claude Code 2.1.346 or later.** With only the desktop app, keep the app up to
+  date. In the terminal, `cheapturn setup` checks this for you. To check by hand,
+  run `claude --version`. To update, run `claude update`.
+- **Node 22 or later**, from [nodejs.org](https://nodejs.org/en/download). It runs
+  the plugin's extra tools, such as the one that tells Claude how much you saved.
 
-Reading images needs no API key and no network. It uses Apple's Vision
-framework, which is already on your Mac.
+<details>
+<summary>An Intel Mac, macOS 13, or a Mac someone else manages</summary>
 
-## Set up cheapshot with Claude
+- **Intel:** Homebrew's installer needs Apple silicon. A Homebrew you already have
+  may still work. Without one, follow the manual zip steps in the
+  [latest release](https://github.com/all-caps-dev/cheapturn/releases/latest).
+- **macOS 13:** Homebrew may build jq from source, which can take several minutes.
+- **No administrator access:** if Homebrew asks for it, ask whoever manages your
+  Mac to set it up for your account.
 
-The setup installs three tools:
+</details>
 
-- [ffmpeg](https://ffmpeg.org/) pulls frames out of screen recordings. Skip it
-  if you never read video.
-- [jq](https://jqlang.org/) is required by the plugin. Without it, Claude cannot
-  open images at all, and PDFs are not redacted. Homebrew also installs it with
-  cheapshot.
-- cheapshot reads the text and hides the secrets.
+## Set up cheapturn with Claude
+
+Use the **Terminal** tab if you have the `claude` command, or don't mind installing
+it. It is quicker, and it sets up the desktop app too. Use the **Desktop app** tab
+if you only have the app. Would you rather not do it by hand?
+[Ask your agent](#ask-your-agent).
 
 <Tabs syncKey="claude-app">
 <TabItem label="Desktop app">
 
 :::caution
-Don't paste or drag a screenshot into the desktop app's **Chat** tab, claude.ai
-or the mobile app. They don't run local hooks, so Claude gets the original
-image, secrets included. Save the screenshot as a file and give Claude its
-path in a local **Code** session, as in [Try it](#try-it).
+Cheapturn works in the app's **Code** tab only. Don't paste or drag a private
+screenshot into the **Chat** tab, claude.ai or the mobile app: Claude gets the
+original image there, secrets included.
 :::
-
-You can install both plugins in the app. Use Terminal to install the tools
-in step 2.
 
 <Steps>
 
 1. Install the Claude desktop app.
 
    [Download it](https://claude.ai/claude-code/desktop-download?platform=mac),
-   open it, and sign in. Claude Code is in the **Code** tab.
+   open it, and sign in.
    ([Official guide](https://code.claude.com/docs/en/desktop-quickstart).)
 
-2. Install the tools.
+2. Install cheapturn.
 
-   Open Terminal, then paste each command and press **Return**, one at a time.
+   Open Terminal, paste this command and press **Return**. It also installs
+   [jq](https://jqlang.org/), a small program the plugin needs.
 
    ```bash
-   brew install ffmpeg
+   brew install all-caps-dev/tap/cheapturn
    ```
 
-   ```bash
-   brew install jq
-   ```
+   Check that it worked. This prints version 0.8.0 or later.
 
    ```bash
-   brew install all-caps-dev/tap/cheapshot
-   ```
-
-   Check that it worked. This prints version 0.7.3 or later.
-
-   ```bash
-   cheapshot --version
+   cheapturn --version
    ```
 
    Then check that your Mac's text reader works. The first time, this can take
    up to a minute. It prints nothing when all is well.
 
    ```bash
-   cheapshot warm
+   cheapturn warm
    ```
 
-3. Add the plugins in the desktop app.
+   You are not protected yet. The next step connects cheapturn to Claude.
 
-   In the **Code** tab, click **+** next to the prompt box, then **Plugins →
-   Add marketplace**. Enter `all-caps-dev/cheapshot`. If you already added
-   this marketplace, skip straight to **Add plugin**.
+3. Add the two plugins in the desktop app.
 
-   Choose **Add plugin**, pick `cheapshot` and select **User** scope. Then
-   choose **Add plugin** again, pick `cheapshot-paste` and select **User**
-   scope. If `cheapshot-paste` isn't listed and you have the `claude` command,
-   refresh the marketplace in Terminal and try again.
-
-   ```bash
-   claude plugin marketplace update all-caps-dev
-   ```
+   1. In the **Code** tab, click **+** next to the prompt box, then **Plugins →
+      Add marketplace**. Enter `all-caps-dev/cheapturn`.
+   2. Choose **Add plugin**, pick **cheapturn** (its id is `cheapturn`) and select
+      **User** scope. It reads files you name by path.
+   3. Choose **Add plugin** again, pick **cheapturn paste** (its id is
+      `cheapturn-paste`) and select **User** scope. It reads screenshots you paste
+      or drag.
 
 4. Quit the desktop app with **Command-Q** and reopen it.
 
@@ -109,16 +104,37 @@ in step 2.
    Open the **Code** tab and start a new session. Under the prompt box, choose
    the top entry in the **Local** group, then your folder.
 
+6. [Paste a test screenshot](#paste-or-drag-a-screenshot).
+
+   The app never says **Protected** when you set it up this way. The test is how
+   you know it works.
+
 </Steps>
 
-Now [try it](#try-it).
+<details>
+<summary>Can't find Add marketplace, or cheapturn paste?</summary>
+
+- In some versions the menu says **Add plugins**, or **Plugins → Browse plugins**
+  ([Claude's guide](https://code.claude.com/docs/en/desktop#install-plugins)).
+- If you already added this marketplace, go straight to **Add plugin**.
+- Still no **Add marketplace**? Install the `claude` command (step 1 of the
+  **Terminal** tab), then run `cheapturn setup` in Terminal. It sets up the
+  desktop app's **Code** tab too.
+- If **cheapturn paste** isn't listed and you have the `claude` command, refresh
+  the marketplace in Terminal and try again.
+
+  ```bash
+  claude plugin marketplace update all-caps-dev
+  ```
+
+</details>
 
 </TabItem>
 <TabItem label="Terminal">
 
 <Steps>
 
-1. Install Claude Code.
+1. Install Claude Code. Skip this if you have the `claude` command.
 
    Run this installer ([official guide](https://code.claude.com/docs/en/setup)):
 
@@ -133,188 +149,260 @@ Now [try it](#try-it).
    claude
    ```
 
-2. Install the tools.
+2. Install cheapturn and connect it to Claude.
 
    ```bash
-   brew install ffmpeg
+   brew install all-caps-dev/tap/cheapturn && cheapturn setup
    ```
 
-   ```bash
-   brew install jq
-   ```
+   Homebrew alone protects nothing. `cheapturn setup` does the rest: it shows
+   what it will run, asks you, adds the marketplace and both plugins, and checks
+   your Mac's text reader (up to a minute the first time).
 
-   ```bash
-   brew install all-caps-dev/tap/cheapshot
-   ```
+   Read the last lines. **Protected** means it works. **Not protected yet** comes with
+   the reason: fix it and run `cheapturn setup` again, which is safe. **Protected,
+   except for some pastes** means your paste level is 00, so some original pictures
+   can still go to Claude. It says how to stop that.
 
-   Check that it worked. This prints version 0.7.3 or later.
+3. Start a new session with `claude`. If you use the desktop app, quit it with
+   **Command-Q** and reopen it. Sessions already open are not protected.
 
-   ```bash
-   cheapshot --version
-   ```
-
-   Then check that your Mac's text reader works. The first time, this can take
-   up to a minute. It prints nothing when all is well.
-
-   ```bash
-   cheapshot warm
-   ```
-
-3. Add the marketplace and install the plugins.
-
-   ```bash
-   claude plugin marketplace add all-caps-dev/cheapshot
-   ```
-
-   ```bash
-   claude plugin install cheapshot@all-caps-dev
-   ```
-
-   ```bash
-   claude plugin install cheapshot-paste@all-caps-dev --scope user
-   ```
-
-   If the marketplace doesn't list `cheapshot-paste`, refresh it and try again.
-
-   ```bash
-   claude plugin marketplace update all-caps-dev
-   ```
-
-   Check that the list shows `cheapshot@all-caps-dev` and
-   `cheapshot-paste@all-caps-dev` as enabled.
-
-   ```bash
-   claude plugin list
-   ```
-
-4. Start a new session with `claude`.
+4. [Paste a test screenshot](#paste-or-drag-a-screenshot).
 
 </Steps>
 
+<details>
+<summary>Rather run each command yourself?</summary>
+
+Install cheapturn.
+
+```bash
+brew install all-caps-dev/tap/cheapturn
+```
+
+Check that it worked. This prints version 0.8.0 or later.
+
+```bash
+cheapturn --version
+```
+
+Then check that your Mac's text reader works. The first time, this can take
+up to a minute. It prints nothing when all is well.
+
+```bash
+cheapturn warm
+```
+
+Add the marketplace and install the plugins.
+
+```bash
+claude plugin marketplace add all-caps-dev/cheapturn
+```
+
+```bash
+claude plugin install cheapturn@all-caps-dev
+```
+
+```bash
+claude plugin install cheapturn-paste@all-caps-dev --scope user
+```
+
+If the marketplace doesn't list `cheapturn-paste`, refresh it and try again.
+
+```bash
+claude plugin marketplace update all-caps-dev
+```
+
+Check that the list shows `cheapturn@all-caps-dev` and
+`cheapturn-paste@all-caps-dev` as enabled.
+
+```bash
+claude plugin list
+```
+
 Already in a Claude Code session in the terminal? Type these inside it instead
-of step 3.
+of the `claude plugin` commands.
 
 ```text
-/plugin marketplace add all-caps-dev/cheapshot
+/plugin marketplace add all-caps-dev/cheapturn
 ```
 
 ```text
-/plugin install cheapshot@all-caps-dev
+/plugin install cheapturn@all-caps-dev
 ```
 
 ```text
-/plugin install cheapshot-paste@all-caps-dev
+/plugin install cheapturn-paste@all-caps-dev
 ```
+
+</details>
 
 </TabItem>
 </Tabs>
 
-## Ask your agent
+To read screen recordings too, install [ffmpeg](https://ffmpeg.org/). Skip it if
+you never read video.
 
-If your coding agent can run shell commands, it can install cheapshot for you.
-Paste this prompt. It shows the plan before changing anything.
-
-```text wrap
-Read https://github.com/all-caps-dev/cheapshot/blob/main/install/AGENT-INSTALL.md and follow it to install cheapshot on this Mac. Show me the full plan of changes and get my approval before writing anything.
+```bash
+brew install ffmpeg
 ```
 
+Cheapturn was called cheapshot until version 0.8.0. If you installed it under that name, [swap the plugins](#already-have-cheapshot-the-old-name). Settings still start with `CHEAPSHOT_`.
+
 ## Try it
+
+Use a screenshot with nothing private in it.
+
+### Paste or drag a screenshot
+
+1. Press **Control-Shift-Command-4** and select some words on your screen. This
+   copies a screenshot.
+2. Paste it into your new Claude session. In Terminal, paste with **Control-V**,
+   not Command-V. In the desktop app, use the **Code** tab. You can also drag in
+   a screenshot file.
+3. Ask "What does this say?" and send. The first one can take about 30 seconds.
+
+**It works if you see a cheapturn line under your message**, such as:
+
+```text
+What does this say?
+cheapturn -63% (198→72 tok), 1 secret redacted
+```
+
+Here the text cost 63% fewer tokens than the image, and one secret was hidden. A
+plus sign means the text cost more than the image, which can happen with a small
+picture full of words. It still worked.
+
+**No cheapturn line?** You are not protected: Claude can get the original image. Go
+through [the checks](#if-it-did-not-work).
+
+**The line says `NOT sent`?** Claude did not get that screenshot. The line usually
+says why. For example, it can end with `, 1 image NOT sent`.
+
+- Cheapturn may still be starting, which is usual for the first paste after a
+  pause. Wait 30 seconds and paste it again.
+- If the picture has no words in it, type `#pixels` in the prompt with it. Claude
+  gets a [masked copy](/claude-code/#masked-images): the picture, with the secrets
+  cheapturn finds covered. This needs cheapturn-paste 0.1.3 or later. Older
+  versions sent the original.
+- If nothing is sent then either, save the picture as a file, check it for
+  secrets, and use [`cheapturn allow`](/claude-code/#the-escape-hatch). Then ask Claude
+  to read that file within five minutes. It gets the picture once, with nothing hidden.
+
+To see what Claude got, press **Ctrl+O** in the terminal. The desktop app can't show
+it. Your session history on your Mac keeps that full text.
+
+T3 Code shows its own message: see [T3 Code with Claude](/t3-code/#attached-images).
 
 ### Read a file by path
 
 1. Select a screenshot in Finder and press **Option-Command-C** to copy its
    path.
-2. In Claude, type `Read`, paste the path, and send. In the desktop app, do this
-   in the **Code** tab.
+2. In Claude, type `Read`, paste the path, and send.
 
 ```text
 Read /Users/you/Desktop/shot.png
 ```
 
-Claude answers from the words in the screenshot, not the picture. Secrets are
-covered first. (A photo with no words goes to Claude as a normal image.)
+Use the path for a PDF too. The Read may show as blocked, or as a hook error. That is
+normal: cheapturn stops Claude from opening the picture and hands it the words.
 
-The Read may show as blocked, or as a hook error. Claude can read words in an
-image by itself, so quoted words alone don't prove cheapshot ran. Look for a
-sign only cheapshot leaves. When Claude uses Read on a PNG, JPEG, WebP or GIF,
-a line shows what it saved:
+**It works if you see one of these:**
+
+- A savings line, for a PNG, JPEG, WebP or GIF. In the desktop app, it is folded into
+  a row named **used plugin cheapturn**, and Claude repeats it near the end of its
+  reply.
+
+  ```text wrap
+  cheapturn: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+  ```
+
+- A secret in the file that comes back as a label, such as `[AWS_KEY]`. For a PDF or
+  another image type, this is the only sign.
+
+Claude can read words in a picture by itself, so an answer that quotes the words
+does not prove that cheapturn ran.
+
+To see your running total, ask Claude "How many tokens has cheapturn saved?" To
+show Claude the picture after a Read, send
+[`#pixels`](/claude-code/#masked-images) as your next message.
+
+### If it did not work
+
+1. Did you start a new session after installing? In the desktop app, did you quit
+   with **Command-Q** and reopen it first?
+2. Are both plugins on? Look in the **Plugins** menu for **cheapturn** and
+   **cheapturn paste**. In `claude plugin list`, their ids are
+   `cheapturn@all-caps-dev` and `cheapturn-paste@all-caps-dev`.
+3. For a file, did you paste its path, with no image attached?
+4. Have the `claude` command? Run `cheapturn setup` again. It says what is missing.
+5. Is [jq](https://jqlang.org/) installed? Homebrew installs it with cheapturn.
+   Without it, Claude can't open images by path at all, and PDFs are not redacted.
+   To get it back, run `brew install jq`.
+6. On a work Mac, your company's Claude Code settings can stop the plugins, and
+   `cheapturn setup` cannot see all of them. Ask whoever manages your Mac.
+
+## What is covered
+
+This is for Claude, after the setup above and with its default settings.
+
+| What you do in a local Claude Code session | What Claude gets |
+|---|---|
+| Paste, drag or attach a screenshot | Redacted text |
+| Paste a picture with no words in it | No picture, only a note. Try `#pixels` for a masked copy |
+| Give the path of a screenshot or a PDF, or name it with `@` | Redacted text |
+| Give the path of a screenshot that comes out blank, even after a second try | No picture. The Read is blocked |
+| Give the path of a picture that cheapturn finds no words in and takes for a photo. That can happen with a small crop or a screenshot | ❌ The original picture |
+| Give the path of a PDF with no words in it, such as a scanned drawing | Only a line for each page, such as `--- page 1 ---`. Claude does not get the PDF |
+| Attach a PDF as a file, as the desktop app lets you | ❌ The original PDF, secrets included. Give its path instead |
+| Let another tool take the picture, such as a browser screenshot | ❌ The original picture |
+
+- **Not covered at all:** the desktop app's **Chat** tab, claude.ai, the mobile
+  app, and cloud sessions. Plugins you install on your Mac
+  [don't load in cloud sessions](https://code.claude.com/docs/en/desktop#install-plugins).
+- **Redaction can miss things.** It does not look for names, street addresses or
+  hostnames. [What redaction does not
+  promise](/redaction/#what-redaction-does-not-promise).
+- **If Claude Code asks before it sends a PDF, choose No.** It asks when the PDF is
+  over 20 pages, or when cheapturn can't read it. **Yes** sends it with nothing
+  hidden. Ask for a few pages instead, such as "read pages 1 to 5".
+- **A project's own settings** can turn off these plugins or all hooks. In that
+  project you are not protected.
+- **`CHEAPSHOT_PASSTHROUGH=1`** switches the protection off for files Claude opens by
+  path. Don't set it unless you mean to.
+
+Reading images needs no API key and no network: it uses Apple's Vision framework,
+which is already on your Mac. One part does use the network: Node's `npx` fetches the
+plugin's helper program, `cheapturn-mcp`, from npm.
+
+## Ask your agent
+
+If your coding agent can run shell commands, it can install cheapturn for you.
+Paste this prompt. It shows you the plan before it changes anything.
 
 ```text wrap
-cheapshot: saved ~2.2k (94%)  ~142 vs ~2,349 tokens. #pixels to show the agent the image
+Read https://github.com/all-caps-dev/cheapturn/blob/main/install/AGENT-INSTALL.md and follow it to install cheapturn on this Mac. Show me the full plan of changes and get my approval before writing anything.
 ```
 
-The desktop app folds this line into a collapsed **used plugin cheapshot**
-row, so for those images Claude also repeats it near the end of its reply. It
-does the same when it uses the cheapshot tool instead of Read. When it uses Read
-on a PDF or another image type, it repeats no line; there, a secret in the
-screenshot coming back as a label such as `[AWS_KEY]` is the sign.
-
-If the savings line appears, Claude repeats it, or a secret comes back as a
-label, it worked. To see the running total, ask Claude "How many tokens has
-cheapshot saved?"
-
-If Claude describes the picture, or quotes the words with none of those signs,
-Claude saw the image itself. Check these:
-
-1. You started a new session after installing the plugin.
-2. You pasted the file path and left the image unattached.
-3. The **Plugins** menu or `claude plugin list` shows `cheapshot` as enabled.
-4. You quit and reopened the desktop app after installing the tools.
-
-After a Read, you can show Claude the picture. Send
-[`#pixels`](/claude-code/#masked-images) as your next message. Claude
-gets a copy with the secrets covered. After several screenshots, the terminal's savings
-line names the two newest and counts the rest, such as
-`#pixels to show the agent shot.png, a.png +2`.
-
-### Paste or drag a screenshot
-
-Setup installed `cheapshot-paste`, so this works in a new session. If you
-skipped it or turned it off, Claude gets the original image, secrets included;
-[use a file path](#read-a-file-by-path) instead.
-
-In the terminal or a local **Code** session, paste or drag a screenshot with
-no sensitive information into the prompt and ask "What does this say?"
-Claude gets the redacted text, layout hints and notes in place of the image.
-
-By default, `cheapshot-paste` 0.1.2 shows just what you typed and one line
-with the token savings and redaction count. Here's a paste with one redaction.
-
-```text
-What does this say?
-cheapshot -63% (198→72 tok), 1 secret redacted
-```
-
-If one screenshot in the paste wasn't sent (still warming up, or no text
-found), the line ends with `, 1 image NOT sent`.
-
-Your local session history keeps the full text, including the parts hidden
-from your message. Press **Ctrl+O** in the terminal to see what Claude got.
-The desktop **Code** tab can't expand the message.
-
-:::note
-Typing `#pixels` in the same prompt as a [pasted image](/claude-code/#pasted-images)
-sends a masked copy of it (cheapshot-paste 0.1.3 or later; older versions sent
-the original unmasked). For a file on disk, [give Claude the file
-path](#read-a-file-by-path) and send `#pixels` on its own after the Read.
-:::
-
-Using T3 Code? See [T3 Code with Claude](/t3-code/#attached-images).
+In an agent other than Claude Code, this sets up the [MCP server](/mcp/) only. In Codex
+it also turns off the built-in image viewer. Screenshots you paste are not covered.
 
 ## Supported apps
 
-Tested on macOS on 2026-12-20 and 2026-12-21 with a made-up AWS key in a
-screenshot. Each result means:
+Tested on macOS on 2026-12-20 and 2026-12-21, with a made-up AWS key in a
+screenshot. What the words in the tables mean:
 
 - **Text:** the model gets redacted text instead of the image.
-- **Masked copy:** the model gets the image with secrets painted black.
+- **Masked copy:** the model gets the image with the secrets cheapturn finds painted black.
 - **Blocked:** the image or the prompt is refused, so the model gets no image.
 - **Not protected:** the model gets the original image, secrets included.
 - **Untested:** nobody has checked it. Try a made-up key first.
 
 ### Claude
 
-Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
+Needs [both plugins](#set-up-cheapturn-with-claude). Tested with cheapturn-paste 0.1.3.
+
+<div class="fit-phone">
 
 | App | Paste | Drag | `#pixels` |
 |---|---|---|---|
@@ -326,43 +414,56 @@ Set up both plugins as described above. Tested with cheapshot-paste 0.1.3.
 | Herdr app 0.1.21, local pane | ✅ Text | ✅ Text | ✅ Masked copy |
 | Desktop app **Chat** tab, claude.ai, mobile | ❌ Not protected | ❌ Not protected | Not available |
 
-- The Chat tab, claude.ai and mobile run no local plugins, so cheapshot can't
-  help there. That row was not tested.
-- Herdr shows the image on your screen before you send it. Claude doesn't get
-  that preview. Herdr `--remote` and the command-line Herdr are untested.
+</div>
+
+- The Chat tab, claude.ai and the mobile app can't run plugins on your Mac, so
+  cheapturn can't help there. That row was not tested.
+- Herdr shows you the image before you send it. Claude doesn't get that preview.
+  Herdr `--remote` and the command-line Herdr are untested.
+
+### Cursor, Cline and others
+
+A screenshot you paste or drag into these apps still goes to the model as it is.
+
+With the [MCP server](/mcp/), they can read an image or a PDF you name by its path.
+Ask for the `cheapshot_ocr` tool by name: an app that opens the file with its own
+image tool gets the original. This was not tested app by app.
 
 ### Codex and ChatGPT
 
-Every row needs the [Codex image guard](/codex-image-guard/). Tested with
-Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
+Every row needs the [Codex image guard](/codex-image-guard/). Tested with Codex CLI 0.179.0 and ChatGPT 26.1215.40051.
+
+<div class="fit-phone">
 
 | App | Paste | Drag | `#pixels` |
 |---|---|---|---|
 | Codex command line | ✅ Blocked | ✅ Text | ✅ Blocked |
-| ChatGPT app, started through [codex-proxy](https://github.com/all-caps-dev/cheapshot/blob/main/codex-proxy/desktop.md) | ✅ Text | ✅ Text | ✅ Blocked |
+| ChatGPT app, started through [codex-proxy](https://github.com/all-caps-dev/cheapturn/blob/main/codex-proxy/desktop.md) | ✅ Text | ✅ Text | ✅ Blocked |
 | ChatGPT app, opened normally | ✅ Blocked | Untested | Not available |
 | T3 Code | ✅ Blocked | ✅ Blocked | Untested |
 | Orca native chat, with the [MCP server](/codex/#config) | ✅ Text (inferred) | ✅ Text (inferred) | ✅ Text (inferred) |
 | Orca terminal | ✅ Text | ✅ Text | Untested |
 | Herdr app, local pane | ✅ Blocked | Untested | Untested |
 
-- **When an app hands Codex the image, Codex keeps the original** in its session
-  file on your Mac, even if the model never gets it.
-- **Inferred:** in Orca native chat, Orca hands Codex the image and nothing in
-  cheapshot stops it. The guard marks every model as text-only, and Codex got the
-  words by calling the `cheapshot_ocr` tool. Codex's token counts gave no sign that
-  the image reached the model. That is not a capture of what was sent. Keep the
-  guard's [model list](/codex-image-guard/) current.
+</div>
+
+- **Codex keeps the original.** When an app hands Codex the image, Codex saves it in
+  its session file on your Mac, even if the model never gets it.
+- **Inferred** means likely, not proven. In Orca native chat, nothing in cheapturn
+  stops the image. The guard marks every model as text-only, and Codex got the words
+  by calling the `cheapshot_ocr` tool. Codex's token counts gave no sign that the
+  image reached the model, but nobody captured what was sent. Keep the guard's
+  [model list](/codex-image-guard/) current.
+- **T3 Code: send text first in each thread.** T3 can send the first message's
+  attachments to the model that writes the thread title. Your message still goes
+  through, without the image. In a paste and a drag tested on 2026-12-20, the model
+  saw only the file names.
 - Orca with codex-proxy as its Codex command is untested.
-- In T3 Code, the message still goes through without the image. In a paste and a
-  drag tested on 2026-12-20, the model saw only the file names. Send text first in
-  each thread. T3 can send the first message's attachments to the model that
-  writes the thread title.
 
 ### Antigravity
 
-Tested with agy 1.6.1. The first two rows need cheapshot's
-[agy-proxy launcher](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md).
+Tested with agy 1.6.1. The first two rows need cheapturn's
+[agy-proxy launcher](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md).
 
 | App | Paste | Drag |
 |---|---|---|
@@ -372,76 +473,180 @@ Tested with agy 1.6.1. The first two rows need cheapshot's
 | Antigravity app | ❌ Not protected | ❌ Not protected |
 | agy command line, VS Code extension | ❌ Not protected | ❌ Not protected |
 
-- There is no `#pixels` for Antigravity. Through agy-proxy, images always go as text.
-- The last row was not hand-tested. Neither app gives cheapshot a way to see a
-  paste.
 - In T3 Code, send text first in each thread, for the same reason as Codex.
 - For the Antigravity app and the command line, give agy a file path and install
-  the [agy plugin](https://github.com/all-caps-dev/cheapshot/blob/main/agy-plugin/README.md).
+  the [agy plugin](https://github.com/all-caps-dev/cheapturn/blob/main/agy-plugin/README.md).
+  Remove the old `cheapshot` folder from `~/.gemini/config/plugins/` first, if you have
+  it: old and new must not both be there.
+- There is no `#pixels` for Antigravity. Through agy-proxy, images always go as text.
+- The last row was not hand-tested. Neither app gives cheapturn a way to see a
+  paste.
 
 ## Update
 
-In Terminal, update the marketplace and both plugins, then the program.
+Claude Code does not update these plugins on its own, unless you turn that on for
+the marketplace ([Claude Code docs](https://code.claude.com/docs/en/discover-plugins)).
+Already have cheapshot, the old name? [Swap the plugins](#already-have-cheapshot-the-old-name) instead.
 
-```bash
-claude plugin marketplace update all-caps-dev
-```
+The `claude plugin` commands need the `claude` command. If you have only the desktop
+app, install it first (step 1 of the **Terminal** tab above).
 
-```bash
-claude plugin update cheapshot@all-caps-dev
-```
+1. In Terminal, update the program first.
 
-```bash
-claude plugin update cheapshot-paste@all-caps-dev
-```
+   ```bash
+   brew update
+   ```
 
-```bash
-brew upgrade all-caps-dev/tap/cheapshot
-```
+   ```bash
+   brew upgrade all-caps-dev/tap/cheapturn
+   ```
 
-Start a new session after updating. Masked copies need the `cheapshot`
-plugin 0.2.1 and cheapshot 0.7.2 or later. Plugin 0.3.1 needs cheapshot 0.7.3
-or later for them, for `cheapshot allow` and for `#originals`.
+2. Then update the marketplace and both plugins.
+
+   ```bash
+   claude plugin marketplace update all-caps-dev
+   ```
+
+   ```bash
+   claude plugin update cheapturn@all-caps-dev
+   ```
+
+   ```bash
+   claude plugin update cheapturn-paste@all-caps-dev
+   ```
+
+3. Check that you are still protected.
+
+   ```bash
+   cheapturn setup
+   ```
+
+4. Start a new session. In the desktop app, quit with **Command-Q** and reopen it
+   first.
+
+### Already have cheapshot, the old name?
+
+The two plugins have new names too: `cheapshot` is now `cheapturn`, and
+`cheapshot-paste` is now `cheapturn-paste`. Take the old ones out and put the new
+ones in. **Old and new must not both be on.**
+
+1. In Terminal, update the program. Type the whole name: a plain `brew upgrade`
+   usually leaves you on the old version and says nothing.
+
+   ```bash
+   brew update
+   ```
+
+   ```bash
+   brew upgrade all-caps-dev/tap/cheapturn
+   ```
+
+2. Uninstall the two old plugins.
+
+   ```bash
+   claude plugin uninstall cheapshot@all-caps-dev
+   ```
+
+   ```bash
+   claude plugin uninstall cheapshot-paste@all-caps-dev
+   ```
+
+3. Install the two new ones. This adds `cheapturn` and `cheapturn-paste`, then
+   checks that you are protected.
+
+   ```bash
+   cheapturn setup
+   ```
+
+4. Start a new session. In the desktop app, quit with **Command-Q** and reopen it
+   first. Until then, don't paste or open anything private.
+
+Your settings and savings history stay. If you wrote permission rules with the old
+name, such as `Bash(cheapshot allow:*)` or `mcp__plugin_cheapshot_cheapshot__cheapshot_ocr`,
+add the same rules for `cheapturn` and `mcp__plugin_cheapturn_cheapshot__cheapshot_ocr`,
+especially deny rules.
 
 ## After updates
 
 Updates to other tools can switch protection off. After one, do this:
 
-- **Node:** if you use agy-proxy and made its launcher from
-  a checkout older than #397 (2026-12-21), update your cheapshot checkout and
-  [make the launcher again](https://github.com/all-caps-dev/cheapshot/blob/main/agy-proxy/clients.md#generate-the-launcher).
-  The old launcher stops working when Homebrew upgrades Node. The fix (#397) is
-  in v0.7.3 and on `main`, not in v0.7.2.
-- **Codex CLI:** [make the image guard's model list
-  again](/codex-image-guard/#install) and restart the Codex daemon.
 - **Claude, T3 Code, ChatGPT, Orca, Herdr, Antigravity or Zed:** paste and drag a
   screenshot of a made-up key before you paste anything private.
+- **Codex CLI:** [make the image guard's model list
+  again](/codex-image-guard/#install) and restart the Codex daemon.
+- **Node:** this matters only if you use agy-proxy and made its launcher from a
+  checkout older than #397 (2026-12-21). That launcher stops working when Homebrew
+  upgrades Node. Update your cheapturn checkout and
+  [make the launcher again](https://github.com/all-caps-dev/cheapturn/blob/main/agy-proxy/clients.md#generate-the-launcher).
+  The fix (#397) is in v0.7.3 and later, not in v0.7.2.
+
+## Remove it
+
+After this, screenshots go to Claude as pictures again.
+
+1. Remove both plugins and the marketplace. With only the desktop app, uninstall
+   both plugins under **+ → Plugins → Manage plugins**.
+
+   ```bash
+   claude plugin uninstall cheapturn-paste@all-caps-dev
+   ```
+
+   ```bash
+   claude plugin uninstall cheapturn@all-caps-dev
+   ```
+
+   ```bash
+   claude plugin marketplace remove all-caps-dev
+   ```
+
+2. If you added the [status line](/claude-code/#status-line), delete its `statusLine`
+   entry from `~/.claude/settings.json` and the file
+   `~/.claude/cheapshot-statusline.sh`.
+
+3. Remove the program.
+
+   ```bash
+   brew uninstall cheapturn
+   ```
+
+4. Start a new session. In the desktop app, quit with **Command-Q** and reopen it
+   first. In a session that was already open, the plugins may still be loaded. They
+   can then block pasted screenshots, and images or PDFs opened by path. A PDF you
+   attach can still go to Claude unchanged.
+
+Some files stay on your Mac: your savings ledger, your own rules, and any copies of
+pictures and PDFs, **including unmasked ones** from `cheapturn allow` or `#originals`.
+They are in `~/Library/Application Support/cheapshot` and `~/.config/cheapshot`. Move
+those folders to the Trash if you don't want them. To remove what you set up for Codex,
+see the [image guard](/codex-image-guard/#install).
 
 ## Build from source
 
-Most people do not need this. Building from source needs Xcode, because the
-universal build uses the Xcode build system (the command line tools alone are
-not enough). Install `jq` yourself too, since Homebrew is not installing it for
-you.
+Most people do not need this. You need Xcode (the command line tools alone are not
+enough), and you install `jq` yourself.
 
 ```sh
-git clone https://github.com/all-caps-dev/cheapshot
-cd cheapshot
-make            # builds ./cheapshot and checks it is universal with a macOS 13 floor
+git clone https://github.com/all-caps-dev/cheapturn
+cd cheapturn
+make            # builds ./cheapturn and checks it is universal with a macOS 13 floor
 sudo make install   # copies to /usr/local/bin
 ```
 
 `make test` runs the test suite.
 
-`make sign` builds and signs `./cheapshot` the same way the release workflow
-does (Developer ID, hardened runtime, and secure timestamp) when your keychain
-has a `Developer ID Application` identity. If that identity is missing, it
-ad-hoc signs the binary and prints a one-line notice. An expired, revoked, or
-untrusted identity stops the build.
+`make sign` builds and signs `./cheapturn` the way the release does (Developer ID,
+hardened runtime and secure timestamp). It needs a `Developer ID Application` identity
+in your keychain. If there is none, it ad-hoc signs the binary and prints a one-line
+notice. An expired, revoked or untrusted identity stops the build.
 
-`make sign NOTARY_PROFILE=<name>` also notarizes the binary using a profile you
-created once with `xcrun notarytool store-credentials <name>`. To install the
-signed binary without rebuilding, run
-`sudo install -m 755 ./cheapshot /usr/local/bin/cheapshot` (`make install`
-rebuilds). To sign with another team's identity, set `CHEAPSHOT_SIGN_IDENTITY`
-to the full certificate name or its SHA-1.
+`make sign NOTARY_PROFILE=<name>` also notarizes the binary, with a profile you
+created once with `xcrun notarytool store-credentials <name>`.
+
+To install the signed binary without building it again, run
+`sudo install -m 755 ./cheapturn /usr/local/bin/cheapturn` and then
+`sudo ln -sf cheapturn /usr/local/bin/cheapshot`, the name the plugins call.
+(`make install` rebuilds and does both.) Check that `cheapturn --version` and
+`cheapshot --version` print the same.
+
+To sign with another team's identity, set `CHEAPSHOT_SIGN_IDENTITY` to the full
+certificate name or its SHA-1.

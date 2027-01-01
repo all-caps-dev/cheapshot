@@ -30,7 +30,7 @@ function start(argv: readonly string[], extraEnv: Record<string, string> = {}) {
   const proxyLog = join(dir, 'proxy.log')
   const image = join(dir, 'shot.png')
   const argsLog = join(dir, 'cheapshot-args.log')
-  writeFileSync(image, 'synthetic bytes, not a real image') // the fake cheapshot never reads it
+  writeFileSync(image, 'synthetic bytes, not a real image') // the fake cheapturn never reads it
   const child = spawn(process.execPath, [PROXY, ...argv], {
     env: {
       ...process.env,
@@ -85,7 +85,7 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
   assert.equal(hook.params.run.scope, 'thread')
   assert.equal(hook.params.run.status, 'completed')
   assert.deepEqual(hook.params.run.entries, [
-    { kind: 'warning', text: 'cheapshot -99% (1500→12 tok), 1 secret redacted' },
+    { kind: 'warning', text: 'cheapturn -99% (1500→12 tok), 1 secret redacted' },
   ])
   assert.doesNotMatch(JSON.stringify(hook), /hello world|AWS_KEY|shot\.png/)
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list', 'turn/start'])
@@ -93,7 +93,7 @@ test('a localImage item leaves as redacted text and no image item is forwarded',
   const sent = p.engineLines().find(m => m.method === 'turn/start')
   assert.deepEqual(sent.params.input, [
     { type: 'text', text: 'what does this say?' },
-    { type: 'text', text: '[image 1, read on device by cheapshot: OCR text, secrets redacted]\nhello world\nkey [AWS_KEY]\n[end of image 1]', text_elements: [] },
+    { type: 'text', text: '[image 1, read on device by cheapturn: OCR text, secrets redacted]\nhello world\nkey [AWS_KEY]\n[end of image 1]', text_elements: [] },
   ])
   assert.match(readFileSync(p.proxyLog, 'utf8'), /turn\/start: 1 image item\(s\) sent as redacted text; image items forwarded: 0; tokens saved: 1488\n/)
   // The read is tagged so `cheapshot --ledger --by-session` shows a codex-proxy row.
@@ -107,7 +107,7 @@ test('with redaction switched off the text goes on and every line says so; any o
   await off.request(2, 'turn/start', input(off.image))
   const sent = off.engineLines().find(m => m.method === 'turn/start')
   assert.match(sent.params.input[0].text, /^\[image 1, .*OCR text, NOT redacted: redaction is OFF\]\n/)
-  assert.equal(off.notifications[0]!.params.run.entries[0].text, 'cheapshot -99% (1500→12 tok), redaction is OFF')
+  assert.equal(off.notifications[0]!.params.run.entries[0].text, 'cheapturn -99% (1500→12 tok), redaction is OFF')
   assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
 
   const raw = start(['app-server'], { FAKE_CHEAPSHOT_REDACTED: '"redacted":false' })
@@ -155,7 +155,7 @@ test('#pixels with an image is refused before any read and nothing is forwarded'
   })
   assert.equal(turn.error.code, -32000)
   assert.match(turn.error.message, /#pixels is not supported in Codex/)
-  assert.equal(existsSync(p.argsLog), false) // cheapshot never ran
+  assert.equal(existsSync(p.argsLog), false) // cheapturn never ran
 
   await p.request(3, 'model/list', {})
   assert.deepEqual(p.engineLines().map(m => m.method), ['model/list'])
@@ -187,10 +187,10 @@ async function argvFor(file: string): Promise<string[]> {
   return readFileSync(args, 'utf8').trimEnd().split('\n')
 }
 
-test('a localImage path is handed to cheapshot as that file', async () => {
+test('a localImage path is handed to cheapturn as that file', async () => {
   assert.deepEqual((await argvFor('/tmp/shot.png')).slice(-2), ['--', '/tmp/shot.png'])
 })
 
-test('a path named like a flag comes after "--", so cheapshot reads it as a file', async () => {
+test('a path named like a flag comes after "--", so cheapturn reads it as a file', async () => {
   assert.deepEqual((await argvFor('--clipboard')).slice(-2), ['--', '--clipboard'])
 })

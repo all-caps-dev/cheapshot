@@ -94,7 +94,7 @@ extension CLI {
         // A redactor with no rules, or one that did not compile, would make a raw copy; the engine
         // refuses it per file, but it is the caller's mistake, so it is a usage error for the run.
         guard !redactor.rules.isEmpty, redactor.compileFailures.isEmpty else {
-            _ = io.writeErr("cheapshot: redact: the rules redact nothing (none given, or one did not compile)\ntry: cheapshot --help\n")
+            _ = io.writeErr("cheapturn: redact: the rules redact nothing (none given, or one did not compile)\ntry: cheapturn --help\n")
             return 2
         }
 
@@ -113,7 +113,7 @@ extension CLI {
         // Inputs as absolute file URLs, each file once. `duplicates` names each repeated file once.
         let (inputs, duplicates) = uniqueInputs(r.paths)
         for d in duplicates {
-            warn("cheapshot: warning: \(printable(d.path)) was given more than once; it is redacted once\n")
+            warn("cheapturn: warning: \(printable(d.path)) was given more than once; it is redacted once\n")
         }
 
         // The out dir is spelled once, here, and every row uses that spelling (see stableSpelling).
@@ -139,7 +139,7 @@ extension CLI {
         // One stderr line per page drawn, so a long PDF shows it is moving (parity plan 4.2):
         // `cheapshot: report.pdf page 3 of 12`. Counts and the path only, never page text.
         let pageProgress: (String, Int, Int) -> Void = { file, done, total in
-            warn(printable("cheapshot: \(file) page \(done) of \(total)") + "\n")
+            warn(printable("cheapturn: \(file) page \(done) of \(total)") + "\n")
         }
 
         // Every output this run has written (or, in a dry run, would write), by OutputNaming.key,
@@ -192,7 +192,7 @@ extension CLI {
             if let id = opts.session, !id.isEmpty { line.session = id }
             if let via = opts.via { line.via = via }
             do { try ledger(io).append(line) }
-            catch { warn("cheapshot: ledger not written: \(error)\n") }
+            catch { warn("cheapturn: ledger not written: \(error)\n") }
         }
 
         warn(Output.redactSummary(dryRun: r.dryRun, written: r.dryRun ? wouldWrite : written, skipped: skipped,
@@ -209,12 +209,12 @@ extension CLI {
             // A run with built-in rules off says so, as every other mode's --json does.
             if let mark = opts.rulesMark { payload["rules"] = mark.json }
             do { say(try Output.json(payload)) } catch {
-                warn("cheapshot: \(error)\n")
+                warn("cheapturn: \(error)\n")
                 emitFailed = true
             }
         }
         if stdoutFailed {
-            warn("cheapshot: could not write to stdout; every copy counted as written in the summary is complete on disk\n")
+            warn("cheapturn: could not write to stdout; every copy counted as written in the summary is complete on disk\n")
         }
         // A JSON payload, stdout line or stderr line that could not be printed makes the run a
         // failure (exit 1), but a refusal still wins (exit 3).
@@ -515,10 +515,10 @@ extension CLI {
             if !json, let out = row.output { say(printable("\(row.status == .written ? "wrote" : "would_write"): \(out)") + "\n") }
             if row.converted, let image = row.image {
                 let verb = dryRun ? "would be written" : "written"
-                warn(printable("cheapshot: note: \(row.file): \(image.sourceFormat) source, copy \(verb) as \(image.format.rawValue) (converted)") + "\n")
+                warn(printable("cheapturn: note: \(row.file): \(image.sourceFormat) source, copy \(verb) as \(image.format.rawValue) (converted)") + "\n")
             }
         case .skipped, .failed, .refused:
-            warn(printable("cheapshot: \(row.status.rawValue) \(row.file): \(row.reason): \(row.message ?? row.reason)") + "\n")
+            warn(printable("cheapturn: \(row.status.rawValue) \(row.file): \(row.reason): \(row.message ?? row.reason)") + "\n")
         }
     }
 

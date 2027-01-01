@@ -2,7 +2,7 @@
   "mcpServers": {
     "cheapshot": {
       "command": "npx",
-      "args": ["-y", "cheapshot-mcp@0.1.8"]
+      "args": ["-y", "cheapturn-mcp@0.1.8"]
     }
   }
 }

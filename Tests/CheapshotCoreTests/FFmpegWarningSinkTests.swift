@@ -51,7 +51,7 @@ final class FFmpegWarningSinkTests: XCTestCase {
     func testShortTimestampListWarnsThroughTheSink() throws {
         let sink = Collector()
         let frames = try extract(stamps: 1, sink: sink)
-        XCTAssertEqual(sink.all, ["cheapshot: 2 of 3 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
+        XCTAssertEqual(sink.all, ["cheapturn: 2 of 3 frames have no readable timestamp from ffmpeg; each takes the previous frame's time, or its index after the last timed frame"])
         XCTAssertEqual(frames.map(\.0), [0.5, 1, 2], "the first time is measured, the rest are the index")
     }
 
@@ -70,10 +70,10 @@ final class FFmpegWarningSinkTests: XCTestCase {
         let saved = dup(STDERR_FILENO)
         XCTAssertGreaterThanOrEqual(saved, 0)
         dup2(handle.fileDescriptor, STDERR_FILENO)
-        FFmpegFrameSource.standardErrorWarning("cheapshot: test line")
+        FFmpegFrameSource.standardErrorWarning("cheapturn: test line")
         dup2(saved, STDERR_FILENO); close(saved)
         try handle.close()
-        XCTAssertEqual(try String(contentsOf: capture, encoding: .utf8), "cheapshot: test line\n")
+        XCTAssertEqual(try String(contentsOf: capture, encoding: .utf8), "cheapturn: test line\n")
     }
 }
 #endif

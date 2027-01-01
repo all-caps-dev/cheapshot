@@ -50,7 +50,7 @@ const DEADLINE_MS = 120_000
  * clients treat as a sign-in prompt) and not -32602 (T3 reads it as "agent refused this value").
  */
 const REFUSED_CODE = 1001
-const REFUSED_MESSAGE = 'cheapshot: image not read, message not sent'
+const REFUSED_MESSAGE = 'cheapturn: image not read, message not sent'
 
 /** File extensions treated as an image on a `uri` or `name`. */
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.avif', '.jxl', '.ico'])
@@ -71,10 +71,10 @@ export type Read = Counts & { text: string; saved: number }
 function savingsLine(n: number, { imageTokens, textTokens, redactions, unredacted }: Counts): string {
   const many = n === 1 ? '' : `, ${n} imgs`
   const secrets = unredacted ? 'redaction is OFF' : redactions === 0 ? '0 secrets' : `${redactions} secret${redactions === 1 ? '' : 's'} redacted`
-  if (imageTokens <= 0) return `cheapshot ${textTokens} tok of text${many}, ${secrets}`
+  if (imageTokens <= 0) return `cheapturn ${textTokens} tok of text${many}, ${secrets}`
   const diff = imageTokens - textTokens
   const pct = Math.floor((Math.abs(diff) * 100) / imageTokens)
-  return `cheapshot ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secrets}`
+  return `cheapturn ${diff >= 0 ? '-' : '+'}${pct}% (${imageTokens}→${textTokens} tok${many}), ${secrets}`
 }
 
 /** Reads one image file and returns its redacted text, or throws Refused. `signal` cancels it. */
@@ -84,7 +84,7 @@ export type Ocr = (file: string, signal?: AbortSignal) => Promise<Read>
 export class Refused extends Error {}
 
 function log(line: string): void {
-  const text = `cheapshot agy-proxy: ${line}\n`
+  const text = `cheapturn agy-proxy: ${line}\n`
   process.stderr.write(text)
   const file = process.env.CHEAPSHOT_AGY_PROXY_LOG
   if (file) {
@@ -109,19 +109,19 @@ export const cheapshotOcr: Ocr = (file, signal) =>
         const timedOut = (signal.reason as Error | undefined)?.name === 'TimeoutError'
         return reject(new Refused(timedOut ? `reading the images took over ${DEADLINE_MS / 1000} s` : 'cancelled'))
       }
-      if (err) return reject(new Refused(`cheapshot failed (exit ${(err as { code?: unknown }).code ?? 'unknown'})`))
+      if (err) return reject(new Refused(`cheapturn failed (exit ${(err as { code?: unknown }).code ?? 'unknown'})`))
       let out: {
         redacted?: unknown; redaction_switch?: unknown; image_tokens?: unknown; text_tokens?: unknown
         results?: Array<{ text?: unknown; error?: unknown; redactions?: Record<string, unknown> }>
       } | null
-      try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapshot printed no JSON')) }
+      try { out = JSON.parse(stdout) } catch { return reject(new Refused('cheapturn printed no JSON')) }
       // Only text cheapshot says it redacted goes on (cheapshot 0.7.1 and newer say so). JSON that
       // is not an object (`null`, a number) is refused here too, not read as a crash.
       // The one exception is a person's own `cheapshot redaction off`, which it names.
       const unredacted = out?.redacted === false && out.redaction_switch === 'off'
-      if (out === null || typeof out !== 'object' || (out.redacted !== true && !unredacted)) return reject(new Refused('cheapshot did not say it redacted the text'))
+      if (out === null || typeof out !== 'object' || (out.redacted !== true && !unredacted)) return reject(new Refused('cheapturn did not say it redacted the text'))
       const r = out.results?.[0]
-      if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapshot returned no text for the image'))
+      if (!r || r.error || typeof r.text !== 'string') return reject(new Refused('cheapturn returned no text for the image'))
       // A plain read has no `saved` field; the ledger's formula is max(0, image - text).
       const img = typeof out.image_tokens === 'number' ? out.image_tokens : 0
       const txt = typeof out.text_tokens === 'number' ? out.text_tokens : 0
@@ -311,7 +311,7 @@ export async function convertPrompt(prompt: readonly Block[], ocr: Ocr, signal?:
     const body = read.text.trim() === '' ? '(no text found)' : read.text
     out.push({
       type: 'text',
-      text: `[image ${n}, read on device by cheapshot: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
+      text: `[image ${n}, read on device by cheapturn: OCR text, ${read.unredacted ? 'NOT redacted: redaction is OFF' : 'secrets redacted'}]\n${body}\n[end of image ${n}]`,
     })
   }
   return { prompt: out, converted: n, saved, counts }
@@ -366,13 +366,13 @@ function passThrough(argv: readonly string[]): boolean {
 export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void {
   const real = process.env.CHEAPSHOT_AGY_BIN
   if (!real) {
-    process.stderr.write('cheapshot agy-proxy: set CHEAPSHOT_AGY_BIN to the real agy binary\n')
+    process.stderr.write('cheapturn agy-proxy: set CHEAPSHOT_AGY_BIN to the real agy binary\n')
     process.exit(2)
   }
   // Refuse to start ourselves: that would loop forever.
   try {
     if (realpathSync(real) === realpathSync(fileURLToPath(import.meta.url))) {
-      process.stderr.write('cheapshot agy-proxy: CHEAPSHOT_AGY_BIN names the proxy itself\n')
+      process.stderr.write('cheapturn agy-proxy: CHEAPSHOT_AGY_BIN names the proxy itself\n')
       process.exit(2)
     }
   } catch { /* a missing binary fails at spawn below */ }
@@ -384,13 +384,13 @@ export function runProxy(argv: readonly string[], ocr: Ocr = cheapshotOcr): void
 
   if (passThrough(argv)) {
     const child = spawn(real, argv, { stdio: 'inherit' })
-    child.on('error', e => { process.stderr.write(`cheapshot agy-proxy: ${e.message}\n`); process.exit(127) })
+    child.on('error', e => { process.stderr.write(`cheapturn agy-proxy: ${e.message}\n`); process.exit(127) })
     child.on('close', exitWith)
     return
   }
 
   const agent = spawn(real, argv, { stdio: ['pipe', 'pipe', 'inherit'] })
-  agent.on('error', e => { process.stderr.write(`cheapshot agy-proxy: ${e.message}\n`); process.exit(127) })
+  agent.on('error', e => { process.stderr.write(`cheapturn agy-proxy: ${e.message}\n`); process.exit(127) })
   agent.on('close', exitWith)
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => agent.kill(s))
 

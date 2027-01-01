@@ -25,7 +25,7 @@ done
 m=$d/plugin.json
 jq -e 'keys - ["$schema","name","displayName","description","version","author","homepage","repository","license","keywords","logo","suggestedPrompts","disabled"] == []' "$m" >/dev/null 2>&1 ||
   bad "plugin.json has a key outside the documented set: $(jq -c keys "$m" 2>/dev/null)"
-test "$(jq -r .name "$m")" = cheapshot || bad "plugin.json name must be cheapshot"
+test "$(jq -r .name "$m")" = cheapturn || bad "plugin.json name must be cheapturn"
 jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$m" >/dev/null 2>&1 || bad "plugin.json needs a semver version"
 jq -e '(.homepage | startswith("https://")) and (.repository | startswith("https://"))' "$m" >/dev/null 2>&1 || bad "plugin.json homepage and repository must be https"
 logo=$(jq -r '.logo // ""' "$m")
@@ -33,12 +33,12 @@ case "$logo" in /*|*://*|'') bad "plugin.json logo must be a relative path" ;; *
 
 # Hook wiring, exactly.
 h=$d/hooks.json
-jq -e 'keys == ["cheapshot"] and (.cheapshot | keys) == ["PreToolUse","SessionStart"]' "$h" >/dev/null 2>&1 ||
-  bad "hooks.json must hold one hook, cheapshot, with PreToolUse and SessionStart only (no PreInvocation)"
-jq -e '.cheapshot.PreToolUse == [{"matcher": "^(read_file|view_file)$",
+jq -e 'keys == ["cheapturn"] and (.cheapturn | keys) == ["PreToolUse","SessionStart"]' "$h" >/dev/null 2>&1 ||
+  bad "hooks.json must hold one hook, cheapturn, with PreToolUse and SessionStart only (no PreInvocation)"
+jq -e '.cheapturn.PreToolUse == [{"matcher": "^(read_file|view_file)$",
          "hooks": [{"type": "command", "command": "sh ./scripts/cheapshot-read-agy.sh", "timeout": 120}]}]' "$h" >/dev/null 2>&1 ||
   bad "PreToolUse must be matcher ^(read_file|view_file)\$, command sh ./scripts/cheapshot-read-agy.sh, timeout 120"
-jq -e '.cheapshot.SessionStart == [{"type": "command", "command": "sh ./scripts/cheapshot-warm-agy.sh", "timeout": 10}]' "$h" >/dev/null 2>&1 ||
+jq -e '.cheapturn.SessionStart == [{"type": "command", "command": "sh ./scripts/cheapshot-warm-agy.sh", "timeout": 10}]' "$h" >/dev/null 2>&1 ||
   bad "SessionStart must be command sh ./scripts/cheapshot-warm-agy.sh, timeout 10"
 for s in cheapshot-read-agy.sh cheapshot-warm-agy.sh; do
   test -f "$d/scripts/$s" || bad "$d/scripts/$s missing"
@@ -46,15 +46,15 @@ for s in cheapshot-read-agy.sh cheapshot-warm-agy.sh; do
 done
 # agy kills a hook at its timeout and then fails open, so the PDF budget must end first.
 pdf_budget=$(sed -n 's/^pdf_budget=\([0-9][0-9]*\)$/\1/p' "$d/scripts/cheapshot-read-agy.sh")
-timeout=$(jq -r '.cheapshot.PreToolUse[0].hooks[0].timeout' "$h" 2>/dev/null)
+timeout=$(jq -r '.cheapturn.PreToolUse[0].hooks[0].timeout' "$h" 2>/dev/null)
 if [ -z "$pdf_budget" ]; then bad "pdf_budget not found in the read hook"
 elif [ "$timeout" -le "$pdf_budget" ] 2>/dev/null; then bad "hook timeout $timeout must exceed the PDF budget $pdf_budget"; fi
 
 # MCP: exact npx pin equal to mcp/package.json.
 c=$d/mcp_config.json
-jq -e '.mcpServers | keys == ["ocr"]' "$c" >/dev/null 2>&1 || bad "mcp_config.json must define one server, ocr (agy names it cheapshot_ocr)"
+jq -e '.mcpServers | keys == ["ocr"]' "$c" >/dev/null 2>&1 || bad "mcp_config.json must define one server, ocr (agy names it cheapturn_ocr)"
 test "$(jq -r '.mcpServers.ocr.command' "$c")" = npx || bad "mcp_config.json must launch npx"
-want="cheapshot-mcp@$(jq -r .version mcp/package.json)"
+want="cheapturn-mcp@$(jq -r .version mcp/package.json)"
 jq -e --arg w "$want" '.mcpServers.ocr.args == ["-y", $w]' "$c" >/dev/null 2>&1 ||
   bad "mcp_config.json args must be [\"-y\", \"$want\"], got $(jq -c '.mcpServers.ocr.args' "$c" 2>/dev/null)"
 jq -e '.mcpServers.ocr.timeoutSeconds == 600 and .mcpServers.ocr.tools.cheapshot_ocr.eager == true and .mcpServers.ocr.tools.cheapshot_video.eager == true' "$c" >/dev/null 2>&1 ||
@@ -76,11 +76,11 @@ if test -f "$r"; then
 else bad "$r missing"; fi
 
 # Skill frontmatter: name and description.
-k=$d/skills/cheapshot/SKILL.md
+k=$d/skills/cheapturn/SKILL.md
 if test -f "$k"; then
   head -1 "$k" | grep -q '^---$' || bad "SKILL.md needs frontmatter"
   fm=$(sed -n '2,/^---$/p' "$k")
-  printf '%s\n' "$fm" | grep -q '^name: cheapshot$' || bad "SKILL.md name must be cheapshot"
+  printf '%s\n' "$fm" | grep -q '^name: cheapturn$' || bad "SKILL.md name must be cheapturn"
   printf '%s\n' "$fm" | grep -q '^description: .\{40,\}' || bad "SKILL.md needs a description"
   for t in read_file run_command cheapshot_ocr cheapshot_video cheapshot_ledger; do
     grep -q "$t" "$k" || bad "SKILL.md must name $t"

@@ -15,7 +15,8 @@ export const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 /** How long a stopped group gets to exit after SIGTERM before it is sent SIGKILL, so a process
  *  that ignores or blocks on SIGTERM cannot hold the call open either. */
 export const KILL_GRACE_MS = 5 * 1000;
-const INSTALL = "Install it: brew install all-caps-dev/tap/cheapshot";
+const INSTALL = "Install it: brew install all-caps-dev/tap/cheapturn"
+  + '. Already installed? Set CHEAPSHOT_BIN to the path that "command -v cheapturn || command -v cheapshot" prints, then restart the app';
 
 /** Runs the cheapshot binary found on PATH (or CHEAPSHOT_BIN) and captures everything. Never throws
  *  on a non-zero exit; the caller reads `code`. Throws only when the binary cannot be found. Any other
@@ -70,8 +71,8 @@ export async function runCheapshot(args: string[], timeoutMs: number = RUN_TIMEO
         ? `the read passed ${NO_TEXT_FILES}, so the result was refused`
         : remembered
           ? `an earlier run of this binary refused ${NO_TEXT_FILES}, so it was not passed and the result was refused. The next read asks the binary again.`
-          : `this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapshot.`;
-      const lines = files.map((f) => `cheapshot: ${f} came back as a text file; ${why}`);
+          : `this binary does not take ${NO_TEXT_FILES}, so the result was refused. Update cheapturn.`;
+      const lines = files.map((f) => `cheapturn: ${f} came back as a text file; ${why}`);
       return { code: 1, stdout: "", stderr: appendLine(run.stderr, lines.join("\n")) };
     }
   }
@@ -225,7 +226,7 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
     // nothing behind. If the folder cannot be made the run goes ahead with the server's TMPDIR, as
     // before this change: a missing cleanup must not fail the read.
     let runTmp: string | undefined;
-    try { runTmp = mkdtempSync(join(tmpdir(), "cheapshot-mcp-")); liveTmps.add(runTmp); } catch { runTmp = undefined; }
+    try { runTmp = mkdtempSync(join(tmpdir(), "cheapturn-mcp-")); liveTmps.add(runTmp); } catch { runTmp = undefined; }
     const removeRunTmp = () => {
       if (runTmp === undefined) return;
       // Forget the folder only once it is gone; otherwise the exit sweep tries again.
@@ -272,7 +273,7 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
       clearTimeout(killTimer);
       if (error.code === "ENOENT") {
         const where = fromEnv === undefined ? "on PATH" : `at ${fromEnv} (CHEAPSHOT_BIN)`;
-        reject(new Error(`cheapshot binary not found ${where}. ${INSTALL}`));
+        reject(new Error(`cheapturn binary not found ${where}. ${INSTALL}`));
         return;
       }
       // Any other spawn failure (EACCES and the like) resolves code 1 with the message in stderr.
@@ -298,9 +299,9 @@ function runOnce(args: string[], timeoutMs: number, graceMs: number): Promise<Ru
       let stderr = Buffer.concat(errOut).toString("utf8");
       let code = exitCode ?? 1;
       // A timeout is an error even when the binary traps SIGTERM and exits 0.
-      if (timedOut) { code = 1; stderr = appendLine(stderr, `cheapshot timed out after ${timeoutMs / 1000} s and was stopped`); }
-      else if (overflow) { code = 1; stderr = appendLine(stderr, `cheapshot output passed ${MAX_OUTPUT} bytes and was stopped`); }
-      else if (exitCode === null) stderr = appendLine(stderr, `cheapshot was stopped by ${signal ?? "a signal"}`);
+      if (timedOut) { code = 1; stderr = appendLine(stderr, `cheapturn timed out after ${timeoutMs / 1000} s and was stopped`); }
+      else if (overflow) { code = 1; stderr = appendLine(stderr, `cheapturn output passed ${MAX_OUTPUT} bytes and was stopped`); }
+      else if (exitCode === null) stderr = appendLine(stderr, `cheapturn was stopped by ${signal ?? "a signal"}`);
       resolve({ code, stdout, stderr });
     });
   });

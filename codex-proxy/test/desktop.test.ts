@@ -10,7 +10,7 @@ const launcher = join(import.meta.dirname, '../src/desktop.ts')
 const bin = join(import.meta.dirname, 'fake-bin')
 
 function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'cheapshot desktop test-'))
+  const dir = mkdtempSync(join(tmpdir(), 'cheapturn desktop test-'))
   const pid = join(dir, 'app.pid')
   const reply = join(dir, 'reply.json')
   const engine = join(dir, 'engine.jsonl')

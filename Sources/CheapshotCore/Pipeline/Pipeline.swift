@@ -352,7 +352,7 @@ public enum Pipeline {
                 let mb = { (n: Int) in n / unit + (n % unit > 0 ? 1 : 0) }
                 let limit = mb(Pipeline.textFileLimit)
                 let over = bytes.map { "\(mb($0)) MB, limit \(limit) MB" } ?? "over the \(limit) MB limit"
-                return "text file too large (\(over)); use cheapshot --text"
+                return "text file too large (\(over)); use cheapturn --text"
             }
         }
     }

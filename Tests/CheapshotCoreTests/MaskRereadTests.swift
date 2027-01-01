@@ -787,7 +787,7 @@ final class MaskRereadTests: XCTestCase {
 
     /// The first-read refusal never hands the model the allow command and says nothing was written.
     func testFirstReadRefusalWording() {
-        XCTAssertFalse(Masker.blankFirstReadRefusal.contains("cheapshot allow"))
+        XCTAssertFalse(Masker.blankFirstReadRefusal.contains("cheapturn allow"))
         XCTAssertTrue(Masker.blankFirstReadRefusal.contains("nothing was masked or written"))
         XCTAssertTrue(Masker.blankFirstReadRefusal.contains("a person can approve the original from a terminal"))
     }
@@ -831,7 +831,7 @@ final class MaskRereadTests: XCTestCase {
 
     /// The re-read refusal never hands the model the allow command and says nothing was written.
     func testRereadRefusalWording() {
-        XCTAssertFalse(Masker.blankRereadRefusal.contains("cheapshot allow"))
+        XCTAssertFalse(Masker.blankRereadRefusal.contains("cheapturn allow"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("nothing was written"))
         XCTAssertTrue(Masker.blankRereadRefusal.contains("a person can approve the original from a terminal"))
     }

@@ -1,12 +1,13 @@
 {
-  "name": "cheapshot-paste",
-  "version": "0.1.6",
-  "description": "Pasted images reach the model as cheapshot's on-device OCR text (secrets redacted) instead of pixels. Type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
+  "name": "cheapturn-paste",
+  "displayName": "cheapturn paste",
+  "version": "0.1.7",
+  "description": "Pasted images reach the model as cheapturn's on-device OCR text (secrets redacted) instead of pixels. Type #pixels to send a masked copy (secrets painted black) instead. Needs the cheapturn binary: brew install all-caps-dev/tap/cheapturn.",
   "author": {
     "name": "ALL CAPS RESEARCH & DESIGN LLC"
   },
-  "homepage": "https://github.com/all-caps-dev/cheapshot/tree/main/paste-plugin",
-  "repository": "https://github.com/all-caps-dev/cheapshot",
+  "homepage": "https://cheapturn.app",
+  "repository": "https://github.com/all-caps-dev/cheapturn",
   "license": "MIT",
   "keywords": [
     "ocr",

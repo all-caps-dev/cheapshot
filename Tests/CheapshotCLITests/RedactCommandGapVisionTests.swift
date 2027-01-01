@@ -153,7 +153,7 @@ extension RedactCommandTests {
         let r = await run(["redact", "--out-dir", out.path, p.path])
         XCTAssertEqual(r.code, 0, r.err)
         XCTAssertEqual(listing(out), ["p-redacted.png"])
-        XCTAssertTrue(r.err.contains("cheapshot: ledger not written: "), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: ledger not written: "), r.err)
     }
 
     /// --session and --via reach redact's ledger line (RedactCommand.swift:192-193). The redact

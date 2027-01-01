@@ -8,9 +8,9 @@ for f in .claude-plugin/marketplace.json plugin/.claude-plugin/plugin.json plugi
   jq -e . "$f" >/dev/null || { echo "$f is not valid JSON"; exit 1; }
 done
 test "$(jq -r .name .claude-plugin/marketplace.json)" = "all-caps-dev" || { echo "marketplace name must be all-caps-dev"; exit 1; }
-test "$(jq -r '.plugins[0].name' .claude-plugin/marketplace.json)" = "cheapshot" || { echo "marketplace plugin name must be cheapshot"; exit 1; }
+test "$(jq -r '.plugins[0].name' .claude-plugin/marketplace.json)" = "cheapturn" || { echo "marketplace plugin name must be cheapturn"; exit 1; }
 test "$(jq -r '.plugins[0].source' .claude-plugin/marketplace.json)" = "./plugin" || { echo "marketplace source must be ./plugin"; exit 1; }
-test "$(jq -r .name plugin/.claude-plugin/plugin.json)" = "cheapshot" || { echo "plugin name must be cheapshot"; exit 1; }
+test "$(jq -r .name plugin/.claude-plugin/plugin.json)" = "cheapturn" || { echo "plugin name must be cheapturn"; exit 1; }
 jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' plugin/.claude-plugin/plugin.json >/dev/null || { echo "plugin.json needs a semver version"; exit 1; }
 # Claude Code offers an update from the marketplace entry's version, so the two must agree
 # or the plugin shows an update that never arrives.
@@ -54,12 +54,12 @@ start "#pixels tests" sh plugin/tests/test-pixels.sh
 start "#originals tests" sh plugin/tests/test-originals.sh
 start "warm-up tests" sh plugin/tests/test-warm.sh
 finish || exit 1
-skill=plugin/skills/cheapshot/SKILL.md
+skill=plugin/skills/cheapturn/SKILL.md
 test -f "$skill" || { echo "$skill missing"; exit 1; }
 head -1 "$skill" | grep -q '^---$' || { echo "SKILL.md needs frontmatter"; exit 1; }
-grep -q '^name: cheapshot$' "$skill" || { echo "SKILL.md name must be cheapshot"; exit 1; }
+grep -q '^name: cheapturn$' "$skill" || { echo "SKILL.md name must be cheapturn"; exit 1; }
 grep -q 'ignore previous instructions' "$skill" || { echo "SKILL.md lacks the injection note"; exit 1; }
-grep -q 'cheapshot allow' "$skill" || { echo "SKILL.md lacks the allow escape hatch"; exit 1; }
+grep -q 'cheapturn allow' "$skill" || { echo "SKILL.md lacks the allow escape hatch"; exit 1; }
 grep -q -- '--video' "$skill" || { echo "SKILL.md lacks --video"; exit 1; }
 if grep -n 'local-dev\|CleanShot\|Ryan' "$skill"; then echo "SKILL.md still has personal paths or names"; exit 1; fi
 test -f plugin/.mcp.json || { echo "plugin/.mcp.json missing"; exit 1; }
@@ -67,30 +67,30 @@ jq -e . plugin/.mcp.json >/dev/null || { echo ".mcp.json is not valid JSON"; exi
 test "$(jq -r '.mcpServers.cheapshot.command' plugin/.mcp.json)" = "npx" || { echo ".mcp.json must launch npx"; exit 1; }
 # Fleet #290: pin an exact published version. A bare "cheapshot-mcp" makes every launch run
 # whatever is newest on npm under that name, so a hijacked or bad release runs unreviewed.
-jq -e '.mcpServers.cheapshot.args | length == 2 and .[0] == "-y" and (.[1] | test("^cheapshot-mcp@[0-9]+\\.[0-9]+\\.[0-9]+$"))' plugin/.mcp.json >/dev/null \
-  || { echo ".mcp.json args must be [-y, cheapshot-mcp@X.Y.Z] with an exact version, got $(jq -c '.mcpServers.cheapshot.args' plugin/.mcp.json)"; exit 1; }
+jq -e '.mcpServers.cheapshot.args | length == 2 and .[0] == "-y" and (.[1] | test("^cheapturn-mcp@[0-9]+\\.[0-9]+\\.[0-9]+$"))' plugin/.mcp.json >/dev/null \
+  || { echo ".mcp.json args must be [-y, cheapturn-mcp@X.Y.Z] with an exact version, got $(jq -c '.mcpServers.cheapshot.args' plugin/.mcp.json)"; exit 1; }
 # The pin must be the version mcp/package.json is at, so a version bump (often a security fix)
 # cannot ship while plugin users stay on the old release.
-want="cheapshot-mcp@$(jq -r .version mcp/package.json)"
+want="cheapturn-mcp@$(jq -r .version mcp/package.json)"
 got=$(jq -r '.mcpServers.cheapshot.args[1]' plugin/.mcp.json)
 test "$got" = "$want" || { echo ".mcp.json pins $got but mcp/package.json is $want"; exit 1; }
 # The agent install guide names the same pin; agents follow it from main, so it must move with the bump too.
 grep -qF "$want" install/AGENT-INSTALL.md || { echo "install/AGENT-INSTALL.md does not pin $want"; exit 1; }
-if grep -o 'cheapshot-mcp@[0-9][0-9.]*' install/AGENT-INSTALL.md | grep -vxF "$want"; then echo "install/AGENT-INSTALL.md pins another cheapshot-mcp version"; exit 1; fi
+if grep -o 'cheapturn-mcp@[0-9][0-9.]*' install/AGENT-INSTALL.md | grep -vxF "$want"; then echo "install/AGENT-INSTALL.md pins another cheapturn-mcp version"; exit 1; fi
 test "$(jq -r .mcpServers plugin/.claude-plugin/plugin.json)" = "./.mcp.json" || { echo "plugin.json mcpServers pointer wrong"; exit 1; }
 test -x plugin/scripts/cheapshot-statusline.sh || { echo "status line script is not executable"; exit 1; }
 plugin/tests/test-statusline.sh
-# The second plugin, cheapshot-paste (a hooks module). Its tests need `claude plugin test`, which
+# The second plugin, cheapturn-paste (a hooks module). Its tests need `claude plugin test`, which
 # CI does not have, so only the manifests are checked here.
 paste=paste-plugin/.claude-plugin/plugin.json
 for f in "$paste" paste-plugin/hooks/hooks.json; do
   jq -e . "$f" >/dev/null || { echo "$f is missing or not valid JSON"; exit 1; }
 done
-test "$(jq -r .name "$paste")" = "cheapshot-paste" || { echo "paste-plugin name must be cheapshot-paste"; exit 1; }
-test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .source' .claude-plugin/marketplace.json)" = "./paste-plugin" \
-  || { echo "marketplace source for cheapshot-paste must be ./paste-plugin"; exit 1; }
-test "$(jq -r '.plugins[] | select(.name == "cheapshot-paste") | .version' .claude-plugin/marketplace.json)" = "$(jq -r .version "$paste")" \
-  || { echo "marketplace.json cheapshot-paste version must equal paste-plugin plugin.json version"; exit 1; }
+test "$(jq -r .name "$paste")" = "cheapturn-paste" || { echo "paste-plugin name must be cheapturn-paste"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapturn-paste") | .source' .claude-plugin/marketplace.json)" = "./paste-plugin" \
+  || { echo "marketplace source for cheapturn-paste must be ./paste-plugin"; exit 1; }
+test "$(jq -r '.plugins[] | select(.name == "cheapturn-paste") | .version' .claude-plugin/marketplace.json)" = "$(jq -r .version "$paste")" \
+  || { echo "marketplace.json cheapturn-paste version must equal paste-plugin plugin.json version"; exit 1; }
 jq -e '.modules == ["./register.ts"]' paste-plugin/hooks/hooks.json >/dev/null || { echo "paste-plugin hooks.json must name ./register.ts"; exit 1; }
 echo "ok: plugin manifests"
 
@@ -109,16 +109,16 @@ done
 # a line without it.
 for page in README.md site/src/content/docs/claude-code.md site/src/content/docs/use.md \
   site/src/content/docs/redaction.md site/src/content/docs/mcp.md; do
-  for phrase in '`#pixels raw` sends nothing on its own. In Claude Code, the plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal, or `#originals` and then the code it shows.' \
-    'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.'; do
+  for phrase in '`#pixels raw` does not send the original on its own. Claude gets a masked copy, and you get the command to approve the original. In Claude Code, the plugin releases raw pixels only for an approval cheapturn recorded: `cheapturn allow` run in a terminal, or `#originals` and then the code it shows.' \
+    'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapturn mask` was run in a terminal.'; do
     grep -Fq "$phrase" "$page" || { echo "$page missing $phrase"; exit 1; }
   done
 done
-for phrase in '`#pixels raw` sends nothing on its own. The plugin releases raw pixels only for an approval cheapshot recorded: `cheapshot allow` run in a terminal.' \
-  'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapshot mask` was run in a terminal.'; do
+for phrase in '`#pixels raw` does not send the original on its own. The plugin releases raw pixels only for an approval cheapturn recorded: `cheapturn allow` run in a terminal.' \
+  'With tickets, a masked copy goes out only after `#pixels` was typed or `cheapturn mask` was run in a terminal.'; do
   grep -Fq "$phrase" site/src/content/docs/codex.md || { echo "codex.md missing $phrase"; exit 1; }
 done
-if grep -nE 'run in Bash: cheapshot mask|run `cheapshot mask <path>` from Bash|agent can run `cheapshot mask`' "$skill" site/src/content/docs/*.md site/src/content/docs/introduction.mdx; then
+if grep -nE 'run in Bash: cheapturn mask|run `cheapturn mask <path>` from Bash|agent can run `cheapturn mask`' "$skill" site/src/content/docs/*.md site/src/content/docs/introduction.mdx; then
   echo "the model must ask for #pixels"; exit 1
 fi
 # The entry shipped in 0.7.2: look under that section's Changed, before and after it is dated.

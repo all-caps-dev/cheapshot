@@ -51,6 +51,8 @@ jobs:
         with:
           path: ./site
           node-version: 22
+          # The saved cache holds rendered pages, so a change to the code block settings would not show.
+          cache: false
 
   deploy:
     needs: build

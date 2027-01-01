@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests for scripts/check-formula.sh (CHE-891): the pass case and each failure arm, each run
 # against a copied formula in a throwaway tree so the real repo files are never touched.
-# check-formula.sh reads packaging/homebrew/cheapshot.rb and scripts/render-formula.sh relative
+# check-formula.sh reads packaging/homebrew/cheapturn.rb and scripts/render-formula.sh relative
 # to the cwd, so every case runs from a temp tree holding copies of both. PATH is cut to a bin
 # dir with a ruby symlink plus /usr/bin and /bin, so brew is absent and the no-brew skip prints.
 # Broken variants are made with sed from the real formula.
@@ -11,7 +11,7 @@ set -e
 unset CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd)
 target="$root/scripts/check-formula.sh"
-formula="$root/packaging/homebrew/cheapshot.rb"
+formula="$root/packaging/homebrew/cheapturn.rb"
 render="$root/scripts/render-formula.sh"
 
 work=$(mktemp -d)
@@ -39,9 +39,9 @@ tree() {
   cp "$render" "$d/scripts/render-formula.sh"
   chmod +x "$d/scripts/render-formula.sh"
   if [ "$#" -eq 0 ]; then
-    cp "$formula" "$d/packaging/homebrew/cheapshot.rb"
+    cp "$formula" "$d/packaging/homebrew/cheapturn.rb"
   else
-    sed "$@" "$formula" > "$d/packaging/homebrew/cheapshot.rb"
+    sed "$@" "$formula" > "$d/packaging/homebrew/cheapturn.rb"
   fi
 }
 
@@ -68,7 +68,7 @@ tree ok
 expect pass "the real formula passes" "$work/ok" "ok: formula" "note: brew style skipped, brew not found"
 
 # A url whose download version and file version differ is rejected (CHE-718's arm).
-tree url-mismatch -e 's#^  url .*#  url "https://github.com/all-caps-dev/cheapshot/releases/download/v1.2.3/cheapshot-v4.5.6-macos.zip"#'
+tree url-mismatch -e 's#^  url .*#  url "https://github.com/all-caps-dev/cheapturn/releases/download/v1.2.3/cheapturn-v4.5.6-macos.zip"#'
 expect fail "a url whose two versions differ fails" "$work/url-mismatch" "formula url is malformed or its two versions differ"
 
 # A second url line is rejected.

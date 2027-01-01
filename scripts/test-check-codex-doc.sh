@@ -35,7 +35,7 @@ view_image = false
 command = "npx"
 startup_timeout_sec = 30
 tool_timeout_sec = 60
-args = ["-y", "cheapshot-mcp@$pkgver"]
+args = ["-y", "cheapturn-mcp@$pkgver"]
 \`\`\`
 EOF
 }
@@ -45,7 +45,7 @@ mk_tree() {
   t="$work/$1"
   mkdir -p "$t/scripts" "$t/mcp" "$t/site/src/content/docs"
   cp "$target" "$t/scripts/check-codex-doc.sh"
-  printf '{\n  "name": "cheapshot-mcp",\n  "version": "%s"\n}\n' "$pkgver" > "$t/mcp/package.json"
+  printf '{\n  "name": "cheapturn-mcp",\n  "version": "%s"\n}\n' "$pkgver" > "$t/mcp/package.json"
   page_good "$t/site/src/content/docs/codex.md"
   page_good "$t/site/src/content/docs/mcp.md"
   echo "$t"
@@ -79,7 +79,7 @@ expect() {
 
 # Acceptance 1: the good tree passes and names the pin.
 t=$(mk_tree good)
-expect 0 "good tree passes" "$t" "ok: Codex config blocks in codex.md and mcp.md, cheapshot-mcp pin $pkgver"
+expect 0 "good tree passes" "$t" "ok: Codex config blocks in codex.md and mcp.md, cheapturn-mcp pin $pkgver"
 
 # Acceptance 2: view_image = true under [features] fails.
 t=$(mk_tree view-true)
@@ -88,13 +88,13 @@ expect 1 "view_image = true fails" "$t" "want one view_image = false under [feat
 
 # Acceptance 3: a pin that differs from mcp/package.json fails and names both versions.
 t=$(mk_tree pin-old)
-rewrite "$t/site/src/content/docs/codex.md" "s/cheapshot-mcp@$pkgver/cheapshot-mcp@9.9.8/"
-expect 1 "pin differs from package.json fails" "$t" "cheapshot-mcp@9.9.8 is not cheapshot-mcp@$pkgver"
+rewrite "$t/site/src/content/docs/codex.md" "s/cheapturn-mcp@$pkgver/cheapturn-mcp@9.9.8/"
+expect 1 "pin differs from package.json fails" "$t" "cheapturn-mcp@9.9.8 is not cheapturn-mcp@$pkgver"
 
 # Acceptance 4: an @latest pin fails, since the pin must be exact.
 t=$(mk_tree pin-latest)
-rewrite "$t/site/src/content/docs/codex.md" "s/cheapshot-mcp@$pkgver/cheapshot-mcp@latest/"
-expect 1 "@latest pin fails" "$t" "cheapshot-mcp@latest is not cheapshot-mcp@$pkgver"
+rewrite "$t/site/src/content/docs/codex.md" "s/cheapturn-mcp@$pkgver/cheapturn-mcp@latest/"
+expect 1 "@latest pin fails" "$t" "cheapturn-mcp@latest is not cheapturn-mcp@$pkgver"
 
 # Acceptance 5: a page with no [features] table fails.
 t=$(mk_tree no-features)
@@ -137,14 +137,14 @@ view_image = false
 command = "npx"
 startup_timeout_sec = 30
 tool_timeout_sec = 60
-args = ["-y", "cheapshot-mcp@$pkgver"]
+args = ["-y", "cheapturn-mcp@$pkgver"]
 EOF
 expect 1 "unclosed toml fence fails" "$t" "site/src/content/docs/codex.md: toml block 1: no closing fence"
 
 # The second page is walked too: a bad pin in mcp.md fails under that file name.
 t=$(mk_tree mcp-pin)
-rewrite "$t/site/src/content/docs/mcp.md" "s/cheapshot-mcp@$pkgver/cheapshot-mcp@latest/"
-expect 1 "bad pin in mcp.md fails" "$t" "site/src/content/docs/mcp.md: toml block 1: cheapshot-mcp@latest is not cheapshot-mcp@$pkgver"
+rewrite "$t/site/src/content/docs/mcp.md" "s/cheapturn-mcp@$pkgver/cheapturn-mcp@latest/"
+expect 1 "bad pin in mcp.md fails" "$t" "site/src/content/docs/mcp.md: toml block 1: cheapturn-mcp@latest is not cheapturn-mcp@$pkgver"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "test-check-codex-doc.sh: ok"

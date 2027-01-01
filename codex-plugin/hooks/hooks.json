@@ -1,5 +1,5 @@
 {
-  "description": "cheapshot: view_image returns an image's redacted text instead of its pixels.",
+  "description": "cheapturn: view_image returns an image's redacted text instead of its pixels.",
   "hooks": {
     "PreToolUse": [
       {

@@ -90,7 +90,7 @@ public enum PixelsPrompt {
     static let pdfExtension = "pdf"
     static let keyword = Array("#pixels".unicodeScalars)
     static let rawWord = Array("raw".unicodeScalars)
-    static let commandWords = ["cheapshot", "lastshot"].map { Array($0.unicodeScalars) }
+    static let commandWords = ["cheapturn", "cheapshot", "lastshot"].map { Array($0.unicodeScalars) }
     static let attachmentStart = Array("[Attached image ".unicodeScalars)
     static let attachmentSavedAt = Array(" is saved at: ".unicodeScalars)
     static let pastedPlaceholder = "[Image #"

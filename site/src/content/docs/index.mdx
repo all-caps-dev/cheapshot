@@ -1,13 +1,13 @@
 ---
-title: cheapshot
-description: On-device OCR via Apple Vision frameworks lets any LLM read screenshots, PDFs and screen recordings, vision or not, with secrets redacted before anything leaves your Mac.
+title: cheapturn
+description: Cheapturn reads screenshots, PDFs and screen recordings on your Mac and gives your AI agent the words, with secrets hidden, instead of the picture.
 template: splash
 head:
   - tag: title
-    content: cheapshot
+    content: cheapturn
 hero:
   title: "Save tokens on screenshots, PDFs and recordings, with secrets redacted on your Mac"
-  tagline: When you paste an image into chat, the words are usually all your agent needs. Cheapshot turns screenshots, PDFs and screen recordings into text on your Mac so you stop paying for pixels on every turn, then redacts secrets before anything leaves your Mac.
+  tagline: Cheapturn reads the picture on your Mac and gives Claude the words in it. The words cost far fewer tokens than the picture. Keys, passwords and emails are replaced with labels before the text leaves your Mac.
   actions:
     - text: Get started
       link: /install/
@@ -15,7 +15,7 @@ hero:
       attrs:
         class: hero-btn-start
     - text: View on GitHub
-      link: https://github.com/all-caps-dev/cheapshot
+      link: https://github.com/all-caps-dev/cheapturn
       icon: github
       variant: secondary
       attrs:
@@ -24,45 +24,64 @@ hero:
 
 import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 
-<p class="hero-note">Runs on any Mac made after 2019 running macOS 13 or later.</p>
+<p class="hero-note">Runs on a Mac with macOS 13 or later, Apple silicon or Intel. Not on Linux or Windows.</p>
 
 <div class="home-intro">
 
-Over the 60 days to 2026-12-21 in the maintainer's [ledger](/ledger/), Cheapshot saved **4,481,773 tokens across 4,159 runs** of screenshots and PDFs (83% on screenshots, 68% on PDFs). Video, counted separately, saved 96%. Because every pasted image is resent on every later turn, savings compound across a conversation. In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. Once the text is extracted on your Mac, Cheapshot [redacts secrets](/redaction/) before anything leaves it. The [introduction](/introduction/) explains the numbers and when text saves little.
+**Set up Claude Code and the Claude desktop app's Code tab.** Do you have Homebrew and the `claude` command? Paste this in Terminal:
+
+```bash
+brew install all-caps-dev/tap/cheapturn && cheapturn setup
+```
+
+Wait until it says **Protected**. Homebrew alone protects nothing: `cheapturn setup` is the part that connects cheapturn to Claude. Then start a new Claude session. In the desktop app, quit with **Command-Q** and reopen it first.
+
+New to this, or only using the desktop app? Follow the [install page](/install/).
+
+**Still not protected:** the desktop app's **Chat** tab, claude.ai, the mobile app, and a PDF you attach as a file. See [what is covered](/install/#what-is-covered).
+
+</div>
+
+<div class="home-intro">
+
+**82% fewer image tokens.** That is the maintainer's own [ledger](/ledger/), the record cheapturn keeps of every read, over the 60 days to 2026-12-21: 5,462,472 image tokens became 980,699 text tokens, over 4,159 runs. Screenshots saved 83% and PDFs 68%. Images it let through whole are not counted. Video is counted separately and saved 96%.
+
+In one example, a screenshot that cost 1,018 image tokens became 37 text tokens. The [introduction](/introduction/) explains the numbers, and when text saves little.
 
 </div>
 
 <div class="three-up">
 <CardGrid>
   <Card title="Savings grow with every turn" icon="document">
-    An image is sent again on every later turn. On a real screenshot, 1,018 image
-    tokens became 37 text tokens.
+    A turn is one message you send. On each turn, Claude reads every image
+    in the conversation again, until the conversation is compacted. Four
+    high-resolution screenshots are 9,072 image tokens, or about 733 as text.
+    By turn 30: **272,160 image tokens read, or about 21,990 text tokens.**
 
-    The [ledger](/ledger/) counts each image once, so a long conversation
-    saves more than it shows. Over a 50 turn conversation:
-    **50,900 tokens sent as pixels, 1,850 sent as words.**
+    [How savings grow](/introduction/#savings-grow-with-every-turn).
   </Card>
-  <Card title="Fast redaction locally, no LLMs!" icon="seti:lock">
+  <Card title="Secrets are hidden on your Mac" icon="seti:lock">
     Upload a screenshot and every key in it goes to the provider with it.
-    Cheapshot replaces API keys, tokens, passwords and private hostnames with
-    `[AWS_KEY]` style labels on your Mac, before any text leaves it.
+    Cheapturn replaces API keys, tokens, passwords, emails and IP addresses with
+    labels such as `[AWS_KEY]` before any text leaves your Mac. It does this with
+    rules, not with an LLM.
 
     [How redaction works](/redaction/).
   </Card>
   <Card title="Screenshots, PDFs and recordings" icon="seti:video">
-    PNG, JPEG, HEIC, WebP, GIF, TIFF and other images macOS can open, plus PDF
-    and any video ffmpeg can open. A recording is
-    read only where the screen changed: a 51 minute 4K talk became a 14 screen
-    transcript (17 scene frames) in 35 seconds on an M4 Pro Mac mini, **31,348 image tokens to
-    1,133, 96% saved.**
+    It reads PNG, JPEG, HEIC, WebP, GIF, TIFF and other images macOS can open,
+    PDFs, and any video ffmpeg can open. In a recording, it reads
+    only where the screen changed. A 51 minute 4K talk took 35 seconds on an
+    M4 Pro Mac mini and became a 14 screen transcript (17 scene frames):
+    **31,348 image tokens to 1,133, 96% saved.**
 
     [How video works](/video/).
   </Card>
 </CardGrid>
 </div>
 
-<Aside type="caution" title="Redaction is best-effort, not a guarantee">
-OCR can garble a secret and the rules can miss it, so don't point Cheapshot at
-anything that must never leak.
+<Aside type="caution" title="Redaction can miss a secret">
+Cheapturn can misread a secret, and its rules can miss one. Check what you share,
+and don't use it on anything that must never leak.
 [What redaction does not promise](/redaction/#what-redaction-does-not-promise).
 </Aside>

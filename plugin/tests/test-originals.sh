@@ -37,7 +37,7 @@ fi
 case "$*" in --note-passthrough*) exit 0 ;; esac
 exec "$FAKE_BIN" "$@"
 EOF
-chmod +x "$root/bin/cheapshot"
+chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
 export PATH="$root/bin:$PATH"
 
 start_session() { echo '{"session_id":"s1"}' | sh "$hooks/cheapshot-warm.sh" session; }
@@ -126,7 +126,7 @@ is_text "$(read_img "$root/shot.png")"
 echo 'ok  state changed after it was written is not used'
 rm "$state"; printf '%s' "$with_grant" > "$state"
 is_text "$(read_img "$root/shot.png")"
-echo 'ok  state cheapshot did not write is not used'
+echo 'ok  state cheapturn did not write is not used'
 fresh
 code=$(code_of "$(submit '#originals')"); submit "#originals $code" >/dev/null
 is_text "$(read_img "$root/shot.png")" && { echo "FAIL a real approval was refused"; exit 1; }
@@ -141,7 +141,7 @@ test "$(grep -c '^--note-passthrough originals' "$FAKE_LOG")" = 2
 echo 'ok  another session gets text; a changed file gets text and no ledger line'
 
 # Off switch, strict mode, old binary.
-check "$(CHEAPSHOT_STRICT=1 submit '#originals')" "$blocked"' and (.reason | contains("cheapshot allow"))'
+check "$(CHEAPSHOT_STRICT=1 submit '#originals')" "$blocked"' and (.reason | contains("cheapturn allow"))'
 test -z "$(CHEAPSHOT_NO_ORIGINALS=1 submit '#originals')"
 fresh
 check "$(FAKE_ORIG=old submit '#originals')" "$blocked"' and (.reason | contains("brew upgrade"))'

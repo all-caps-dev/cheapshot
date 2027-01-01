@@ -228,13 +228,13 @@ final class RuleFileV2Tests: XCTestCase {
     // wherever a preset name is printed for a person, while the stored name and the lookup stay
     // raw and --all-rules still resets preset and disabled.
     func testCardFixturePresetNameIsShownEscaped() throws {
-        let json = #"{"version": 2, "presets": {"x\ncheapshot: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapshot: forged"}"#
+        let json = #"{"version": 2, "presets": {"x\ncheapturn: forged": {"disabled": ["EMAIL"]}}, "preset": "x\ncheapturn: forged"}"#
         let (c, w) = try parse(json, strict: false)
         XCTAssertEqual(w, [])
-        let raw = "x\ncheapshot: forged"
+        let raw = "x\ncheapturn: forged"
         XCTAssertEqual(c.preset, raw, "the stored preset stays raw")
         let shown = RuleSelection.shownPreset(raw)
-        XCTAssertEqual(shown, #"x\ncheapshot: forged"#)
+        XCTAssertEqual(shown, #"x\ncheapturn: forged"#)
         XCTAssertTrue(shown.unicodeScalars.allSatisfy { $0.isASCII }, shown)
         XCTAssertFalse(shown.contains("\n"), shown)
 
@@ -251,7 +251,7 @@ final class RuleFileV2Tests: XCTestCase {
             let text = "\(error)"
             XCTAssertTrue(text.unicodeScalars.allSatisfy { $0.isASCII }, text)
             XCTAssertFalse(text.contains("\n") || text.contains("\u{2028}"), text)
-            XCTAssertEqual(text, #"--preset: unknown preset "nope" (known: everything, secrets-only, x\ncheapshot: forged)"#)
+            XCTAssertEqual(text, #"--preset: unknown preset "nope" (known: everything, secrets-only, x\ncheapturn: forged)"#)
         }
     }
 

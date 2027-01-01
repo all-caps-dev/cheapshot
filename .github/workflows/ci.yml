@@ -325,7 +325,7 @@ jobs:
       - name: Mask end to end (mask, hook, metadata strip; Vision lock)
         env:
           CHEAPSHOT_VISION_LOCK: ${{ runner.environment == 'self-hosted' && '/Users/Shared/cheapshot-vision.lock' || '' }}
-        run: scripts/vision-lock.sh scripts/check-mask.sh ./cheapshot "$RUNNER_TEMP/mask-page/page.png"
+        run: scripts/vision-lock.sh scripts/check-mask.sh ./cheapturn "$RUNNER_TEMP/mask-page/page.png"
 
   # CheapshotPortable on Linux, on every pull request (off-mini plan, move 4). On Linux the manifest
   # declares only CheapshotPortable and CheapshotPortableTests (Package.swift: `!os(Windows) &&
@@ -383,6 +383,16 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: scripts/ci-test-gate.sh
 
+  # The release job's own machine and command (release.yml), so a build that only fails on GitHub's
+  # Mac shows on the pull request, not after the tag. Pull requests only, never on main.
+  release-build-hosted:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make build check
+
   checks:
     # Two slow suites wait for this job to finish, even on failure.
     timeout-minutes: 15
@@ -393,6 +403,8 @@ jobs:
         run: scripts/check-license.sh
       - name: Workflow check
         run: scripts/check-workflows.sh
+      - name: Old name check
+        run: python3 scripts/check-names.py
       - name: No canImport(AppKit) (Mac Catalyst guard; no Xcode needed, so it stays on PRs)
         run: scripts/check-no-canimport-appkit.sh
       - name: README check

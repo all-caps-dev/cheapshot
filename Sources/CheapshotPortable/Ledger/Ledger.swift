@@ -493,7 +493,7 @@ public struct Ledger {
             "  " + zip(cells, widths).enumerated()
                 .map { i, cw in Ledger.pad(cw.0, cw.1, right: i > 0) }.joined(separator: " ")
         }
-        var out = "cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by mode)\n"
+        var out = "cheapturn ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by mode)\n"
         out += row(["mode", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
         for m in modes {
             out += row([Ledger.modeLabel(m.mode), "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
@@ -569,7 +569,7 @@ public struct Ledger {
             "  " + zip(cells, widths).enumerated()
                 .map { i, cw in Ledger.pad(cw.0, cw.1, right: i > 0) }.joined(separator: " ")
         }
-        var out = "cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by session)\n"
+        var out = "cheapturn ledger  (\(s.days) day\(s.days == 1 ? "" : "s"), by session)\n"
         out += row(["session", "runs", "inputs", "image tokens", "text tokens", "saved", "%", "redactions"]) + "\n"
         for (m, label) in zip(sessions, labels) {
             out += row([label, "\(m.runs)", "\(m.inputs)", "\(m.imageTokens)",
@@ -596,7 +596,7 @@ public struct Ledger {
         if s.maskedImages > 0 { extra += "  masked images  \(s.maskedImages)  (pixels sent, not in saved)\n" }
         extra += Ledger.promptHookLine(s)
         return """
-        cheapshot ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))
+        cheapturn ledger  (\(s.days) day\(s.days == 1 ? "" : "s"))
           runs           \(s.runs)
           inputs         \(s.inputs)
           image tokens   \(s.imageTokens)

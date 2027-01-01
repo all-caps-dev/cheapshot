@@ -47,7 +47,7 @@ enum PromptOriginals {
         let paths: [String]
         switch readPaths(io) {
         case .success(let p): paths = p
-        case .failure(let e): io.err("cheapshot: prompt-originals: \(e.message)\n"); return 2
+        case .failure(let e): io.err("cheapturn: prompt-originals: \(e.message)\n"); return 2
         }
         let deadline = Date().addingTimeInterval(deps.budget)
         var heldBack = deps.heldBack
@@ -55,7 +55,7 @@ enum PromptOriginals {
             switch realHeldBack(io) {
             case .success(let f): heldBack = f
             case .failure(let e):
-                io.err("cheapshot: prompt-originals: \(e)\n")
+                io.err("cheapturn: prompt-originals: \(e)\n")
                 return emit(paths.map { FileResult(path: $0, sha256: nil, status: .unchecked) }, io: io)
             }
         }
@@ -147,7 +147,7 @@ enum PromptOriginals {
             io.out(String(decoding: data, as: UTF8.self) + "\n")
             return 0
         } catch {
-            io.err("cheapshot: prompt-originals: \(error)\n")
+            io.err("cheapturn: prompt-originals: \(error)\n")
             return 1
         }
     }
@@ -155,7 +155,7 @@ enum PromptOriginals {
     // MARK: --copy
 
     static func copy(path: String, sha256 expected: String, out: String, io: CLIIO) -> Int32 {
-        func fail(_ why: String) -> Int32 { io.err("cheapshot: prompt-originals --copy: \(why)\n"); return 1 }
+        func fail(_ why: String) -> Int32 { io.err("cheapturn: prompt-originals --copy: \(why)\n"); return 1 }
         guard let data = FileManager.default.contents(atPath: path) else { return fail("cannot read the image") }
         guard sha256(data) == expected.lowercased() else { return fail("the image changed since it was listed") }
         let image: CGImage

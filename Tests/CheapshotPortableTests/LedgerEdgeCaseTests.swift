@@ -75,6 +75,6 @@ final class LedgerEdgeCaseTests: XCTestCase {
         let s = LedgerSummary(days: 2, runs: 1, inputs: 1, imageTokens: 100, textTokens: 50,
                               saved: 50, redactions: 0, percent: 50)
         let text = ledger.summaryText(s)
-        XCTAssertTrue(text.hasPrefix("cheapshot ledger  (2 days)\n"), text)
+        XCTAssertTrue(text.hasPrefix("cheapturn ledger  (2 days)\n"), text)
     }
 }

@@ -34,17 +34,17 @@ test("run: a missing CHEAPSHOT_BIN rejects naming that path and the brew install
   await assert.rejects(runCheapshot(["--version"]), (e: unknown) => {
     const m = (e as Error).message;
     assert.match(m, /not found at \/nonexistent\/dir\/cheapshot \(CHEAPSHOT_BIN\)/);
-    assert.match(m, /brew install all-caps-dev\/tap\/cheapshot/);
+    assert.match(m, /brew install all-caps-dev\/tap\/cheapturn/);
     return true;
   });
 });
 
-test("run: a bare cheapshot missing from PATH rejects with the PATH message", async () => {
+test("run: a bare cheapturn missing from PATH rejects with the PATH message", async () => {
   delete process.env.CHEAPSHOT_BIN;
   const savedPath = process.env.PATH;
   process.env.PATH = path.resolve(here, "no-such-dir");
   try {
-    await assert.rejects(runCheapshot(["--version"]), /not found on PATH\. Install it: brew install/);
+    await assert.rejects(runCheapshot(["--version"]), /not found on PATH\. Install it: brew install .*\. Already installed\? Set CHEAPSHOT_BIN/);
   } finally {
     process.env.PATH = savedPath;
   }
@@ -248,7 +248,7 @@ test("run: a text-shaped result is refused even when the binary took --no-text-f
     assert.equal(r.code, 1);
     assert.equal(r.stdout, "");
     assert.match(r.stderr, /\/repo\/\.env\.json came back as a text file; the read passed --no-text-files/);
-    assert.doesNotMatch(r.stderr, /hunter2|Update cheapshot/);
+    assert.doesNotMatch(r.stderr, /hunter2|Update cheapturn/);
   } finally {
     delete process.env.FAKE_RAW;
   }
@@ -681,7 +681,7 @@ async function leftInOwnTmp(body: () => Promise<void>): Promise<string[]> {
   const saved = process.env.TMPDIR;
   process.env.TMPDIR = own;   // os.tmpdir() reads TMPDIR on every call
   try { await body(); } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
-  return fs.readdirSync(own).filter((n) => n.startsWith("cheapshot-mcp-"));
+  return fs.readdirSync(own).filter((n) => n.startsWith("cheapturn-mcp-"));
 }
 
 test("run: a failed spawn leaves no private TMPDIR behind", async () => {

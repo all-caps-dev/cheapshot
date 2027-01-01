@@ -1,0 +1,83 @@
+---
+// Astro component (TypeScript in the frontmatter): Starlight PageTitle override.
+//
+// The lucode theme's page title has a previous and a next arrow with no name, so a screen reader
+// says only "link". This is the same title with the page's name on each arrow. The theme's
+// "AI tools" menu is off on this site, so it is left out.
+import { Icon } from '@astrojs/starlight/components';
+import { LinkButton } from 'lucode-starlight/components';
+
+const {
+  entry: {
+    data: { title, description },
+  },
+  pagination: { prev, next },
+} = Astro.locals.starlightRoute;
+---
+
+<div class="doc-title">
+  <div class="row">
+    <h1 id="_top">{title}</h1>
+    <div class="arrows">
+      {
+        prev && (
+          <LinkButton size="icon-md" variant="secondary" href={prev.href} aria-label={`${Astro.locals.t('page.previousLink')}: ${prev.label}`}>
+            <Icon name="left-arrow" />
+          </LinkButton>
+        )
+      }
+      {
+        next && (
+          <LinkButton size="icon-md" variant="secondary" href={next.href} aria-label={`${Astro.locals.t('page.nextLink')}: ${next.label}`}>
+            <Icon name="right-arrow" />
+          </LinkButton>
+        )
+      }
+    </div>
+  </div>
+  {description && <p>{description}</p>}
+</div>
+
+<style>
+  /* The theme's own values, so the title looks as it did. */
+  .doc-title {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--spacing) * 2);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--spacing) * 2);
+  }
+  .arrows {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.875rem;
+    font-weight: 600;
+    line-height: 2.25rem;
+    letter-spacing: var(--tracking-tight);
+    scroll-margin: 5rem;
+    color: var(--foreground);
+  }
+  p {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.75rem;
+    text-wrap: balance;
+    color: var(--muted-foreground);
+  }
+  @media (min-width: 640px) {
+    .row {
+      align-items: start;
+    }
+    p {
+      max-width: 80%;
+    }
+  }
+</style>

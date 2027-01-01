@@ -121,7 +121,7 @@ public enum RuleFile {
             throw LoadError(message: "rules file object version \(version) is not valid; the object form is version \(currentVersion) (version 1 is the plain array)")
         }
         guard version <= currentVersion else {
-            throw LoadError(message: "rules file version \(version) is newer than this cheapshot understands (\(currentVersion)); upgrade cheapshot")
+            throw LoadError(message: "rules file version \(version) is newer than this cheapturn understands (\(currentVersion)); upgrade cheapturn")
         }
 
         /// Reports a problem that only throws for a named file. A throw starts "rules file:", so

@@ -146,7 +146,7 @@ final class MaskShortReadTests: XCTestCase {
         XCTAssertTrue(f.checkTimedOut)
         XCTAssertEqual(f.kind, .unconfirmed)
         XCTAssertEqual(f.message, Masker.checkTimeoutRefusal("the band 1 read timed out (x)"))
-        XCTAssertFalse(f.message.contains("cheapshot allow"))
+        XCTAssertFalse(f.message.contains("cheapturn allow"))
     }
 
     /// The older gates run first and keep their texts when both fire.
@@ -161,7 +161,7 @@ final class MaskShortReadTests: XCTestCase {
     /// The refusal never hands the model the allow command, and names the fix.
     func testDegradedRefusalWording() {
         let m = Masker.degradedRefusal("1 of 12 rows came back unread")
-        XCTAssertFalse(m.contains("cheapshot allow"))
+        XCTAssertFalse(m.contains("cheapturn allow"))
         XCTAssertTrue(m.contains("a person can approve the original from a terminal"))
         XCTAssertTrue(m.contains("free disk space or restart"))
         XCTAssertNotEqual(m, Masker.thinRefusal)

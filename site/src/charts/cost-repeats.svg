@@ -31,7 +31,7 @@
       <rect class="blue" x="10" y="14" width="22" height="5"/>
       <rect class="blue" x="10" y="24" width="14" height="5"/>
     </g>
-    <text class="ink name" x="140" y="75">cheapshot</text>
+    <text class="ink name" x="140" y="75">cheapturn</text>
     <rect class="grid" x="80" y="110" width="1440" height="2"/>
     <text class="ink h1" x="78" y="205">That cost repeats on every turn</text>
     <text class="blue h1" x="78" y="291">until compaction.</text>

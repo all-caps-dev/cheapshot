@@ -1,5 +1,5 @@
 {
-  "cheapshot": {
+  "cheapturn": {
     "PreToolUse": [
       {
         "matcher": "^(read_file|view_file)$",

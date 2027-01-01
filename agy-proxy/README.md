@@ -1,71 +1,73 @@
-# cheapshot agy-proxy
+# Paste images into Antigravity with cheapturn
 
-A stdio pass-through in front of `agy acp`, the Agent Client Protocol (ACP) server in Google's Antigravity CLI. An ACP client (T3 Code, Orca native chat, Zed, JetBrains) that starts agy through it can take a pasted or dragged image, and agy gets cheapshot's redacted OCR text in its place. The image itself is never forwarded.
+**Experimental.** [Connect T3 Code, Orca native chat, Zed or JetBrains](clients.md) through the cheapturn proxy. It sits between your app and Google's Antigravity command (`agy acp`). When you paste or drag an image, cheapturn reads it on your Mac. Antigravity gets the text with detected secrets replaced by labels. There's no `#pixels` option.
 
-> **Status.** Hand-tested on macOS with agy 1.6.1 in T3 Code (2026-12-20) and Orca 1.4.317 native chat (2026-12-21). Zed and JetBrains are untested.
+**Start every T3 thread with text only.** T3 can send the first message's attachments to its title model outside the proxy.
 
-> **Beta.** Redaction is best-effort: an OCR misread or an unfamiliar format can leave a secret unmasked.
+## What the proxy covers
 
-## What it changes
-
-| Message | Change |
+| Where you send an image | What to expect |
 | --- | --- |
-| `initialize` answer | `agentCapabilities.promptCapabilities.image` becomes `true`, so the client sends an image as an image block instead of a file path. `_meta.cheapshotProxy` is set to `cheapshot-agy-proxy/1`, which a launcher can check. The protocol version and everything else stay as agy sent them. |
-| `session/prompt` | Each image in `params.prompt` is read by `cheapshot --json --session agy-proxy` and becomes one numbered text block of redacted text, in order. An image is an `image` block, a `resource` whose blob is an image (by MIME type, `uri` extension or the bytes' signature: PNG, JPEG, GIF, WebP, BMP, TIFF), or a `resource_link` to an image. A `file://` link is read by path if it is a regular file; any other link is refused. In a prompt that holds images, T3's generated `[Attached image "<name>" is saved at: <path>]` lines are removed, so agy gets no path to open. Inline bytes are staged in a private temp folder and deleted after the read. |
-| A failed read | The whole prompt is answered with JSON-RPC error `1001`, `cheapshot: image not read, message not sent`, and nothing of it is forwarded. A failed read is a non-zero exit, output that is not JSON, or output that does not say `"redacted": true`. |
-| After a converted prompt | The client gets one `session/update` holding a completed `tool_call` (`kind: "other"`) whose title is a counts-only line such as `cheapshot -80% (150→30 tok, 2 imgs), 2 secrets redacted`. It holds no OCR text, file names or redaction labels, and it is never sent to agy. |
-| Redaction turned off | After a person runs [`cheapshot redaction off`](https://all-caps-dev.github.io/cheapshot/redaction/#turn-redaction-off), images still go only as text, but nothing in it is redacted. The text's header and the client's line both say so. Any other output without `"redacted": true` is still refused. |
+| T3 Code or Orca native chat through the launcher | Paste and drag passed on macOS with `agy` 1.6.1 in T3 on 2026-12-20 and Orca 1.4.317 on 2026-12-21. |
+| Zed or JetBrains with a custom launcher | Untested. One-click ACP Registry entries skip the proxy. |
+| Antigravity app, CLI, Orca terminal or VS Code extension | Pastes and drags bypass the proxy. For file paths, see the [Antigravity plugin](../agy-plugin/README.md). |
+| T3 with a blank binary path or Orca chat with its default `agy` command | Neither starts the proxy. |
+| T3 sends only a `saved at:` line, as with a GIF | The agent keeps a path to the original. Convert to PNG before attaching. |
+| PDFs, audio and video | Pass unchanged. Images in old sessions, browser subagent screenshots and Antigravity's own MCP tool results never cross the proxy. |
 
-Every other message passes through unchanged and in order. A run without the `acp` subcommand, or exactly `acp --help` or `acp -h`, runs the real agy directly. In a `--login` run (T3 sign-in) the proxy also forwards plain, non-JSON lines, so the typed sign-in code reaches agy; JSON lines are still checked.
+**Check what you share.** Text recognition (OCR) and redaction can miss secrets. If you run [`cheapturn redaction off`](https://docs.cheapturn.app/redaction/#turn-redaction-off), the agent gets text with nothing hidden. The text header and result line say so, though Orca hides the line.
 
-Every client message, whatever its method, is checked at the one point it is written to agy. A message holding an image at any depth is blocked there and not sent: an object typed `image`, an image blob, a `resource_link` to an image, or a string starting `data:image/`. A blocked request gets error `1001`. An answer to an agent request goes to agy as that error, so agy does not wait on it. A notification is dropped, and a batch (a JSON array) is never forwarded.
+A cold read can take up to 45 s. All images in a prompt share a 120 s limit. If a read fails or times out, the proxy rejects the **whole prompt** with `cheapturn: image not read, message not sent`.
 
-Prompts stay in order behind one whose images are being read. Reading all of one prompt's images has a single 120 s deadline; past it, the prompt is rejected. A `session/cancel` for that session stops the read and the prompt is answered with `stopReason: "cancelled"`. Answers to agent requests, such as permission answers, skip the queue.
+## Run the proxy directly
 
-The error code is `1001` on purpose: ACP uses `-32000` for "authentication required", which clients show as a sign-in prompt.
-
-## Setup
-
-[Generate an `agy` launcher and connect T3 Code, Orca native chat, Zed or JetBrains](clients.md). The guide includes the limits and manual checks. **Send text first in each T3 thread** because its title request can send the first message's attachments outside this proxy.
-
-The proxy always sends text. There is no `#pixels` here.
-
-For a direct launch, use Node 22.18 or newer. The proxy runs as TypeScript with no build step or dependencies. Set `CHEAPSHOT_AGY_BIN` to the real agy binary. The client's arguments (`acp` and its flags) go through unchanged.
+For most apps, use the [launcher and manual checks](clients.md). To start the proxy yourself, run this from the repository root with Node 22.18+. It runs TypeScript without a build or dependencies.
 
 ```sh
 CHEAPSHOT_AGY_BIN=/path/to/real/agy agy-proxy/src/proxy.ts acp
 ```
 
-| Variable | Meaning |
+| Variable | What to set |
 | --- | --- |
-| `CHEAPSHOT_AGY_BIN` | The real agy binary. Required; the proxy exits 2 without it, or when it names the proxy itself. |
-| `CHEAPSHOT_BIN` | The cheapshot binary. Default: `cheapshot` on `PATH`. |
-| `CHEAPSHOT_AGY_PROXY_LOG` | A file that also gets the log lines. |
+| `CHEAPSHOT_AGY_BIN` | Real `agy` executable. Missing or pointing to the proxy itself gives exit 2. |
+| `CHEAPSHOT_BIN` | Optional cheapturn executable. Defaults to its second name, `cheapshot` on `PATH`. |
+| `CHEAPSHOT_AGY_PROXY_LOG` | Optional file for a copy of the log. |
 
 ## Log
 
-Log lines go to stderr, and to `CHEAPSHOT_AGY_PROXY_LOG` when set. They hold no paths, OCR text or ids.
+The proxy writes counts to standard error without paths, recognized text or IDs. A successful start and conversion look like this.
 
+```text
+cheapturn agy-proxy: cheapshot-agy-proxy/1 initialized
+cheapturn agy-proxy: session/prompt: 2 image item(s) sent as redacted text; image items forwarded: 0; tokens saved: 90
 ```
-cheapshot agy-proxy: cheapshot-agy-proxy/1 initialized
-cheapshot agy-proxy: session/prompt: 2 image item(s) sent as redacted text; image items forwarded: 0; tokens saved: 90
-```
 
-`image items forwarded` is 0 by construction. `tokens saved` is the sum over the prompt's reads of `image_tokens - text_tokens` from cheapshot's JSON, with each read counted as 0 at least, the same formula the ledger uses. A rejected, blocked or cancelled prompt logs `nothing forwarded` with the same tail. Each read also lands in the ledger under the session `agy-proxy` (`cheapshot --ledger --by-session`).
+`image items forwarded` stays at 0. The ledger and `tokens saved` add up `image_tokens - text_tokens` across reads. Negative results count as zero. Rejected, blocked and cancelled prompts log `nothing forwarded` with zero counts. Find reads under `agy-proxy` in `cheapturn --ledger --by-session`.
 
-## What it does not close
+## Details
 
-1. agy's own CLI, agy in Orca's terminal, and the Antigravity app: a paste or drag there is inline media and never crosses ACP.
-2. Any launch that skips the proxy: the ACP Registry one-click entries in Zed and JetBrains, the VS Code extension, T3 with its binary path blank, and Orca chat with its default `agy` command.
-3. T3's own thread-title call sends the first message's attachments outside this proxy. Start a thread with text before the first image.
-4. PDF, audio and video pass unchanged. Old sessions saved with an image, browser-subagent screenshots and agy's own MCP tool results never cross the proxy.
-5. Redaction is best-effort, and a cold read holds the connection for up to 45 s.
-6. An image T3 sends only as a `saved at:` path line with no image block (a GIF, for example, which T3 does not send as a block) stays a path agy could open. The path line is removed only from a prompt that carries image blocks.
+The proxy speaks Agent Client Protocol (ACP) over standard input and output. It passes arguments unchanged. Without `acp`, or with exactly `acp --help` or `acp -h`, it runs the real command directly.
+
+| Message | What changes |
+| --- | --- |
+| `initialize` reply | `agentCapabilities.promptCapabilities.image` becomes `true` so clients can send image blocks. Launchers can check `_meta.cheapshotProxy` for `cheapshot-agy-proxy/1`. Everything else, including the protocol version, stays unchanged. |
+| `session/prompt` | `cheapturn --json --session agy-proxy` replaces each image in `params.prompt` with a numbered text block in order. When the prompt includes an image block, the proxy removes T3's `[Attached image "<name>" is saved at: <path>]` lines. |
+| Accepted conversion with request and session IDs | The client alone gets one `session/update` with a completed `tool_call` (`kind: "other"`). Its title shows counts like `cheapturn -80% (150→30 tok, 2 imgs), 2 secrets redacted`, without OCR text, file names or redaction labels. |
+
+The proxy reads `image` blocks, `resource` blobs and `resource_link` images. It checks MIME types, file extensions and signatures including PNG, JPEG, GIF, WebP, BMP, TIFF, JPEG XL, ICO, HEIC, HEIF and AVIF. Inline bytes go in a private temporary folder removed after reading. Image links must point to regular local `file://` files.
+
+The read fails on a nonzero exit, invalid JSON or a missing text field. An empty string becomes `(no text found)`. It requires `"redacted": true` unless you turned redaction off.
+
+Before forwarding any client message, the proxy checks every level for remaining images, image blobs, image links and strings starting with `data:image/`. Blocked requests and answers get JSON-RPC error `1001`. ACP reserves `-32000` for sign-in. It drops blocked notifications, batches (JSON arrays) and non-JSON lines. Each batched request gets an error. T3 sign-in (`--login`) allows plain lines for the sign-in code and still checks JSON.
+
+Other messages pass unchanged in order. Permission replies and other answers skip the queue. A matching `session/cancel` stops the read and returns `stopReason: "cancelled"`.
 
 ## Tests
+
+Run from the repository root.
 
 ```sh
 cd agy-proxy && npm test
 ```
 
-The tests use synthetic bytes, a fake `agy acp` and a fake cheapshot (`test/fake-bin/`). The proxy tests cover conversion, removal of T3's path line and rejection of a failed read. The launcher tests check an image prompt through the generated executable, a Node upgrade under it and refusal to generate it with a non-executable `--agy`.
+Synthetic bytes and fake `agy acp` and cheapturn programs (`test/fake-bin/`) check conversion, T3 path removal and failed reads. Launcher tests cover an image prompt, a Node upgrade and refusal of a non-executable `--agy`.

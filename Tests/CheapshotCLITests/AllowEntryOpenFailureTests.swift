@@ -47,10 +47,10 @@ final class AllowEntryOpenFailureTests: XCTestCase {
         XCTAssertEqual(outs, [], "a failed open prints nothing on stdout: \(outs.joined())")
         XCTAssertEqual(errs.count, 1, errs.joined())
         let line = try XCTUnwrap(errs.first)
-        XCTAssertTrue(line.hasPrefix("cheapshot: the grants folder "), line)
+        XCTAssertTrue(line.hasPrefix("cheapturn: the grants folder "), line)
         // The whole line, with the same strerror the runner prints: the parent is a file, so ENOTDIR.
         let folder = CLI.grantsFolder(io).path
-        XCTAssertEqual(line, "cheapshot: the grants folder \(folder) cannot be checked: \(String(cString: strerror(ENOTDIR))); nothing was allowed\n")
+        XCTAssertEqual(line, "cheapturn: the grants folder \(folder) cannot be checked: \(String(cString: strerror(ENOTDIR))); nothing was allowed\n")
         // One write, and that write is one line.
         XCTAssertEqual(line.split(separator: "\n").count, 1, line.debugDescription)
         // The holder keeps its bytes, so the failed open wrote through neither it nor a new file.
@@ -69,7 +69,7 @@ final class AllowEntryOpenFailureTests: XCTestCase {
         XCTAssertNil(CLI.writeAllowEntry("/a/shot.png", io))
 
         XCTAssertEqual(outs, [])
-        XCTAssertEqual(errs, ["cheapshot: cannot open \(allowPath): \(String(cString: strerror(EISDIR)))\n"])
+        XCTAssertEqual(errs, ["cheapturn: cannot open \(allowPath): \(String(cString: strerror(EISDIR)))\n"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: CLI.allowLockPath(io)), "the lock must be released")
     }
 

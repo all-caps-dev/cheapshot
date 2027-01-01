@@ -23,7 +23,7 @@ final class LedgerModeRowTests: XCTestCase {
         // would print a fake summary line, and one named TOTAL.
         let handle = try FileHandle(forWritingTo: url)
         handle.seekToEndOfFile()
-        handle.write(Data(("{\"ts\":\"\(LedgerEntry.now())\",\"mode\":\"x\\ncheapshot ledger  (9 days, by mode)\\u001b[2J\",\"inputs\":1,\"image_tokens\":500,\"text_tokens\":50,\"saved\":450,\"redactions\":0}\n"
+        handle.write(Data(("{\"ts\":\"\(LedgerEntry.now())\",\"mode\":\"x\\ncheapturn ledger  (9 days, by mode)\\u001b[2J\",\"inputs\":1,\"image_tokens\":500,\"text_tokens\":50,\"saved\":450,\"redactions\":0}\n"
             + "{\"ts\":\"\(LedgerEntry.now())\",\"mode\":\"TOTAL\",\"inputs\":1,\"image_tokens\":300,\"text_tokens\":30,\"saved\":270,\"redactions\":0}\n").utf8))
         try handle.close()
 
@@ -34,18 +34,18 @@ final class LedgerModeRowTests: XCTestCase {
         // Title, header, four mode rows and TOTAL (no prompt_hook runs, so no prompt_hook line):
         // one row per mode, no extra line.
         XCTAssertEqual(lines.count, 7, text)
-        XCTAssertEqual(lines.filter { $0.hasPrefix("cheapshot ledger") }.count, 1, text)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("cheapturn ledger") }.count, 1, text)
         XCTAssertFalse(text.unicodeScalars.contains { $0.value == 0x1B }, "no escape byte reaches the terminal: \(text)")
 
         let first = lines.map { $0.split(separator: " ").first.map(String.init) ?? "" }
         XCTAssertTrue(first.contains("image"), "a real mode prints bare: \(text)")
         XCTAssertTrue(first.contains("video"), "a real mode prints bare: \(text)")
-        XCTAssertTrue(first.contains("\"x?cheapshot"), "the line break became ? inside quotes: \(text)")
+        XCTAssertTrue(first.contains("\"x?cheapturn"), "the line break became ? inside quotes: \(text)")
         XCTAssertEqual(first.filter { $0 == "TOTAL" }.count, 1, "only the summary row is a bare TOTAL: \(text)")
         XCTAssertEqual(first.filter { $0 == "\"TOTAL\"" }.count, 1, text)
 
         // The JSON rows keep the stored mode verbatim.
-        XCTAssertTrue(modes.contains { $0.mode == "x\ncheapshot ledger  (9 days, by mode)\u{1B}[2J" })
+        XCTAssertTrue(modes.contains { $0.mode == "x\ncheapturn ledger  (9 days, by mode)\u{1B}[2J" })
     }
 
     func testModeLabelLeavesTheRealModesUnchanged() {

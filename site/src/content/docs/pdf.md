@@ -1,97 +1,118 @@
 ---
 title: PDF
-description: The text lane and the scan lane, page ranges, the JSON additions, and the coordinate spaces.
+description: Read a whole PDF or selected pages, check where the text came from and find lines on the page.
 ---
 
+Read every page in Terminal.
+
 ```bash
-cheapshot report.pdf
-cheapshot --pages 3-5 report.pdf
-cheapshot --force-ocr report.pdf   # ignore the text layer, OCR every page
+cheapturn report.pdf
 ```
 
-Every page takes one of two lanes, chosen per page.
-
-## Text lane
-
-A page whose text layer checks out is read through PDFKit. The text is exact,
-and the fonts come with it, so fixed-pitch runs are detected and fenced without
-any measurement. Most born-digital PDFs are entirely this lane.
-
-To check the layer, every page is rendered at 2x and read with Vision first. An
-OCR line of four or more words counts as missing when more than half of its
-word pairs appear nowhere in the layer. One missing line is enough to reject
-the layer. This catches both failures seen on real papers: a layer of symbols
-such as `! " % &` in place of words, and a layer that reads fine but silently
-leaves lines out. It costs one OCR pass per page, about a quarter of a second
-on Apple silicon.
-
-## Scan lane
-
-A page takes the scan lane when its text layer holds fewer than 20
-non-whitespace characters, when the check above rejects the layer, or when
-`--force-ocr` is given. It gets the Vision OCR the check already ran, the same
-path as a screenshot. The lane is recorded per page, so a downstream tool can
-route scanned pages for review instead of trusting them like native text.
-
-## Several pages at once
-
-The pages of a PDF with four pages or more are read side by side, by cheapshot
-and one or two helper copies of itself. A helper gets a page's pixels and gives
-back the lines it read; the choice of lane and all redaction happen in cheapshot
-itself, on the whole document, so a secret that runs over a page break is found
-as before. A helper is used only after it has read a page exactly as cheapshot
-did, and a page it could not read is read again without it. The text is the same
-either way. [Speed and memory](/use/#speed-and-memory) has the setting.
+You'll see the text in page order. By default, cheapturn replaces secrets it
+finds with labels such as `[EMAIL]`. Check the text before sharing it.
+Redaction can miss things.
 
 ## Page ranges
 
-`--pages <N|N-M>` limits the run to one page or a range. The default is every
-page. Plain output separates pages with a marker line:
+Read pages 3 through 5.
 
+```bash
+cheapturn --pages 3-5 report.pdf
 ```
---- page 1 ---
+
+The markers keep the original page numbers.
+
+```text
+--- page 3 ---
 Quarterly report
 ...
 
---- page 2 ---
+--- page 4 ---
 ...
 ```
 
-## JSON
+Use `--pages N` for one page or `--pages N-M` for a range. Page numbers start at 1.
 
-`--json` adds two things to the payload for a PDF. `source` carries the file
-path, the page count, and `sha256`, so a citation can be pinned to the exact
-bytes that were read. `pages` is an array, and each page object carries:
+## Scan lane
 
-- `n`, the 1-based page number
-- `lane`, either `text` or `scan`
-- `width` and `height`, the rendered pixel size at 2x after rotation
-- `lines`, one object per line with `n`, `text`, `bbox` and `confidence`
+If the PDF's built-in text looks wrong, read the words visible on every page.
 
-## The two coordinate spaces
+```bash
+cheapturn --force-ocr report.pdf
+```
 
-A line's `bbox` is `[minX, minY, maxX, maxY]` with a top-left origin, but the
-unit depends on the lane.
+You'll see the same markers with text Apple Vision reads from page images.
+This is optical character recognition (OCR), as for screenshots.
 
-In the **text lane** the box is in PDF points, in the page's own unrotated
-coordinate space. In the **scan lane** the box is in pixels of the rendered
-image.
+Cheapturn also uses `scan` automatically when a page's text layer has fewer
+than 20 characters excluding whitespace, or fails the check below.
 
-The page `width` and `height` are always the rendered pixel size after rotation,
-so on a rotated page they do not describe the space the text-lane boxes live in.
-Read the lane before you trust a box.
+## Text lane
+
+Most digital PDFs have a text layer. When it passes the check, cheapturn
+reads it with PDFKit. This preserves the PDF's words
+and uses font information to mark fixed-width lines as code.
+
+Cheapturn checks each page separately. It renders the page at 2× size and
+reads it with Vision. For each OCR line of four or more words, it looks for
+adjacent word pairs in the text layer. If more than half the pairs are missing
+on even one line, cheapturn uses the OCR result it already has.
+
+That check catches missing lines and layers full of symbols such as `! " % &`.
+One OCR pass took about a quarter of a second per page on Apple silicon.
 
 ## Errors
 
-A password-protected PDF is an error. Cheapshot does not prompt for a password
-and does not read a partial document: the file fails, its `--json` entry carries
-`"error"`, and the run exits 1. So does a PDF with no pages, and a `--pages` range
-the document does not have.
+A locked PDF, a PDF with no pages or a range outside the document fails the
+whole file. Cheapturn never asks for a password or returns partial text.
+The command exits `1` and the file's `--json` entry includes `error`.
 
 ## Redaction and the ledger
 
-Both apply exactly as they do for images. The ledger records `mode: "pdf"` and
-counts what an agent would have paid to be sent the PDF, each page's image plus
-its extracted text ([how it is counted](/use/#output)), which makes the
-PDF figure an estimate of avoided cost rather than a measured saving. See
-[Ledger](/ledger/).
+Cheapturn checks the selected pages together so a rule can match across a page
+break. As with images, the [ledger](/ledger/) records the read. A `mode: "pdf"`
+entry estimates the cost avoided for each page's image and extracted text.
+See [how cheapturn estimates PDF savings](/use/#output).
+
+To keep headings, tables and pictures too, see [Save a PDF with Docling](/docling/).
+
+## JSON
+
+See where each page's text came from.
+
+```bash
+cheapturn --json report.pdf
+```
+
+Look for `"lane": "scan"` in `pages[]` to flag OCR pages for review. Each [JSON result](/use/#json-output)
+has a `source` object with the file `path`, total `pages` and `sha256` hash
+that identifies the exact PDF. Each selected page has these fields.
+
+| Field | Meaning |
+|---|---|
+| `n` | Original page number, starting at 1 |
+| `lane` | `text` for the PDF's text layer or `scan` for OCR |
+| `width`, `height` | Page size in pixels after rotation, rendered at 2× |
+| `lines[]` | Line number `n`, `text`, position `bbox` and `confidence` for each line |
+
+## The two coordinate spaces
+
+Check `lane` before using a line's `bbox`. Both lanes measure from
+the top left and give `[minX, minY, maxX, maxY]`.
+
+| Lane | Box coordinates | Confidence |
+|---|---|---|
+| `text` | PDF points on the unrotated page | Always `1` |
+| `scan` | Pixels on the rendered page | OCR score |
+
+On a rotated page, `width` and `height` include the rotation even when the
+text boxes don't.
+
+## Several pages at once
+
+With four or more pages selected, helpers can read page images in parallel
+and return lines. Each helper must first match cheapturn's reading of one
+page. Cheapturn rereads incomplete pages, chooses the text source and
+redacts the document. [Speed and memory](/use/#speed-and-memory)
+controls the number of helpers without changing the text.

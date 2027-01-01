@@ -54,12 +54,12 @@ final class RedactionSwitchTests: XCTestCase {
 
     func testOffThenOn() async throws {
         let on = await run(["redaction"])
-        XCTAssertEqual(on.out, "redaction is on (cheapshot folder \(home.path))\n")
+        XCTAssertEqual(on.out, "redaction is on (cheapturn folder \(home.path))\n")
         let off = await run(["redaction", "off"], interactive: true, answer: "off")
         XCTAssertEqual(off.code, 0, off.err)
         XCTAssertTrue(off.out.contains("#pixels and --clipboard-out will also show secrets in the picture.\n"), off.out)
         let status = await run(["redaction"])
-        XCTAssertTrue(status.out.hasPrefix("redaction is OFF (cheapshot folder \(home.path)), since 20"), status.out)
+        XCTAssertTrue(status.out.hasPrefix("redaction is OFF (cheapturn folder \(home.path)), since 20"), status.out)
         var hidden = await redacts()
         XCTAssertFalse(hidden)
         let back = await run(["redaction", "on"])
@@ -186,7 +186,7 @@ final class RedactionSwitchTests: XCTestCase {
         let redeemed = await run(["mask", "--redeem", shot.path])
         XCTAssertEqual(redeemed.out, "\(copy)\n", redeemed.err)
         // The Read hook looks for this start of the line, so it is pinned here.
-        XCTAssertTrue(PromptPixels.unpaintedLine.hasPrefix("cheapshot: mask --redeem: nothing is hidden "))
+        XCTAssertTrue(PromptPixels.unpaintedLine.hasPrefix("cheapturn: mask --redeem: nothing is hidden "))
         XCTAssertTrue(redeemed.err.contains(PromptPixels.unpaintedLine), redeemed.err)
         let line = try json(String(decoding: Data(contentsOf: home.appendingPathComponent("ledger.jsonl")), as: UTF8.self))
         XCTAssertEqual(line["raw"] as? Bool, true)

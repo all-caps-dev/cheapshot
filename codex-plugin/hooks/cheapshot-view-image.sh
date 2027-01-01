@@ -33,7 +33,7 @@ replied=0
 errf=/dev/null
 locked=0
 allow_lock=/dev/null
-fixed_deny='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot stopped before it could read this image, so view_image was denied. Tell the user."},"systemMessage":"cheapshot: the hook stopped early, so view_image was denied. See the hook stderr."}'
+fixed_deny='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn stopped before it could read this image, so view_image was denied. Tell the user."},"systemMessage":"cheapturn: the hook stopped early, so view_image was denied. See the hook stderr."}'
 keep=""
 nt_file=""
 # claimed lists the entries this hook has claimed (below). give_back frees them while they are still in
@@ -55,7 +55,7 @@ on_exit() {
   if [ "$replied" != 1 ]; then
     replied=1
     if ! printf '%s\n' "$fixed_deny"; then
-      echo "cheapshot: the hook stopped early and could not write its reply, so view_image was blocked." >&2
+      echo "cheapturn: the hook stopped early and could not write its reply, so view_image was blocked." >&2
       exit 2
     fi
     exit 0
@@ -86,17 +86,22 @@ input=$(cat)
 reply() {
   replied=1
   if ! printf '%s\n' "$1"; then
-    echo "cheapshot: could not write the reply, so view_image was blocked." >&2
+    echo "cheapturn: could not write the reply, so view_image was blocked." >&2
     exit 2
   fi
   exit 0
 }
 
+# The name to print in commands for a person. A program older than 0.8.0 has only the name
+# cheapshot, which is also the one this hook runs.
+cli=cheapshot
+command -v cheapturn >/dev/null 2>&1 && cli=cheapturn
+
 if ! command -v jq >/dev/null 2>&1; then
   # No jq means no JSON parsing. The matcher already limits this hook to view_image, so every
   # call is denied with a fixed reply. The model's reason names no fix; the user's does.
-  echo "cheapshot: jq is missing, so view_image was denied. Install it: brew install jq" >&2
-  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapshot: jq is missing, so view_image was denied. Install it: brew install jq"}'
+  echo "cheapturn: jq is missing, so view_image was denied. Install it: brew install jq" >&2
+  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn: jq is missing, so this image was not read. Tell the user."},"systemMessage":"cheapturn: jq is missing, so view_image was denied. Install it: brew install jq"}'
 fi
 
 # A deny: $1 is what the model sees, $2 what the user sees (systemMessage and stderr). Built in a
@@ -114,7 +119,7 @@ deny() {
     && [ -n "$dr" ]; then
     reply "$dr"
   fi
-  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot denied this image, but its reason could not be written. Tell the user."},"systemMessage":"cheapshot: denied view_image; jq failed while writing the reason, so see the hook stderr for it."}'
+  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn denied this image, but its reason could not be written. Tell the user."},"systemMessage":"cheapturn: denied view_image; jq failed while writing the reason, so see the hook stderr for it."}'
 }
 
 # One jq pass sorts the input. Codex's view_image takes {path, detail?, environment_id?}; a call
@@ -133,32 +138,32 @@ if ! verdict=$(printf '%s' "$input" | jq -r '
   elif .tool_target_is_remote == true then "remote"
   elif (.tool_input | has("environment_id")) and .tool_input.environment_id != null then "environment"
   else "ok" end' 2>/dev/null) || [ -z "$verdict" ]; then
-  echo "cheapshot: jq could not parse the hook input, so view_image was denied." >&2
-  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not parse this view_image call, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: jq could not parse the hook input, so view_image was denied. See the hook stderr."}'
+  echo "cheapturn: jq could not parse the hook input, so view_image was denied." >&2
+  reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn could not parse this view_image call, so it was denied. Tell the user; do not retry another way."},"systemMessage":"cheapturn: jq could not parse the hook input, so view_image was denied. See the hook stderr."}'
 fi
 case "$verdict" in
   ok) ;;
   not_view_image)
-    deny "cheapshot only handles view_image, so this call was denied. Tell the user." \
-         "cheapshot: the view_image hook was called for another tool, so the call was denied. Check the plugin's hooks.json matcher." ;;
+    deny "cheapturn only handles view_image, so this call was denied. Tell the user." \
+         "cheapturn: the view_image hook was called for another tool, so the call was denied. Check the plugin's hooks.json matcher." ;;
   no_path)
-    deny "cheapshot: view_image needs a non-empty string path, so this call was denied." \
-         "cheapshot: denied a view_image call with no usable path." ;;
+    deny "cheapturn: view_image needs a non-empty string path, so this call was denied." \
+         "cheapturn: denied a view_image call with no usable path." ;;
   bad_cwd)
-    deny "cheapshot needs an absolute working directory for this relative image path." \
-         "cheapshot: denied view_image because its working directory was missing or invalid." ;;
+    deny "cheapturn needs an absolute working directory for this relative image path." \
+         "cheapturn: denied view_image because its working directory was missing or invalid." ;;
   odd_path)
-    deny "cheapshot: this image path holds a control character, so it was not read. Tell the user." \
-         "cheapshot: denied a view_image call whose path holds a control character. Rename the file and try again." ;;
+    deny "cheapturn: this image path holds a control character, so it was not read. Tell the user." \
+         "cheapturn: denied a view_image call whose path holds a control character. Rename the file and try again." ;;
   remote)
-    deny "cheapshot can only read images on this computer, and this view_image call targets another one, so it was denied. Tell the user." \
-         "cheapshot: denied a view_image call on a remote target: the hook can only read local files." ;;
+    deny "cheapturn can only read images on this computer, and this view_image call targets another one, so it was denied. Tell the user." \
+         "cheapturn: denied a view_image call on a remote target: the hook can only read local files." ;;
   environment)
-    deny "cheapshot can only read images on this computer, and this view_image call names an environment_id, so it was denied. Call view_image without environment_id for a local file, or tell the user." \
-         "cheapshot: denied a view_image call with an environment_id: the hook can only read files on this computer." ;;
+    deny "cheapturn can only read images on this computer, and this view_image call names an environment_id, so it was denied. Call view_image without environment_id for a local file, or tell the user." \
+         "cheapturn: denied a view_image call with an environment_id: the hook can only read files on this computer." ;;
   *)
-    deny "cheapshot could not parse this view_image call, so it was denied. Tell the user; do not retry another way." \
-         "cheapshot: the hook input did not have the expected shape, so view_image was denied." ;;
+    deny "cheapturn could not parse this view_image call, so it was denied. Tell the user; do not retry another way." \
+         "cheapturn: the hook input did not have the expected shape, so view_image was denied." ;;
 esac
 
 path=$(printf '%s' "$input" | jq -r '.tool_input.path')
@@ -207,22 +212,22 @@ check_image_name() {
     dib|dds|ktx|ktx2|astc|atx|pvr|dcm|dicom|pfm|pct|pic) ;;
     dng|cr2|cr3|crw|nef|nrw|arw|orf|ori|rw2|raf|pef|srw|sr2|srf|3fr|erf|mrw|dcr|mos|iiq|rwl|fff|dxo|nefx|axr|raw) ;;
     pdf)
-      deny "cheapshot: $path is a PDF, which view_image does not read. Use the cheapshot_ocr MCP tool with this path for its redacted text." \
-           "cheapshot: denied view_image on a PDF ($path); the agent was pointed at the cheapshot_ocr MCP tool." ;;
+      deny "cheapturn: $path is a PDF, which view_image does not read. Use the cheapshot_ocr MCP tool with this path for its redacted text." \
+           "cheapturn: denied view_image on a PDF ($path); the agent was pointed at the cheapshot_ocr MCP tool." ;;
     *)
-      deny "cheapshot: $path is not named as an image (.$ext), so view_image was denied. If it is a text file, read it as text. If it is an image, tell the user." \
-           "cheapshot: denied view_image on $path: a .$ext name is not an image type cheapshot reads. If it is an image, rename it to .png and try again." ;;
+      deny "cheapturn: $path is not named as an image (.$ext), so view_image was denied. If it is a text file, read it as text. If it is an image, tell the user." \
+           "cheapturn: denied view_image on $path: a .$ext name is not an image type cheapturn reads. If it is an image, rename it to .png and try again." ;;
   esac
 }
 if [ -L "$rpath" ]; then
   target=$(readlink -f -- "$rpath") && [ -f "$target" ] ||
-    deny "cheapshot could not resolve this image." "cheapshot: denied an unresolved image link."
+    deny "cheapturn could not resolve this image." "cheapturn: denied an unresolved image link."
   check_image_name "$target"
 fi
 check_image_name "$rpath"
 if [ -f "$rpath" ] && [ "$(od -An -N5 -tx1 "$rpath" 2>/dev/null | tr -d '[:space:]')" = 255044462d ]; then
-  deny "cheapshot: this file is a PDF. Use the cheapshot_ocr MCP tool for its redacted text." \
-       "cheapshot: denied view_image on a file with a PDF header."
+  deny "cheapturn: this file is a PDF. Use the cheapshot_ocr MCP tool for its redacted text." \
+       "cheapturn: denied view_image on a file with a PDF header."
 fi
 # The ten names gated before CHE-464 are always images; a newer name may not be (see failed()).
 older_type=
@@ -239,9 +244,9 @@ case "$path" in -*) sep="--" ;; esac
 cpath="$rpath"
 # Shell-quoted path for the commands the user is shown: macOS screenshot names carry spaces.
 qp() { jq -rn --arg p "$cpath" '$p | @sh'; }
-noext_allow=" (This file has no extension, so cheapshot allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and view that path.)"
+noext_allow=" (This file has no extension, so $cli allow cannot strip its location and camera metadata and an allow for it is not honoured: copy it to a name ending .png or .jpg, allow that copy, and view that path.)"
 with_noext_allow() {
-  case "$1" in *"cheapshot allow "*) [ -z "$ext" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;; esac
+  case "$1" in *"$cli allow "*) [ -z "$ext" ] && { printf '%s%s' "$1" "$noext_allow"; return; } ;; esac
   printf '%s' "$1"
 }
 
@@ -409,36 +414,36 @@ timeout_hint=0
 # where it can help, `cheapshot allow` to run in a terminal.
 failed() {
   qpath=$(qp)
-  mdeny="cheapshot could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
+  mdeny="cheapturn could not read $path, so the pixels were kept out. Tell the user; do not retry another way."
   if /usr/bin/grep -Eq '^cheapshot: (cannot read rules file|rules file|rule |duplicate rule|CHEAPSHOT_RULES)' "$errf" 2>/dev/null; then
-    deny "cheapshot could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
-         "cheapshot: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run cheapshot --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
+    deny "cheapturn could not load its redaction rules, so $path was not read. Tell the user; do not retry another way." \
+         "cheapturn: a rules file is broken, so view_image on $path was denied. Its error is not shown here, because it can quote a rule. Run $cli --list-rules in a terminal to see the error. An error that names a file is about that file; one that names none is about the file CHEAPSHOT_RULES names. Fix the file, or unset CHEAPSHOT_RULES if the file is that one."
   elif [ ! -e "$rpath" ] && [ ! -L "$rpath" ] && /usr/bin/grep -q '^cheapshot: no such file ' "$errf" 2>/dev/null; then
     # Nothing to keep out, but view_image must not run on a name the hook did not read: if a file
     # appeared there before the tool ran, it would go to the model unread.
-    deny "cheapshot: $path does not exist, so view_image was not run. Check the path." \
-         "cheapshot: $path does not exist; denied view_image."
+    deny "cheapturn: $path does not exist, so view_image was not run. Check the path." \
+         "cheapturn: $path does not exist; denied view_image."
   elif [ "$text_only" = 1 ]; then
-    deny "$mdeny" "cheapshot: $1 Denied view_image on $path in text-only mode."
+    deny "$mdeny" "cheapturn: $1 Denied view_image on $path in text-only mode."
   elif [ -n "$sep" ] && /usr/bin/grep -q 'unknown option --' "$errf" 2>/dev/null; then
     deny "$mdeny" \
-         "cheapshot: this cheapshot binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied view_image on $path. Update it (brew upgrade all-caps-dev/tap/cheapshot), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapshot allow $qpath")"
+         "cheapturn: this cheapturn binary is too old for a path that starts with \"-\" (it does not know \"--\"). Denied view_image on $path. Update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif [ "$timeout_hint" = 1 ]; then
     deny "$mdeny" \
-         "cheapshot: $1 Denied view_image on $path. Run it again to retry, or crop it to the part you need and view that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapshot allow $qpath")"
+         "cheapturn: $1 Denied view_image on $path. Run it again to retry, or crop it to the part you need and view that (a retry often works: the first read after a pause is the slowest). Or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif band_msg=$(band_limit_line) && [ -n "$band_msg" ]; then
     deny "$mdeny" \
-         "cheapshot: $path is too tall to read: $band_msg. Denied view_image on $path. Crop or split it into shorter images and view those, or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapshot allow $qpath")"
+         "cheapturn: $path is too tall to read: $band_msg. Denied view_image on $path. Crop or split it into shorter images and view those, or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   elif [ -z "$older_type" ] && [ -f "$rpath" ] && [ "$rpath" = "${rpath%%"$nl"*}" ] \
        && /usr/bin/grep -qxF "cheapshot: cannot read $rpath" "$errf" 2>/dev/null; then
     # A newer image name (.raw, .hdr, .dcm ...) or no extension: often not an image at all, and a
     # file that will not decode cannot be allowed either. Name the redacted text route, to the
     # user only.
-    deny "cheapshot could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
-         "cheapshot: $path will not decode as an image. Denied view_image on $path. If it is not an image, its text can be read with redaction: cheapshot --text $qpath. If it is an image, convert it to PNG and view that copy."
+    deny "cheapturn could not read $path as an image, so it was kept out. Tell the user; do not retry another way." \
+         "cheapturn: $path will not decode as an image. Denied view_image on $path. If it is not an image, its text can be read with redaction: $cli --text $qpath. If it is an image, convert it to PNG and view that copy."
   else
     deny "$mdeny" \
-         "cheapshot: $1$(err_detail) Denied view_image on $path. Fix the install (brew reinstall all-caps-dev/tap/cheapshot; run cheapshot $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "cheapshot allow $qpath")"
+         "cheapturn: $1$(err_detail) Denied view_image on $path. Fix the install (brew reinstall all-caps-dev/tap/cheapturn; run $cli $qpath in a terminal to see the error), or look at the image and, to show the agent the pixels, run in a terminal: $(with_noext_allow "$cli allow $qpath")"
   fi
 }
 
@@ -447,7 +452,7 @@ failed() {
 out_of_time() {
   timeout_hint=1
   if [ "$1" = binary ]; then
-    failed "Vision did not finish reading $path in time (cheapshot's own time limit): the image took too long to read."
+    failed "Vision did not finish reading $path in time (cheapturn's own time limit): the image took too long to read."
   fi
   failed "Vision did not finish reading $path in time (the hook's $budget s limit): the image took too long to read."
 }
@@ -486,8 +491,8 @@ if [ -n "${CHEAPSHOT_BIN:-}" ]; then
     *) cs_badenv=1 ;;
   esac
   if [ "$cs_badenv" = 1 ]; then
-    deny "cheapshot is not set up correctly, so the pixels were kept out. Tell the user." \
-         "cheapshot: CHEAPSHOT_BIN ($CHEAPSHOT_BIN) is not an absolute path to an executable file; denied view_image on $path. Point it at the binary (CHEAPSHOT_BIN=/opt/homebrew/bin/cheapshot) or unset it."
+    deny "cheapturn is not set up correctly, so the pixels were kept out. Tell the user." \
+         "cheapturn: CHEAPSHOT_BIN ($CHEAPSHOT_BIN) is not an absolute path to an executable file; denied view_image on $path. Point it at the binary (CHEAPSHOT_BIN=/opt/homebrew/bin/cheapshot) or unset it."
   fi
   probe_ver "$CHEAPSHOT_BIN"
   if [ "$pv_kind" = old ]; then old_bin=$CHEAPSHOT_BIN; old_ver=$pv_ver
@@ -514,12 +519,12 @@ else
   [ "$pv_noglob" = 1 ] || set +f
 fi
 if [ -z "$cs_bin" ] && [ -n "$old_bin" ]; then
-  deny "cheapshot is too old to read images for this plugin, so the pixels were kept out. Tell the user to update cheapshot." \
-       "cheapshot: $old_bin is version $old_ver; this plugin needs $min_ver or later. Denied view_image on $path. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), take the old copy off PATH, or set CHEAPSHOT_BIN to a newer binary."
+  deny "cheapturn is too old to read images for this plugin, so the pixels were kept out. Tell the user to update cheapturn." \
+       "cheapturn: $old_bin is version $old_ver; this plugin needs $min_ver or later. Denied view_image on $path. Update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn), take the old copy off PATH, or set CHEAPSHOT_BIN to a newer binary."
 fi
 if [ -z "$cs_bin" ]; then
-  deny "cheapshot is not installed, so the pixels were kept out. Tell the user." \
-       "cheapshot: binary not found; denied view_image on $path. Install it: brew install all-caps-dev/tap/cheapshot"
+  deny "cheapturn is not installed, so the pixels were kept out. Tell the user." \
+       "cheapturn: binary not found; denied view_image on $path. Install it: brew install all-caps-dev/tap/cheapturn"
 fi
 
 # The binary's stderr, kept so a failure can be told apart.
@@ -581,8 +586,8 @@ if [ "$text_only" != 1 ] && [ -n "$grants" ] && { [ -e "$grants" ] || [ -L "$gra
     else
       grants_fix="remove it"
     fi
-    echo "cheapshot: the grants folder $grants is not private (a symlink, not a folder, another user's, or not mode 700), so no allow or mask entry was used for $path." >&2
-    mask_note="(The cheapshot grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: $grants_fix, then run the cheapshot command again.)"
+    echo "cheapturn: the grants folder $grants is not private (a symlink, not a folder, another user's, or not mode 700), so no allow or mask entry was used for $path." >&2
+    mask_note="(The cheapturn grants folder $grants is not private, so no allow or mask entry was used. It must be a plain folder you own with mode 700: $grants_fix, then run the cheapturn command again.)"
   fi
 fi
 # Probe before taking the shared grant lock. If a mask arrives after the probe,
@@ -683,12 +688,12 @@ if [ -z "$review_only" ] && [ "$grants_ok" = 1 ] && [ -f "$allow" ] && [ ! -L "$
   done
   [ "$w" -le 5 ] && locked=1
   if [ "$locked" = 0 ]; then
-    echo "cheapshot: the allow file was busy, so it was not checked for $path." >&2
+    echo "cheapturn: the allow file was busy, so it was not checked for $path." >&2
     # Told to the user only when an entry may be waiting for this path (a read without the lock,
     # used for this note and nothing else).
     if /usr/bin/grep -qF -e "$rpath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${rpath#/private}" "$allow" 2>/dev/null \
        || /usr/bin/grep -qF -e "$npath" "$allow" 2>/dev/null || /usr/bin/grep -qF -e "${npath#/private}" "$allow" 2>/dev/null; then
-      mask_note="(The cheapshot allow file was busy with another cheapshot, so an allow or mask entry for this file was not used. It is kept: View the image again.)"
+      mask_note="(The cheapturn allow file was busy with another cheapturn, so an allow or mask entry for this file was not used. It is kept: View the image again.)"
     fi
   fi
 fi
@@ -700,12 +705,12 @@ if [ "$locked" = 1 ] && ! sealed_read "$allow"; then
   # it. Told to the user only when it holds an entry for this path that has not expired.
   locked=0; drop_dir "$allow_lock"
   if live_entry; then
-    echo "cheapshot: the allow file does not carry this version's seal, so no entry was used for $path." >&2
+    echo "cheapturn: the allow file does not carry this version's seal, so no entry was used for $path." >&2
     if [ -e "$grants/._allow" ] || [ -L "$grants/._allow" ]; then
       # Not a version mismatch: updating would not help, so say what is wrong.
-      mask_note="(An allow or mask entry for this file was not used: there is a ._allow file in $grants, which means that disk keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapshot folder on a Mac-formatted disk, then run the command again in your terminal.)"
+      mask_note="(An allow or mask entry for this file was not used: there is a ._allow file in $grants, which means that disk keeps file attributes as separate files, so approvals cannot be checked there. Keep the cheapturn folder on a Mac-formatted disk, then run the command again in your terminal.)"
     else
-      mask_note="(An allow or mask entry for this file was not used, because it does not carry the seal this plugin checks. A cheapshot binary older than the plugin writes none: update it with brew upgrade all-caps-dev/tap/cheapshot, then run the command again in your terminal.)"
+      mask_note="(An allow or mask entry for this file was not used, because it does not carry the seal this plugin checks. A cheapturn binary older than the plugin writes none: update it with brew update && brew upgrade all-caps-dev/tap/cheapturn, then run the command again in your terminal.)"
     fi
   fi
 fi
@@ -777,7 +782,7 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
       # Either way the entry is used up: a tampered entry falls through to the normal read.
       changed=1
       if [ -n "$sum" ] && [ -z "$copy" ] && [ "$mask_bin_ok" != 1 ]; then
-        mask_note="(A cheapshot mask entry for this file was not honoured: this cheapshot binary is older than 0.6.1, whose masked copy can be the unmasked image. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), then run mask again.)"
+        mask_note="(A cheapturn mask entry for this file was not honoured: this cheapturn binary is older than 0.6.1, whose masked copy can be the unmasked image. Update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run mask again.)"
         continue
       fi
       if [ -n "$sum" ]; then
@@ -831,12 +836,12 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
   fi
   locked=0; drop_dir "$allow_lock"
   if [ "$hit" = 1 ]; then
-    m="cheapshot: showing the agent a checked copy of $path (pixels only, no location or camera metadata)."
+    m="cheapturn: showing the agent a checked copy of $path (pixels only, no location or camera metadata)."
     # updatedInput keeps every other field of tool_input (detail) and points path at the copy.
     # If jq fails, deny with a fixed reply: an empty reply would let view_image read the original.
     if ar=$(printf '%s' "$input" | jq --arg f "$fresh" --arg m "$m" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-        permissionDecisionReason: "cheapshot: allowed once by the user or by cheapshot mask",
+        permissionDecisionReason: "cheapturn: allowed once by the user or by cheapturn mask",
         updatedInput: (.tool_input | .path = $f)}, systemMessage: $m}' 2>/dev/null) && [ -n "$ar" ]; then
       replied=1
       if ! printf '%s\n' "$ar"; then
@@ -848,8 +853,8 @@ if [ "$locked" = 1 ] && [ -f "$allow" ] && [ ! -L "$allow" ] && keep=$(mktemp "$
       exit 0
     fi
     rm -rf "${fresh%/*}"
-    echo "cheapshot: could not hand over the checked copy; denied view_image instead of passing the original." >&2
-    reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot could not hand over the checked copy, so view_image was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: could not hand over the checked copy, so view_image was denied instead of passing the original."}'
+    echo "cheapturn: could not hand over the checked copy; denied view_image instead of passing the original." >&2
+    reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn could not hand over the checked copy, so view_image was denied. Tell the user; do not retry another way."},"systemMessage":"cheapturn: could not hand over the checked copy, so view_image was denied instead of passing the original."}'
   fi
 fi
 
@@ -857,7 +862,7 @@ fi
 
 oldallow="$tmp/cheapshot-allow"
 if [ "$text_only" != 1 ] && [ -z "$mask_note" ] && [ -n "$(find "$tmp/" -maxdepth 1 -name cheapshot-allow -type f -mmin -5 2>/dev/null)" ]; then
-  mask_note="(There is a recent $oldallow, where cheapshot no longer looks for allow or mask entries, so nothing in it was used. If you just ran cheapshot allow or mask, that binary is older than this plugin: update it (brew upgrade all-caps-dev/tap/cheapshot), then run the command again.)"
+  mask_note="(There is a recent $oldallow, where cheapturn no longer looks for allow or mask entries, so nothing in it was used. If you just ran $cli allow or mask, that binary is older than this plugin: update it (brew update && brew upgrade all-caps-dev/tap/cheapturn), then run the command again.)"
 fi
 
 # Every read passes --all-rules, so what the agent sees gets every built-in redaction rule. Flags
@@ -928,20 +933,20 @@ elif [ "$sc" != 0 ]; then
     printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1
     case $? in 1|4|5) failed "unreadable output for $path." ;; esac
   fi
-  deny "cheapshot read $path but could not check its output, so view_image was denied. Tell the user; do not retry another way." \
-       "cheapshot: jq failed while checking the read of $path, so view_image was denied."
+  deny "cheapturn read $path but could not check its output, so view_image was denied. Tell the user; do not retry another way." \
+       "cheapturn: jq failed while checking the read of $path, so view_image was denied."
 fi
 
 # Checked before any text is taken out of the result, so this deny can hold none of it.
 rw=$(redaction_word "$out")
-[ "$rw" != bad ] || deny "cheapshot read $path but did not confirm the text was redacted, so view_image was denied. Tell the user; do not retry another way." \
-  "cheapshot: the read of $path did not say it was redacted, and did not say you turned redaction off, so view_image was denied. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot)."
+[ "$rw" != bad ] || deny "cheapturn read $path but did not confirm the text was redacted, so view_image was denied. Tell the user; do not retry another way." \
+  "cheapturn: the read of $path did not say it was redacted, and did not say you turned redaction off, so view_image was denied. Update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn)."
 
 # Whether this binary's `cheapshot mask` is safe to name: a plain X.Y.Z of at least 0.6.1 in the
 # "version" field of the run above. Anything else counts as old.
 mask_ok=$(printf '%s' "$out" | jq -r "$mask_ok_jq" 2>/dev/null)
 [ "$mask_ok" = 1 ] || mask_ok=0
-mask_upgrade="For a copy with its text blacked out, first update cheapshot (brew upgrade all-caps-dev/tap/cheapshot): this binary's masked copy can be the unmasked image."
+mask_upgrade="For a copy with its text blacked out, first update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn): this binary's masked copy can be the unmasked image."
 
 # How sure the binary is that OCR worked (NOV-160), one word per distinct verdict:
 #   ok, retried, thin, blank (no text, looks like a photo), blank_retried (still empty after the
@@ -954,8 +959,8 @@ kind=$(printf '%s' "$out" | jq -r '
     else "bad" end
   ] | unique | join(" ")' 2>/dev/null)
 if [ "$kind" != img ]; then
-  deny "cheapshot did not return an image result. For PDFs use the cheapshot_ocr MCP tool." \
-       "cheapshot: denied view_image because the result was empty or contained a non-image."
+  deny "cheapturn did not return an image result. For PDFs use the cheapshot_ocr MCP tool." \
+       "cheapturn: denied view_image because the result was empty or contained a non-image."
 else
   ocr=$(printf '%s' "$out" | jq -r '
     [.results[] |
@@ -970,42 +975,42 @@ else
 fi
 if [ "$notext_dropped" = 1 ]; then
   case " $ocr " in
-    *" legacy "*|*" unknown "*|"  ") deny "cheapshot could not verify an image-only read, so view_image was denied. Tell the user to update cheapshot." \
-                            "cheapshot: $cs_bin${cs_ver:+ (version $cs_ver)} cannot confirm it read $path as an image only. Update cheapshot (brew upgrade all-caps-dev/tap/cheapshot), or set CHEAPSHOT_BIN to a newer binary." ;;
+    *" legacy "*|*" unknown "*|"  ") deny "cheapturn could not verify an image-only read, so view_image was denied. Tell the user to update cheapturn." \
+                            "cheapturn: $cs_bin${cs_ver:+ (version $cs_ver)} cannot confirm it read $path as an image only. Update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn), or set CHEAPSHOT_BIN to a newer binary." ;;
   esac
 fi
 if ! text=$(printf '%s' "$out" | jq -r '[.results[] | .text // empty] | join("\n")' 2>/dev/null); then
-  deny "cheapshot read $path but could not pull out its text, so view_image was denied. Tell the user; do not retry another way." \
-       "cheapshot: jq failed while pulling the text out of the read of $path, so view_image was denied."
+  deny "cheapturn read $path but could not pull out its text, so view_image was denied. Tell the user; do not retry another way." \
+       "cheapturn: jq failed while pulling the text out of the read of $path, so view_image was denied."
 fi
 
 qpath=$(qp)
 nt_stale=
-[ "$stale" = 1 ] && nt_stale=" (The allow entry for this file had no checked copy, so it was not honoured; update cheapshot, then run allow again.)"
+[ "$stale" = 1 ] && nt_stale=" (The allow entry for this file had no checked copy, so it was not honoured; update cheapturn, then run allow again.)"
 
 if [ -z "$text" ]; then
   # Nothing recognised. Every empty result denies: the pixels may hold text OCR missed, and even
   # a photo with no text may carry location metadata. The user can look and allow it once.
-  maskhint=" (or cheapshot mask $qpath for a copy with any text it finds blacked out, then give the agent the path it prints after \"masked: \")"
+  maskhint=" (or $cli mask $qpath for a copy with any text it finds blacked out, then give the agent the path it prints after \"masked: \")"
   [ "$mask_ok" = 1 ] || maskhint=""
   extra=""
   case " $ocr " in
     *" blank_retried "*)
       why="OCR read no text from $path even after a retry (a likely OCR failure)" ;;
     *" legacy "*)
-      why="no text in $path; this cheapshot binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed"
-      extra=" Or update cheapshot (brew upgrade all-caps-dev/tap/cheapshot): a release that reports ocr_status can tell a photo from a failed read, and its masked copy is safe to use." ;;
+      why="no text in $path; this cheapturn binary does not report ocr_status (added in v0.6.0), so it cannot say whether OCR failed"
+      extra=" Or update cheapturn (brew update && brew upgrade all-caps-dev/tap/cheapturn): a release that reports ocr_status can tell a photo from a failed read, and its masked copy is safe to use." ;;
     *" blank "*)
       why="no text in $path (it looks like a photo or a picture with no words)" ;;
     *)
-      why="no text in $path, and cheapshot did not report a usable OCR status" ;;
+      why="no text in $path, and cheapturn did not report a usable OCR status" ;;
   esac
   if [ "$text_only" = 1 ]; then
-    deny "cheapshot: $why. Do not retry another way." "cheapshot: $why. Denied view_image in text-only mode."
+    deny "cheapturn: $why. Do not retry another way." "cheapturn: $why. Denied view_image in text-only mode."
   fi
   [ "$mask_ok" != 1 ] && [ -z "$extra" ] && extra=" $mask_upgrade"
-  deny "cheapshot: $why, so the pixels were kept out. If you need the picture, ask the user to approve it; do not read it another way." \
-       "cheapshot: $why, so view_image was denied. Look at the image first. To show the agent the picture once, as a copy with no location or camera metadata, run in a terminal: $(with_noext_allow "cheapshot allow $qpath$maskhint").$extra$nt_stale"
+  deny "cheapturn: $why, so the pixels were kept out. If you need the picture, ask the user to approve it; do not read it another way." \
+       "cheapturn: $why, so view_image was denied. Look at the image first. To show the agent the picture once, as a copy with no location or camera metadata, run in a terminal: $(with_noext_allow "$cli allow $qpath$maskhint").$extra$nt_stale"
 fi
 
 # Text was found but OCR was retried, came back thin, or reported no clear status: the redacted
@@ -1018,14 +1023,14 @@ esac
 it=$(printf '%s' "$out" | jq -r '.image_tokens // 0')
 tt=$(printf '%s' "$out" | jq -r '.text_tokens // 0')
 # The model's line names no command: approving raw pixels, or a masked copy, is the user's call.
-model_line="cheapshot: $it image tokens -> $tt text tokens."
+model_line="cheapturn: $it image tokens -> $tt text tokens."
 user_ok="Done: read as text."
-user_line="cheapshot: $user_ok $it image tokens -> $tt text tokens."
+user_line="cheapturn: $user_ok $it image tokens -> $tt text tokens."
 if [ "$text_only" != 1 ]; then
   model_line="$model_line If you need the pixels for layout, ask the user to approve it."
-  user_line="$user_line To show the agent the pixels, run in a terminal: cheapshot allow $qpath"
+  user_line="$user_line To show the agent the pixels, run in a terminal: $cli allow $qpath"
   if [ "$mask_ok" = 1 ]; then
-    user_line="$user_line (or cheapshot mask $qpath for a copy with the redacted and low-confidence lines blacked out, then give the agent the path it prints after \"masked: \")"
+    user_line="$user_line (or $cli mask $qpath for a copy with the redacted and low-confidence lines blacked out, then give the agent the path it prints after \"masked: \")"
   else
     user_line="$user_line $mask_upgrade"
   fi
@@ -1035,13 +1040,13 @@ if [ "$text_only" != 1 ]; then
 fi
 # The flag goes first on both lines, so the deny reason still ends with the savings line.
 if [ -n "$flag" ]; then
-  model_line="cheapshot: $flag ${model_line#cheapshot: }"
-  user_line="cheapshot: Read as text, with gaps: $flag ${user_line#"cheapshot: $user_ok "}"
+  model_line="cheapturn: $flag ${model_line#cheapturn: }"
+  user_line="cheapturn: Read as text, with gaps: $flag ${user_line#"cheapturn: $user_ok "}"
 fi
 # A person ran `cheapshot redaction off`: the text is as read, and both lines say so.
 if [ "$rw" = off ]; then
-  model_line="cheapshot: Redaction is OFF (cheapshot redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapshot: }"
-  user_line="cheapshot: Redaction is OFF, nothing was hidden. ${user_line#cheapshot: }"
+  model_line="cheapturn: Redaction is OFF (cheapturn redaction off), so this text is not redacted and may hold secrets. ${model_line#cheapturn: }"
+  user_line="cheapturn: Redaction is OFF, nothing was hidden. ${user_line#cheapturn: }"
 fi
 echo "$user_line" >&2
 # The text goes to jq on stdin (-R -s reads it as one raw string), never as an argument, so a big
@@ -1051,5 +1056,5 @@ if final=$(printf '%s' "$text" | jq -R -s --arg line "$model_line" --arg m "$use
    && [ -n "$final" ]; then
   reply "$final"
 fi
-echo "cheapshot: read $path, but could not write the redacted text, so view_image was denied." >&2
-reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapshot read this image but could not write its redacted text, so view_image was denied. Tell the user; do not retry another way."},"systemMessage":"cheapshot: read the image, but jq failed while writing the redacted text, so view_image was denied. See the hook stderr."}'
+echo "cheapturn: read $path, but could not write the redacted text, so view_image was denied." >&2
+reply '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"cheapturn read this image but could not write its redacted text, so view_image was denied. Tell the user; do not retry another way."},"systemMessage":"cheapturn: read the image, but jq failed while writing the redacted text, so view_image was denied. See the hook stderr."}'

@@ -176,7 +176,7 @@ extension RedactCommandTests {
         XCTAssertFalse(r.err.contains(Self.fakeToken), "no text in stderr")
 
         // One progress line per page on stderr (parity plan 4.2), and the summary counts the boxes.
-        XCTAssertTrue(r.err.contains("cheapshot: \(source.path) page 1 of 1\n"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: \(source.path) page 1 of 1\n"), r.err)
         XCTAssertTrue(r.err.contains("1 written"), r.err)
         // One ledger line for the run, mode redact, no file names.
         let entries = try ledger.entries()
@@ -203,8 +203,8 @@ extension RedactCommandTests {
         // Page size in points is kept; the picture is the chosen DPI (72 DPI: one pixel per point).
         let page = try XCTUnwrap(PDFDocument(url: copy)?.page(at: 0))
         XCTAssertEqual(page.bounds(for: .cropBox).size, Self.pageBox.size)
-        XCTAssertTrue(r.err.contains("cheapshot: \(source.path) page 1 of 2\n"), r.err)
-        XCTAssertTrue(r.err.contains("cheapshot: \(source.path) page 2 of 2\n"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: \(source.path) page 1 of 2\n"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: \(source.path) page 2 of 2\n"), r.err)
         XCTAssertFalse(r.err.contains("page 3 of"), r.err)
     }
 
@@ -271,7 +271,7 @@ extension RedactCommandTests {
     /// text for search, copy or screen readers (parity plan 4.2, CS-65).
     func testHelpSaysThePDFCopyHasNoText() {
         let help = Output.usage()
-        XCTAssertTrue(help.contains("cheapshot redact"), help)
+        XCTAssertTrue(help.contains("cheapturn redact"), help)
         for flag in ["--pages", "--max-pages", "--dpi", "--out-dir", "--beside"] {
             XCTAssertTrue(help.contains(flag), flag)
         }

@@ -149,7 +149,7 @@ final class PromptPixelsTests: XCTestCase {
 
     func testSkipPrefixesWriteNothing() throws {
         let shot = try file("shot.png")
-        for prompt in ["cheapshot #pixels \(shot)", "lastshot #pixels \(shot)"] {
+        for prompt in ["cheapturn #pixels \(shot)", "lastshot #pixels \(shot)"] {
             var masks = 0
             let r = promptPixels(prompt, mask: { _ in masks += 1; return .success(Data()) })
             XCTAssertEqual(r.code, 0)
@@ -227,9 +227,9 @@ final class PromptPixelsTests: XCTestCase {
         XCTAssertEqual(tickets().count, 1, "raw writes the same ticket for the masked copy")
         let notice = try XCTUnwrap(o["notice"] as? String)
         let quoted = "'" + shown(shot).replacingOccurrences(of: "'", with: "'\\''") + "'"
-        XCTAssertTrue(notice.contains("run in a terminal: cheapshot allow \(quoted)"), notice)
+        XCTAssertTrue(notice.contains("run in a terminal: cheapturn allow \(quoted)"), notice)
         let context = try XCTUnwrap(o["context"] as? String)
-        XCTAssertTrue(context.contains("ask the person to run cheapshot allow"), context)
+        XCTAssertTrue(context.contains("ask the person to run cheapturn allow"), context)
         XCTAssertTrue(context.contains("Nothing raw was granted"), context)
         assertNoAllowFile()
     }
@@ -518,7 +518,7 @@ final class PromptPixelsTests: XCTestCase {
         let object = try json(r.run.out)
         XCTAssertEqual(try images(object).map { $0["status"] as? String }, ["masked"], r.run.err)
         let notice = try XCTUnwrap(object["notice"] as? String)
-        XCTAssertTrue(notice.contains(#"cheapshot #pixels: custom rules may be missing: rules file keys "Rules", "x\u{2028}y" were ignored"#), notice)
+        XCTAssertTrue(notice.contains(#"cheapturn #pixels: custom rules may be missing: rules file keys "Rules", "x\u{2028}y" were ignored"#), notice)
         XCTAssertFalse(notice.contains("\u{2028}"), "the key is escaped, so the notice keeps its lines")
         let context = try XCTUnwrap(object["context"] as? String)
         XCTAssertFalse(context.contains("rules"), "the model is not told about the rules file: \(context)")
@@ -714,7 +714,7 @@ final class PromptPixelsTests: XCTestCase {
         let second = await cli(["mask", "--redeem", shot, "--via", "mcp"])
         XCTAssertEqual(second.code, 1)
         XCTAssertEqual(second.out, "")
-        XCTAssertEqual(second.err, "cheapshot: mask --redeem: refused: no ticket for this image\n")
+        XCTAssertEqual(second.err, "cheapturn: mask --redeem: refused: no ticket for this image\n")
         XCTAssertEqual(try ledgerLines().count, 1)
     }
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+# POSIX sh. The program's first name, as every install of 0.8.0 has it. The hooks look for it on PATH
+# to name it in commands, and run the second name, cheapshot, beside it.
+exec "$(dirname "$0")/cheapshot" "$@"

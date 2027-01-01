@@ -125,7 +125,7 @@ final class RuleFileErrorTextTests: XCTestCase {
     func testObjectVersionTooNewText() {
         for strict in [true, false] {
             XCTAssertEqual(contentsError(#"{"version":3}"#, strict: strict),
-                           "rules file version 3 is newer than this cheapshot understands (2); upgrade cheapshot")
+                           "rules file version 3 is newer than this cheapturn understands (2); upgrade cheapturn")
         }
         assertHookDenies(contentsError(#"{"version":3}"#, strict: true))
     }
@@ -194,7 +194,7 @@ final class RuleFileErrorTextTests: XCTestCase {
             ("not json",
              "rules file \(path) must be a JSON array of rules or a version 2 object"),
             (#"{"version":3}"#,
-             "rules file \(path) version 3 is newer than this cheapshot understands (2); upgrade cheapshot"),
+             "rules file \(path) version 3 is newer than this cheapturn understands (2); upgrade cheapturn"),
             (#"{"version":1}"#,
              "rules file \(path) object version 1 is not valid; the object form is version 2 (version 1 is the plain array)"),
             (#"[{"name":"bad name","pattern":"x"}]"#,

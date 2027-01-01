@@ -1,11 +1,127 @@
-# Install cheapshot (for coding agents)
+# Install cheapturn (for coding agents)
 
-You are installing cheapshot for the person you are working with. Show them the full plan of changes and get their approval before you run or write anything.
+You are installing cheapturn for the person you are working with. It reads the text in images on their Mac and hides secrets, so you get the text instead of the picture.
 
-1. Check that macOS is 13 or newer (`sw_vers -productVersion`). Stop and tell them if it isn't.
-2. Check for the binary first: `command -v cheapshot && cheapshot --version`. If it is missing, install it: `brew install all-caps-dev/tap/cheapshot`. If it is there but below 0.7.3, it needs `brew upgrade all-caps-dev/tap/cheapshot`, since plugin 0.3.1 needs 0.7.3 for `#pixels`, `#originals` and `cheapshot allow`; when the Claude Code plugin is installed too, hold that upgrade until step 3 has updated the plugin. Don't run `brew install` on an installed cheapshot: Homebrew upgrades an outdated formula on install. Video reading also needs ffmpeg (`brew install ffmpeg`), so ask first.
-3. If you are Claude Code, run `claude plugin marketplace add all-caps-dev/cheapshot`, then `claude plugin install cheapshot@all-caps-dev`, then `claude plugin install cheapshot-paste@all-caps-dev --scope user`, then tell them to start a new session. `cheapshot` reads image files named by path; `cheapshot-paste` sends screenshots pasted or dragged into a prompt as redacted text instead of pixels (its `#pixels` sends a masked copy of the paste). If the plugins were already installed, update them before the binary: run `claude plugin marketplace update all-caps-dev`, `claude plugin update cheapshot@all-caps-dev` and `claude plugin update cheapshot-paste@all-caps-dev` first, then the `brew upgrade` from step 2. If `cheapshot-paste` was not installed, install it as above. `#pixels` on a Read and `#originals` need plugin 0.3.1 with cheapshot 0.7.3. Both plugins also work in the Claude desktop app's Code tab and in T3 Code, from that one install. Tell them that the desktop app's Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.
-4. If you are another agent, add this stdio MCP server to your own MCP config: command `npx`, args `["-y", "cheapshot-mcp@0.1.8"]`. Show them the config change before saving it.
-5. Test it with no screen capture: run `echo 'API_KEY=AKIAIOSFODNN7EXAMPLE' | cheapshot --text -` and show them the output. It should print `API_KEY=[AWS_KEY]`. Then run `cheapshot warm` to check that Vision works.
+**Show them the full plan of changes and get their approval before you run or write anything.**
 
-Never set `CHEAPSHOT_ALLOW_RAW`. Redaction stays on.
+Two rules for the whole install:
+
+- Never set `CHEAPSHOT_ALLOW_RAW`. Redaction stays on.
+- Do the steps in order. Do step 3 if you are Claude Code, or step 4 if you are another agent, not both.
+
+## 1. Check macOS
+
+```bash
+sw_vers -productVersion
+```
+
+It must be 13 or newer. If it isn't, stop and tell them.
+
+## 2. Install or update the program
+
+See what is there first:
+
+```bash
+command -v cheapturn cheapshot
+```
+
+- **Neither is there.** Install it:
+
+  ```bash
+  brew install all-caps-dev/tap/cheapturn
+  ```
+
+- **`cheapturn` is there.** Don't run `brew install`: Homebrew upgrades an outdated formula on install. Go to the next step.
+
+- **Only `cheapshot` is there.** It is version 0.7.3 or older, from before the rename. Update it before step 2:
+
+  ```bash
+  brew update
+  brew upgrade all-caps-dev/tap/cheapturn
+  ```
+
+  Then take out the two old plugins. Setup in step 2 installs the new ones, `cheapturn` and `cheapturn-paste`. Old and new must not both be on.
+
+  ```bash
+  claude plugin uninstall cheapshot@all-caps-dev
+  claude plugin uninstall cheapshot-paste@all-caps-dev
+  ```
+
+  If their permission rules have the old name, such as `Bash(cheapshot allow:*)` or `mcp__plugin_cheapshot_cheapshot__cheapshot_ocr`, offer to add the same rules for `cheapturn` and `mcp__plugin_cheapturn_cheapshot__cheapshot_ocr`, deny rules above all. A rule covers only the name in it.
+
+Reading video also needs ffmpeg. Ask first, then run `brew install ffmpeg`.
+
+## 3. If you are Claude Code: connect the plugins
+
+1. Run setup:
+
+   ```bash
+   cheapturn setup
+   ```
+
+   With no terminal to ask in, it prints the commands it would run, changes nothing, and ends with "Not protected yet". That is expected here. If there is nothing to change, it goes straight to the result.
+
+2. Show them that list. After they approve, run:
+
+   ```bash
+   cheapturn setup --yes
+   ```
+
+   It ends with "Protected", "Protected, except for some pastes" and what to change, or "Not protected yet" and the reason. Pass that on word for word.
+
+3. If the plugins were already installed, update them too, after the program in step 2. Setup installs `cheapturn-paste` if it was missing, but it doesn't update a plugin that is there.
+
+   ```bash
+   claude plugin marketplace update all-caps-dev
+   claude plugin update cheapturn@all-caps-dev
+   claude plugin update cheapturn-paste@all-caps-dev
+   ```
+
+4. Tell them to start a new session.
+
+Tell them what they now have:
+
+- `cheapturn` reads image files named by path.
+- `cheapturn-paste` sends screenshots pasted or dragged into a prompt as redacted text instead of pixels. Its `#pixels` sends a masked copy of the paste: a copy with the secrets it found covered.
+- `#pixels` on a Read and `#originals` need plugin 0.3.10 with cheapturn 0.8.0.
+- Both plugins also work in the Claude desktop app's Code tab and in T3 Code, from that one install.
+- **Not covered:** the desktop app's Chat, claude.ai and mobile run no local hooks, so a screenshot pasted there still goes as pixels.
+
+## 4. If you are another agent: add the MCP server
+
+1. Check for Node 22 or later, which provides `npx`:
+
+   ```bash
+   node --version
+   ```
+
+   If it is missing, ask them to get it from https://nodejs.org/en/download.
+
+2. Prepare this stdio MCP server for your own MCP config: command `npx`, args `["-y", "cheapturn-mcp@0.1.8"]`.
+
+   If you are Codex, also set `view_image = false` under `[features]` in `~/.codex/config.toml`. If that table exists, add the line to it.
+
+3. Show them the config change before you save it.
+
+Tell them what this covers:
+
+- A file is read as redacted text only when you call `cheapshot_ocr` on its path. If you open it with your own image tool, the model gets the original.
+- **Not covered:** a screenshot they paste or drag into your app still goes to the model as a picture.
+
+## 5. Test it
+
+This needs no screen capture. Run it and show them the output:
+
+```bash
+echo 'API_KEY=AKIAIOSFODNN7EXAMPLE' | cheapturn --text -
+```
+
+It should print `API_KEY=[AWS_KEY]`.
+
+Then check that Vision, the Mac's text reader, works:
+
+```bash
+cheapturn warm
+```
+
+It prints nothing when all is well. The first time can take up to a minute.

@@ -9,8 +9,8 @@ if [ -n "$CI" ] || [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm run build
 test -f dist/index.html || { echo "no dist/index.html"; exit 1; }
 # The site is served from the root, so a link that still starts with /cheapshot/ would return 404.
-if grep -rnE '\]\(/cheapshot/|link: /cheapshot/|(href|src)="/cheapshot/' src/content/docs dist; then
-  echo "a link still starts with /cheapshot/"; exit 1
+if grep -rnE '\]\(/cheap(shot|turn)/|link: /cheap(shot|turn)/|(href|src)="/cheap(shot|turn)/' src/content/docs dist; then
+  echo "a link still starts with /cheap(shot|turn)/"; exit 1
 fi
 test -f dist/.nojekyll || { echo "no dist/.nojekyll"; exit 1; }
 grep -q 'href="#_top"' dist/use/index.html || grep -qi 'skip to content' dist/use/index.html || { echo "no skip link in built HTML"; exit 1; }
@@ -23,7 +23,8 @@ if grep -rn '!\[[[:space:]]*\]' src/content/docs; then echo "image without alt t
 if grep -rn '<img' src/content/docs | grep -v 'alt="[^"]\+"'; then echo "img tag without alt"; exit 1; fi
 # the two facts rescued from the README live on the site now; keep them there
 grep -q '1,018' src/content/docs/index.mdx && grep -q '1,018' src/content/docs/introduction.mdx || { echo "site index lost the 1,018-run ledger figure"; exit 1; }
-test -f src/content/docs/research/no-llm.md || { echo "site lost research/no-llm.md"; exit 1; }
+# the research pages are gone; their old addresses still open something
+test -f dist/research/no-llm/index.html || { echo "old address /research/no-llm/ has no page"; exit 1; }
 # the credits page is the docs/credits.md body under a 4-line frontmatter and a blank line;
 # the note's own h1 and its blank line are the only lines the page does not carry
 a=$(mktemp); b=$(mktemp)

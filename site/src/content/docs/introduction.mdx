@@ -1,156 +1,99 @@
 ---
-title: The words in an image are often all your agent needs
-description: On-device OCR with Apple's Vision framework gives any LLM, even one that can't read images, the words in your screenshots, screen recordings and PDFs, with secrets redacted before anything leaves your Mac.
+title: Cheapturn saves ~80% on image tokens.
+description: Cheapturn reads screenshots, PDFs and recordings on your Mac and gives your agent the words, with secrets redacted.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 import CostRepeats from '../../components/CostRepeats.astro';
 import OnYourMac from '../../components/OnYourMac.astro';
 
-Models with vision often don't need an entire image. A terminal, an error
-dialog, or a settings pane is just words, and the words cost a small fraction
-of what the image costs. [Models without vision benefit
-too](#models-that-cant-read-images).
+**Start here:** [install cheapturn](/install/) for Claude Code, in the Claude
+desktop app or the terminal.
 
-Here is what that came to over the 60 days to 2026-12-21, from the maintainer's
-own cheapshot ledger:
+A terminal, an error message or a settings page is mostly words, and the words are
+often all your agent needs. Sending them instead of the picture does two things:
 
-| 60 days to 2026-12-21 | Tokens saved |
+- **It costs less.** The words are a small fraction of what the picture costs.
+- **Secrets are hidden first.** Before the text leaves your Mac, cheapturn replaces
+  the keys, passwords and emails it finds with labels such as `[EMAIL]`. This is
+  called redaction. It can miss things: see [what it does not
+  promise](/redaction/#what-redaction-does-not-promise).
+
+<OnYourMac />
+
+## What it saved in 60 days
+
+An agent pays for a picture in tokens, the units an AI model counts. These are
+the maintainer's own numbers for the 60 days to 2026-12-21, at Claude's image
+rates:
+
+| 60 days to 2026-12-21 | Image tokens saved |
 |---|---|
 | Screenshots, 4,048 runs | 83%, or 4,167,605 tokens |
 | PDFs, 111 runs | 68%, or 314,168 tokens |
 | Screenshots and PDFs, 4,159 runs | 82%, or 4,481,773 tokens |
 
-Video is counted separately: 96%, or 306,430 tokens across 50 runs.
+They cover only the images and PDFs cheapturn read, not images it let through
+whole. Video is counted separately: 96%, or 306,430 tokens across 50 runs.
+[How these were counted](#how-the-60-days-were-counted).
 
-Over 30, 60 and 90 days, screenshots saved 86%, 83% and 84%. The screenshot
-numbers are a minimum: most were counted under an [older
-rule](/ledger/#what-the-numbers-cant-tell-you) that undercounts large
-images, and the ledger counts each image once, but an image in a conversation is
-sent again on every later turn, so the text saves that share again each time
-([Savings grow with every turn](#savings-grow-with-every-turn)). The PDF figures
-were recorded before cheapshot counted PDF pages by Anthropic's rule for PDFs
-([how it counts now](/use/#output)), so newer runs can differ. All of
-these figures use Claude's image rates.
+## Where it works
 
-<Aside type="tip" title="Cheapshot works best with knowledge work, code, and screenshots full of text">
-Instead of sending thousands of pixels per sentence, it sends the text with
-secrets redacted. [Redaction](/redaction/) explains what gets
-redacted and what it can miss.
+- **Claude Code:** the terminal, VS Code, and local sessions in the Claude desktop
+  app's **Code** tab. Also [T3 Code](/t3-code/), Orca and Herdr. The
+  [install](/install/) adds two plugins: one for files Claude opens by path, one
+  for [screenshots you paste or drag](/claude-code/#pasted-images).
+- **Cursor, Cline, Codex, OpenCode, pi and oh-my-pi:** through the
+  [MCP server](/mcp/), for files you name by path.
+- **Pastes in Codex, ChatGPT and Antigravity:** it depends on the app.
+
+[Supported apps](/install/#supported-apps) lists each app, with what isn't
+protected and what is untested. For terminal commands, see [Use](/use/).
+
+<Aside type="tip" title="Best for pictures full of words">
+Use it for terminals, code, documents and settings pages. When the look of the
+picture matters too, use [`#pixels`](/claude-code/#masked-images): type it in the
+prompt with your paste, or by itself after Claude reads a file. Claude gets a
+masked copy, which is the picture with the secrets cheapturn finds covered. To
+let Claude open the original once, use
+[`cheapturn allow`](/claude-code/#the-escape-hatch) in a terminal.
 </Aside>
 
-When the Claude Code plugin finds no text in a photo, it lets the image load
-normally. An image that still reads blank after a retry is denied instead,
-since OCR likely failed.
-
-When an image has text and the picture matters too, type
-[`#pixels`](/claude-code/#masked-images) after Claude reads it to
-send a masked copy. For the original, run
-[`cheapshot allow`](/claude-code/#the-escape-hatch) in a terminal. A
-model with no vision still can't see the picture.
-
-It works as a [plugin](/claude-code/) in local sessions in the
-Claude desktop app's **Code** tab, in Claude Code in the terminal and VS Code, in
-[T3 Code](/t3-code/), and in Orca and Herdr. The install adds a second
-plugin, [`cheapshot-paste`](/claude-code/#pasted-images), for
-screenshots you paste or drag into a prompt.
-
-Cheapshot also works with Cursor, Cline, Codex, OpenCode, pi, and oh-my-pi through the
-[MCP server](/mcp/). For pastes in Codex, ChatGPT and Antigravity, see
-[supported apps](/install/#supported-apps), which also lists what isn't
-protected and what is untested.
-
-**Start here:** [Install cheapshot](/install/), step by step, for the
-desktop app or the terminal. For terminal commands, see [Use](/use/).
-
-<OnYourMac />
+A picture with no words in it is handled differently for a paste and for a file:
+see [what is covered](/install/#what-is-covered).
 
 ## Savings grow with every turn
 
-After Claude downscales an image, it costs `ceil(width / 28) x ceil(height / 28)`
-tokens ([Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size))
-and rides along on every later turn. That is up to 4,784 tokens on
-Claude 4.7 and later models, and up to 1,568 tokens on older models. cheapshot
-counts at the 4,784 tier by default; set `CHEAPSHOT_IMAGE_TIER=standard` to
-count at the older one.
+A turn is one message you send. A model has no memory between turns, so on each
+one it reads the whole conversation again, including every image you pasted. You
+pay for each screenshot on every turn, until the session ends or is compacted
+(shortened to a summary).
 
-On a real screenshot, measured under the earlier rule that divided the pixel
-count by 750, **1,018 image tokens became 37 text tokens, 96% saved.**
-
-A model has no memory between turns. Each time you press Return, it reads the
-whole conversation again from start to finish, including every image you
-pasted. You pay for each screenshot on every turn until the session ends.
-
-The table below shows one screenshot across a long conversation that is never
-compacted. It scales the 1,018 to 37 example above, measured under the earlier
-rule.
-
-| Turns in the conversation | Sent as pixels | Sent as words | Tokens saved |
-|---|---|---|---|
-| 1 | 1,018 | 37 | 981 |
-| 5 | 5,090 | 185 | 4,905 |
-| 10 | 10,180 | 370 | 9,810 |
-| 25 | 25,450 | 925 | 24,525 |
-| 50 | 50,900 | 1,850 | 49,050 |
+On a real screenshot, **1,018 image tokens became 37 text tokens, 96% saved.** Over
+50 turns, that one screenshot adds up to 50,900 image tokens, or 1,850 as text.
 
 Larger screenshots save more. On Claude 4.7 and later models, one full Retina
-laptop screenshot is about 4,700 tokens, close to the 4,784-token cap (a
-2880x1800 capture shrinks to 2420x1512: 87 x 54 = 4,698). Over a 50-turn
-session, that picture is sent 50 times, or roughly 235,000 input tokens. Paste
-five screenshots in an afternoon of debugging and the pixels alone add up to
-more than a million input tokens of resends.
+laptop screenshot is about 4,700 tokens. Over 50 turns it is sent 50 times, or
+roughly 235,000 input tokens. Paste five in an afternoon of debugging, and the
+images alone add up to more than a million input tokens.
 
 <CostRepeats />
 
-### Four screenshots a turn
+Prompt caching lowers the price of sending an image again, but cached tokens
+still take up the same space. A chat full of images fills its context window
+sooner, is compacted sooner, and loses earlier work sooner.
+[Four screenshots a turn](#four-screenshots-a-turn) works through an example.
 
-The latest Claude models (the Fable models, Opus 4.7 and later, Sonnet 5 and
-later, and Haiku 5.5) have a 1M-token context window. Claude Code compacts a
-session on them near 400K tokens by default, at about 367K
-([Anthropic's docs](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model)).
-
-Say you paste four screenshots every turn while you debug, each one the
-1,018-token example above. After N turns the conversation holds
-4 x 1,018 x N image tokens, or 4 x 37 x N as words. Every turn sends all of it
-again, so the total sent so far is 4 x 1,018 x N(N+1) / 2.
-
-<div class="nowrap-cells">
-
-| Turn | Held as pixels (share of 400K) | Held as words (share of 400K) | Saved | Sent so far as pixels | Sent so far as words |
-|---|---|---|---|---|---|
-| 1 | 4,072 (1.0%) | 148 (under 0.1%) | 96% | 4,072 | 148 |
-| 5 | 20,360 (5.1%) | 740 (0.2%) | 96% | 61,080 | 2,220 |
-| 10 | 40,720 (10.2%) | 1,480 (0.4%) | 96% | 223,960 | 8,140 |
-| 25 | 101,800 (25.5%) | 3,700 (0.9%) | 96% | 1,323,400 | 48,100 |
-| 50 | 203,600 (50.9%) | 7,400 (1.9%) | 96% | 5,191,800 | 188,700 |
-
-</div>
-
-The shares in brackets are how much of the 400K window the screenshots use.
-Saved is what words save over pixels, 1 - 148 / 4,072 = 96.4%, the same on
-every turn and in every total.
-
-As pixels, the screenshots alone pass the 367K compaction point at turn 91,
-before you count a single message or reply. As words, the same screenshots
-take 2,480 turns to get there. The 1,018 figure was measured under the earlier
-rule; four full Retina screenshots at about 4,698 tokens each pass 367K at
-turn 20.
-
-Prompt caching lowers the price of resends, but cached tokens still take up
-the same space in context. Because images are the heaviest part of a session,
-a long chat hits the context window sooner, compacts sooner, and loses earlier
-work sooner. Compaction is what finally drops the old images. The words are a
-few lines of text that cost almost nothing to carry.
-
-The [ledger](/ledger/) counts each image once, when Cheapshot reads
-it. It does not count resends, so a long conversation saves more than
-`cheapshot --ledger` shows.
+The [ledger](/ledger/) counts each image once, when cheapturn reads it. It does not
+count the turns after that, so a long conversation saves more than
+`cheapturn --ledger` shows.
 
 ## Savings by vendor
 
 Claude, Gemini and OpenAI count images differently, so the same screenshot saves
-a different amount on each. The figures below are calculated from each vendor's
-published rule at its default setting, all read on 2026-12-21.
+a different amount on each. These figures are calculated, not measured: they use
+each vendor's published rule at its default setting, read on 2026-12-21.
+[The rules](#the-rules-behind-the-numbers) are at the end of this page.
 
 **What one image costs, in tokens**
 
@@ -163,7 +106,7 @@ published rule at its default setting, all read on 2026-12-21.
 | 2560×1440 | 4,784 | about 1,120 | 4,320 | 2,765 |
 | 3840×2160 | 4,784 | about 1,120 | 9,792 | 2,765 |
 
-**What sending 197 tokens of text saves.** That is the average across
+**What you save when the text is 197 tokens.** That is the average across
 6,183 images in the maintainer's history.
 
 | Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
@@ -175,8 +118,8 @@ published rule at its default setting, all read on 2026-12-21.
 | 2560×1440 | 96% | 82% | 95% | 93% |
 | 3840×2160 | 96% | 82% | 98% | 93% |
 
-**What sending 1,000 tokens of text saves.** That is a screen packed with words. A
-minus sign means the text costs more than the image.
+**What you save when the text is 1,000 tokens.** That is a screen packed with
+words. A minus sign means the text costs more than the image.
 
 | Image size | Claude 4.7 and later | Gemini 3 and 4 | OpenAI `gpt-6-astra`, `gpt-5.6` and `gpt-5.5` | OpenAI `gpt-5.4` |
 |---|---|---|---|---|
@@ -187,23 +130,83 @@ minus sign means the text costs more than the image.
 | 2560×1440 | 79% | 11% | 77% | 64% |
 | 3840×2160 | 79% | 11% | 90% | 64% |
 
-### When cheapshot saves little or nothing
+### When cheapturn saves little or nothing
 
 - **A small image full of words.** On Claude and OpenAI, a 1400×300 strip costs
   less as an image than 1,000 tokens of text does.
 - **A dense screen on Gemini 3 or 4.** The price is about the same at every size,
   so past about 1,120 tokens of text the image is cheaper.
 
-The text is still redacted either way. An image you send is not.
+The text still has its secrets redacted. An original image does not.
+
+## Models that can't read images
+
+Some models can't open a screenshot or a scanned PDF at all. On 2026-11-05,
+[OpenRouter's model list](https://openrouter.ai/api/v1/models) showed 144 of
+454 models with no image input. Cheapturn turns the file into text on your Mac,
+so those models can read the words. They still can't see the picture, not even a
+masked copy.
+
+## Details
+
+You don't need these to use cheapturn. They show where the numbers come from.
+
+### How the 60 days were counted
+
+- Over 30, 60 and 90 days, screenshots saved 86%, 83% and 84%.
+- The screenshot numbers are a minimum. Most were counted under an
+  [older rule](/ledger/#what-the-numbers-cant-tell-you) that undercounts large
+  images, and each image is counted once, not on every later turn.
+- The PDF numbers were recorded before cheapturn counted PDF pages by Anthropic's
+  rule for PDFs ([how it counts now](/use/#output)), so newer runs can differ.
+- The 1,018 to 37 example was measured under an earlier rule too, which divided
+  the pixel count by 750.
+
+### Four screenshots a turn
+
+The latest Claude models (the Fable models, Opus 4.7 and later, Sonnet 5 and
+later, and Haiku 5.5) have a 1M-token context window. Claude Code compacts a
+session on them near 400K tokens by default, at about 367K
+([Anthropic's docs](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model)).
+
+Say you paste four screenshots on every turn while you debug, each one the
+1,018-token example above. After N turns the conversation holds
+4 x 1,018 x N image tokens, or 4 x 37 x N text tokens. Every turn sends all of it
+again, so the total sent so far is 4 x 1,018 x N(N+1) / 2.
+
+<div class="nowrap-cells">
+
+| Turn | Held as images (share of 400K) | Held as text (share of 400K) | Saved | Sent so far as images | Sent so far as text |
+|---|---|---|---|---|---|
+| 1 | 4,072 (1.0%) | 148 (under 0.1%) | 96% | 4,072 | 148 |
+| 5 | 20,360 (5.1%) | 740 (0.2%) | 96% | 61,080 | 2,220 |
+| 10 | 40,720 (10.2%) | 1,480 (0.4%) | 96% | 223,960 | 8,140 |
+| 25 | 101,800 (25.5%) | 3,700 (0.9%) | 96% | 1,323,400 | 48,100 |
+| 50 | 203,600 (50.9%) | 7,400 (1.9%) | 96% | 5,191,800 | 188,700 |
+
+</div>
+
+The shares in parentheses are how much of the 400K window the screenshots use.
+Saved is what text saves over images, 1 - 148 / 4,072 = 96.4%, the same on
+every turn and in every total.
+
+As images, the screenshots alone pass the 367K compaction point at turn 91,
+before you count a single message or reply. As text, the same screenshots
+take 2,480 turns to get there. The 1,018 figure was measured under the earlier
+rule; four full Retina screenshots at about 4,698 tokens each pass 367K at
+turn 20.
 
 ### The rules behind the numbers
 
 The saving is `1 - text tokens / image tokens`.
 
-- **Claude:** `ceil(width / 28) × ceil(height / 28)`, after shrinking the image to
-  fit 2,576 px on the long edge and 4,784 tokens
+- **Claude 4.7 and later:** `ceil(width / 28) × ceil(height / 28)`, after shrinking
+  the image to fit 2,576 px on the long edge and 4,784 tokens
   ([token cost](https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size),
   [resize rule](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates#how-claude-resizes-and-pads-images)).
+  A 2880x1800 Retina capture shrinks to 2420x1512: 87 x 54 = 4,698. Older models
+  stop at 1,568 tokens. Cheapturn counts at the 4,784 tier by default; set
+  `CHEAPSHOT_IMAGE_TIER=standard` to count at the older one.
 - **Gemini 3 and 4:** 1,120 tokens by default. Google calls its figures
   approximate and the setting a maximum, so a small image may cost less and
   save less than shown
@@ -220,12 +223,4 @@ The saving is `1 - text tokens / image tokens`.
   `gpt-6.3-astra` is a different model that the table does not list, so these
   figures may not apply to it.
 
-PDFs follow other rules: see [how cheapshot counts them](/use/#output).
-
-## Models that can't read images
-
-Not every LLM can read images. On 2026-11-05,
-[OpenRouter's model list](https://openrouter.ai/api/v1/models) showed 144 of
-454 models had no image input. Those models cannot open a screenshot or a
-scanned PDF. Cheapshot turns the file into text on your Mac so the model can
-read the words.
+PDFs follow other rules: see [how cheapturn counts them](/use/#output).

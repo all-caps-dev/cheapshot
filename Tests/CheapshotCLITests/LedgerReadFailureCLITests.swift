@@ -40,10 +40,10 @@ final class LedgerReadFailureCLITests: XCTestCase {
 
     /// One `cheapshot: <detail>` line with a non-empty detail, not just the prefix.
     func assertOneErrorLine(_ err: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(err.hasPrefix("cheapshot: "), err, file: file, line: line)
+        XCTAssertTrue(err.hasPrefix("cheapturn: "), err, file: file, line: line)
         XCTAssertTrue(err.hasSuffix("\n"), err, file: file, line: line)
         XCTAssertEqual(err.split(separator: "\n").count, 1, err, file: file, line: line)
-        XCTAssertFalse(err.dropFirst("cheapshot: ".count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, err, file: file, line: line)
+        XCTAssertFalse(err.dropFirst("cheapturn: ".count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, err, file: file, line: line)
     }
 
     /// The environment above resolves to this exact temp file, so nothing outside `tmp` is read.
@@ -93,7 +93,7 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--text", "-"], bytes: Data([0x61, 0xC3, 0x28, 0x62]))   // lone UTF-8 lead byte
         XCTAssertEqual(r.code, 1)
         XCTAssertEqual(r.out, "")
-        XCTAssertEqual(r.err, "cheapshot: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read stdin: expected NUL-free UTF-8 or UTF-16 with a byte order mark\n")
     }
 
     /// A stdin read error keeps the plain message, with no decode suffix, so the two cases stay
@@ -103,6 +103,6 @@ final class LedgerReadFailureCLITests: XCTestCase {
         let r = await run(["--text", "-"], readError: ReadFailed())
         XCTAssertEqual(r.code, 1)
         XCTAssertEqual(r.out, "")
-        XCTAssertEqual(r.err, "cheapshot: cannot read stdin\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read stdin\n")
     }
 }

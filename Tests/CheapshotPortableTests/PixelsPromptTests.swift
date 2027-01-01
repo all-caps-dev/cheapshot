@@ -65,9 +65,13 @@ final class PixelsPromptTests: XCTestCase {
     // MARK: skips and the off switch
 
     func testCheapshotFirstWordSkips() {
-        let r = parse("cheapshot mask shot.png #pixels")
+        let r = parse("cheapturn mask shot.png #pixels")
         XCTAssertEqual(r.mode, .none)
         XCTAssertEqual(r.skipReason, .commandPrompt)
+    }
+
+    func testOldNameFirstWordStillSkips() {
+        XCTAssertEqual(parse("cheapshot mask old.png #pixels").skipReason, .commandPrompt)
     }
 
     func testLastshotFirstWordSkipsAfterLeadingWhitespaceAnyCase() {
@@ -82,13 +86,13 @@ final class PixelsPromptTests: XCTestCase {
     }
 
     func testCommandWordGluedToMoreLettersDoesNotSkip() {
-        let r = parse("cheapshots are #pixels")
+        let r = parse("cheapturns are #pixels")
         XCTAssertEqual(r.mode, .masked)
         XCTAssertNil(r.skipReason)
     }
 
     func testCommandWordLaterInPromptDoesNotSkip() {
-        let r = parse("run cheapshot on it #pixels")
+        let r = parse("run cheapturn on it #pixels")
         XCTAssertEqual(r.mode, .masked)
         XCTAssertNil(r.skipReason)
     }

@@ -251,8 +251,8 @@ final class TextCostOfTests: XCTestCase {
         let it = try XCTUnwrap(e["image_tokens"] as? Int), tt = try XCTUnwrap(e["text_tokens"] as? Int)
         let saved = try XCTUnwrap(e["saved"] as? Int)
         let lines = r.err.split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines, ["cheapshot: 1 redaction(s), \(tt) text tokens",
-                               "cheapshot: 1 pdf(s)  \(it) image tokens -> \(tt) text tokens  (saved \(saved), \(Int(Double(saved) / Double(it) * 100))%)"])
+        XCTAssertEqual(lines, ["cheapturn: 1 redaction(s), \(tt) text tokens",
+                               "cheapturn: 1 pdf(s)  \(it) image tokens -> \(tt) text tokens  (saved \(saved), \(Int(Double(saved) / Double(it) * 100))%)"])
         // A caller's parse of that line gets the same three numbers.
         let regex = try NSRegularExpression(pattern: #"(\d+) image tokens -> (\d+) text tokens\s+\(saved (-?\d+)"#)
         let m = try XCTUnwrap(regex.firstMatch(in: r.err, range: NSRange(r.err.startIndex..., in: r.err)))
@@ -264,14 +264,14 @@ final class TextCostOfTests: XCTestCase {
         let png = try makePNG(name: "shot.png", width: 1600, height: 900)
         let r = await run(["--text", "-", "--cost-of", png.path, "--stats"])
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertTrue(r.err.contains("cheapshot: 1 image(s)  \(Tokens.image(width: 1600, height: 900)) image tokens -> "), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: 1 image(s)  \(Tokens.image(width: 1600, height: 900)) image tokens -> "), r.err)
     }
 
     /// Without --cost-of, --stats prints only the line it always has.
     func testStatsWithoutCostOfIsUnchanged() async throws {
         let r = await run(["--text", "-", "--stats"])
         XCTAssertEqual(r.code, 0, r.err)
-        XCTAssertEqual(r.err, "cheapshot: 1 redaction(s), \(Tokens.text(printed(r.out))) text tokens\n")
+        XCTAssertEqual(r.err, "cheapturn: 1 redaction(s), \(Tokens.text(printed(r.out))) text tokens\n")
     }
 
     func testJSONCarriesTheCost() async throws {
@@ -322,7 +322,7 @@ final class TextCostOfTests: XCTestCase {
             XCTAssertFalse(r.out.contains("someone@example.com"), c.path)
             let lines = r.err.split(separator: "\n")
             XCTAssertEqual(lines.count, 1, "\(c.path): \(r.err)")
-            XCTAssertTrue(r.err.hasPrefix("cheapshot: warning: --cost-of \(c.path): "), r.err)
+            XCTAssertTrue(r.err.hasPrefix("cheapturn: warning: --cost-of \(c.path): "), r.err)
             XCTAssertTrue(r.err.contains(c.reason), "\(c.path): \(r.err)")
             XCTAssertTrue(r.err.hasSuffix("; no ledger line written\n"), r.err)
             XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path), "\(c.path) wrote a line")
@@ -351,7 +351,7 @@ final class TextCostOfTests: XCTestCase {
         let pdf = try makePDF(name: "doc.pdf", boxes: threeBoxes)
         let r = await run(["--text", "-", "--cost-of", pdf.path, "--via", "auto_ocr"], stdin: " \n\u{0C}\n\u{0C}")
         XCTAssertEqual(r.code, 3, r.err)
-        XCTAssertEqual(r.err, "cheapshot: warning: --cost-of \(pdf.path): no text to set against it; no ledger line written\n")
+        XCTAssertEqual(r.err, "cheapturn: warning: --cost-of \(pdf.path): no text to set against it; no ledger line written\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
         let j = try json(await run(["--text", "-", "--cost-of", pdf.path, "--json"], stdin: "").out)
         let entry = try XCTUnwrap((j["results"] as? [[String: Any]])?.first)
@@ -362,7 +362,7 @@ final class TextCostOfTests: XCTestCase {
         XCTAssertFalse(s.err.contains("image tokens ->"), "no savings line for empty text: \(s.err)")
         let q = await run(["--text", "-", "--cost-of", pdf.path, "--no-ledger", "--stats"], stdin: "")
         XCTAssertEqual(q.code, 0, q.err)
-        XCTAssertTrue(q.err.contains("cheapshot: 1 pdf(s)  \(threeBoxesCost) image tokens -> \(Tokens.text("")) text tokens"), q.err)
+        XCTAssertTrue(q.err.contains("cheapturn: 1 pdf(s)  \(threeBoxesCost) image tokens -> \(Tokens.text("")) text tokens"), q.err)
         XCTAssertFalse(q.err.contains("warning"), q.err)
         XCTAssertFalse(FileManager.default.fileExists(atPath: ledgerURL.path))
     }

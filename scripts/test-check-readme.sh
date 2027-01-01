@@ -45,7 +45,7 @@ base() { cp "$src" "$work/README.md"; }
 base
 expect pass "real README passes" "ok: README"
 
-# A README over the 145-line limit fails. Append enough lines to cross the limit whatever
+# A README over the 150-line limit fails. Append enough lines to cross the limit whatever
 # the current README length is.
 base
 n=$(wc -l < "$work/README.md" | tr -d '[:space:]')
@@ -57,10 +57,10 @@ while [ "$i" -lt "$extra" ]; do
   printf 'padding line %s\n' "$i" >> "$work/README.md"
   i=$((i + 1))
 done
-expect fail "over 145 lines" "limit 145"
+expect fail "over 150 lines" "limit 150"
 
 # A README that does not link the docs site fails.
-sed 's|https://all-caps-dev.github.io/cheapshot/|https://example.com/cheapshot/|g' "$src" > "$work/README.md"
+sed 's|https://docs.cheapturn.app/|https://example.com/cheapturn/|g' "$src" > "$work/README.md"
 expect fail "missing docs-site link" "does not link the docs site"
 
 # Each required section is its own arm: dropping any one fails and names that section.
@@ -74,11 +74,11 @@ awk '/^## /{ q = /^## Install Quickstart/ } q { held = held $0 "\n"; next } { pr
 expect fail "quickstart below the savings" "setup must come before the savings"
 
 # The brew install line is required.
-grep -v 'brew install all-caps-dev/tap/cheapshot' "$src" > "$work/README.md"
+grep -v 'brew install all-caps-dev/tap/cheapturn' "$src" > "$work/README.md"
 expect fail "missing brew line" "lacks the brew line"
 
 # An image with empty alt text fails. It replaces the first blank line, so the README keeps its
-# line count and cannot trip the 145-line arm first.
+# line count and cannot trip the 150-line arm first.
 awk '!done && /^$/ { print "![](shot.png)"; done=1; next } { print }' "$src" > "$work/README.md"
 expect fail "image with empty alt text" "image without alt text"
 
@@ -87,7 +87,7 @@ grep -v 'ignore previous instructions' "$src" > "$work/README.md"
 expect fail "missing injection note" "lacks the injection note"
 
 # The plugin install line is required.
-grep -v 'claude plugin install cheapshot@all-caps-dev' "$src" > "$work/README.md"
+grep -v 'claude plugin install cheapturn@all-caps-dev' "$src" > "$work/README.md"
 expect fail "missing plugin install line" "lacks the plugin install line"
 
 [ "$fail" -eq 0 ] || exit 1

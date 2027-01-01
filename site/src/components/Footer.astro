@@ -6,6 +6,9 @@
 // that footer on every doc page. This override renders the theme's own doc
 // footer first (edit link, last updated, previous/next pagination), as the
 // theme asks of a user Footer override, then the same footer line under it.
+//
+// It is on every page, so it also carries the script that fixes what the
+// theme's phone menu, search box and tables lack for keyboard and screen readers.
 import LucodeFooter from 'lucode-starlight/components/overrides/Footer.astro';
 
 const { lang, entry } = Astro.locals.starlightRoute;
@@ -26,6 +29,41 @@ const html = escape(text).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1
 
 <LucodeFooter />
 {isDoc && <p class="doc-footer-text" set:html={html} />}
+
+<script>
+  // The phone menu's handle closes it but has no name. The see-through sheet behind the menu
+  // does the same for a mouse, so the keyboard and screen readers skip it.
+  document.querySelector('#drawer .drag-icon')?.setAttribute('aria-label', 'Close menu');
+  const sheet = document.querySelector('#drawer .sheet-overlay');
+  sheet?.setAttribute('aria-hidden', 'true');
+  sheet?.setAttribute('tabindex', '-1');
+
+  // A table wider than the page scrolls sideways. Safari gives it no keyboard focus by itself.
+  const watch = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (target.scrollWidth > target.clientWidth) target.setAttribute('tabindex', '0');
+      else target.removeAttribute('tabindex');
+    }
+  });
+  document.querySelectorAll('.sl-markdown-content table').forEach((table) => watch.observe(table));
+
+  // Search shows "6 results for ..." without telling a screen reader. This line says it.
+  const results = document.getElementById('starlight__search');
+  if (results) {
+    const said = document.createElement('p');
+    said.className = 'sr-only';
+    said.setAttribute('role', 'status');
+    results.before(said);
+    let wait = 0;
+    new MutationObserver(() => {
+      clearTimeout(wait);
+      wait = window.setTimeout(() => {
+        const text = results.querySelector('.pagefind-ui__message')?.textContent?.trim() ?? '';
+        if (said.textContent !== text) said.textContent = text;
+      }, 500);
+    }).observe(results, { childList: true, subtree: true, characterData: true });
+  }
+</script>
 
 <style>
   /* Same look as the theme's footer line on the home page. */

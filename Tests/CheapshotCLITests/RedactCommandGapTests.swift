@@ -77,7 +77,7 @@ final class RedactCommandGapTests: XCTestCase {
             let io = CLIIO(out: { box.out += $0 }, err: { box.err += $0 }, readStdin: { "" },
                            environment: ["CHEAPSHOT_HOME": tmp.path], home: tmp.path, isInteractive: false)
             XCTAssertEqual(CLI.runRedact(opts, r, redactor: redactor, io: io), 2, label)
-            XCTAssertEqual(box.err, "cheapshot: redact: the rules redact nothing (none given, or one did not compile)\ntry: cheapshot --help\n", label)
+            XCTAssertEqual(box.err, "cheapturn: redact: the rules redact nothing (none given, or one did not compile)\ntry: cheapturn --help\n", label)
             XCTAssertEqual(box.out, "", label)
         }
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: tmp.path), ["p.png"], "nothing written, no ledger")
@@ -101,7 +101,7 @@ final class RedactCommandGapTests: XCTestCase {
         let c = try row(r, colon)
         XCTAssertEqual(c["reason"] as? String, "bad_name")
         XCTAssertEqual(c["error"] as? String, "the file name cannot be used for an output (a control character, a slash, or too long)")
-        XCTAssertTrue(r.err.contains("cheapshot: failed \(txt.path): unsupported_type: this file type cannot be redacted\n"), r.err)
+        XCTAssertTrue(r.err.contains("cheapturn: failed \(txt.path): unsupported_type: this file type cannot be redacted\n"), r.err)
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: tmp.path).sorted(), ["README", "a:b.png", "notes.txt"])
     }
 
@@ -245,14 +245,14 @@ final class RedactCommandGapTests: XCTestCase {
         w.image = CLI.RedactRow.ImageResult(format: .png, sourceFormat: "webp", width: 1, height: 1, frames: 1, boxes: [],
                                             report: RedactionReport(counts: [:]), ocrStatus: .ok, retried: false,
                                             screenshotLike: false, rounds: 1, metadataFound: [], bytes: 1, sha256: "")
-        XCTAssertEqual(lines(w, json: true).err, ["cheapshot: note: /x/a.webp: webp source, copy written as png (converted)\n"],
+        XCTAssertEqual(lines(w, json: true).err, ["cheapturn: note: /x/a.webp: webp source, copy written as png (converted)\n"],
                        "the note goes to stderr in --json mode too")
-        XCTAssertEqual(lines(w, dryRun: true).err, ["cheapshot: note: /x/a.webp: webp source, copy would be written as png (converted)\n"])
+        XCTAssertEqual(lines(w, dryRun: true).err, ["cheapturn: note: /x/a.webp: webp source, copy would be written as png (converted)\n"])
         var noImage = w; noImage.image = nil
         XCTAssertEqual(lines(noImage).err, [], "converted with no image result prints no note")
 
         let missing = CLI.RedactRow(file: "/x/g\u{1b}.png", status: .failed, reason: "missing")
-        XCTAssertEqual(lines(missing).err, ["cheapshot: failed /x/g\\x1b.png: missing: missing\n"])
+        XCTAssertEqual(lines(missing).err, ["cheapturn: failed /x/g\\x1b.png: missing: missing\n"])
         XCTAssertEqual(lines(missing).out, [])
     }
 

@@ -30,31 +30,32 @@ build:
 	[ $$rc -eq 0 ] || exit $$rc; \
 	bin="$$($(SWIFT_BUILD) --show-bin-path)/cheapshot"; \
 	test -f "$$bin" || { echo "no product at $$bin"; exit 1; }; \
-	cp "$$bin" ./cheapshot; \
-	echo "built ./cheapshot $$(./cheapshot --version)"
+	cp "$$bin" ./cheapturn; \
+	echo "built ./cheapturn $$(./cheapturn --version)"
 
 check:
-	@test -f ./cheapshot || { echo "run make build first"; exit 1; }
-	@lipo -info ./cheapshot | grep -q "x86_64 arm64" || lipo -info ./cheapshot | grep -q "arm64 x86_64" || { echo "not universal"; exit 1; }
-	@m="$$(otool -l ./cheapshot | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $$2; f=0}')"; \
+	@test -f ./cheapturn || { echo "run make build first"; exit 1; }
+	@lipo -info ./cheapturn | grep -q "x86_64 arm64" || lipo -info ./cheapturn | grep -q "arm64 x86_64" || { echo "not universal"; exit 1; }
+	@m="$$(otool -l ./cheapturn | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $$2; f=0}')"; \
 	test "$$(printf '%s\n' "$$m" | sort -u)" = "13.0" || { echo "minos is not 13.0 on every slice"; exit 1; }; \
 	test "$$(printf '%s\n' "$$m" | grep -c .)" = "2" || { echo "expected LC_BUILD_VERSION on 2 slices"; exit 1; }
-	@./cheapshot --version | grep -q "+" || { echo "binary is not stamped with its build (use make build)"; exit 1; }
-	@echo "ok: universal, minos 13.0, stamped $$(./cheapshot --version)"
+	@./cheapturn --version | grep -q "+" || { echo "binary is not stamped with its build (use make build)"; exit 1; }
+	@echo "ok: universal, minos 13.0, stamped $$(./cheapturn --version)"
 
 # Fresh build signed with the LLC Developer ID when it is in a keychain, ad-hoc otherwise.
 # NOTARY_PROFILE=<name> also notarizes it. See scripts/sign-local.sh.
 sign: build check
 	@NOTARY_PROFILE='$(subst ','\'',$(NOTARY_PROFILE))'; \
-	  scripts/sign-local.sh $${NOTARY_PROFILE:+--notarize "$$NOTARY_PROFILE"} ./cheapshot
-	@./cheapshot --version >/dev/null || { echo "signed ./cheapshot does not run"; exit 1; }
+	  scripts/sign-local.sh $${NOTARY_PROFILE:+--notarize "$$NOTARY_PROFILE"} ./cheapturn
+	@./cheapturn --version >/dev/null || { echo "signed ./cheapturn does not run"; exit 1; }
 
 test:
 	swift test
 
 install: build check
 	install -d $(PREFIX)/bin
-	install -m 755 ./cheapshot $(PREFIX)/bin/cheapshot
+	install -m 755 ./cheapturn $(PREFIX)/bin/cheapturn
+	ln -sf cheapturn $(PREFIX)/bin/cheapshot
 
 clean:
-	rm -rf .build ./cheapshot
+	rm -rf .build ./cheapturn

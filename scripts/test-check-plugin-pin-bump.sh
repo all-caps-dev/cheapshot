@@ -20,9 +20,9 @@ git config user.name test
 git config commit.gpgsign false
 
 write() {  # pin version, plugin version, marketplace version
-  printf '{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapshot-mcp@%s"] } } }\n' "$1" > plugin/.mcp.json
-  printf '{ "name": "cheapshot", "version": "%s" }\n' "$2" > plugin/.claude-plugin/plugin.json
-  printf '{ "plugins": [ { "name": "cheapshot", "version": "%s" } ] }\n' "$3" > .claude-plugin/marketplace.json
+  printf '{ "mcpServers": { "cheapshot": { "command": "npx", "args": ["-y", "cheapturn-mcp@%s"] } } }\n' "$1" > plugin/.mcp.json
+  printf '{ "name": "cheapturn", "version": "%s" }\n' "$2" > plugin/.claude-plugin/plugin.json
+  printf '{ "plugins": [ { "name": "cheapturn", "version": "%s" } ] }\n' "$3" > .claude-plugin/marketplace.json
 }
 write 0.1.6 0.1.7 0.1.7
 git add -A && git commit -q -m base

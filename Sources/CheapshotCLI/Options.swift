@@ -606,7 +606,7 @@ public struct RulesMark: Equatable {
             parts.append(line)
         }
         if let keys = ignoredKeysNotice { parts.append(keys) }
-        return "cheapshot: " + parts.joined(separator: "; ") + "\n"
+        return "cheapturn: " + parts.joined(separator: "; ") + "\n"
     }
 
     /// The ignored-key part of ``notice``, nil when no key was ignored. Also the `#pixels`
@@ -672,7 +672,7 @@ extension Options {
         "--scene": "a different mode (video); redact takes image and PDF files",
         "--max-frames": "a different mode (video); redact takes image and PDF files",
         "--dedupe": "a different mode (video); redact takes image and PDF files",
-        "--ledger": "a different mode; run cheapshot --ledger on its own",
+        "--ledger": "a different mode; run cheapturn --ledger on its own",
         "--newest": "not available in redact yet; pass the files",
         "--cleanshot": "not available in redact yet; pass the files",
         "--force-ocr": "redact always reads every image with OCR",

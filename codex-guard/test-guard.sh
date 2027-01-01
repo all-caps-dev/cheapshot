@@ -32,9 +32,9 @@ echo "ok: $(jq '.models | length' "$d/models.json") text-only models and redacte
 # Happy: a person switched redaction off, so the text goes on as read and both sides are told. Any
 # other unredacted answer still blocks. A stand-in binary, so no real switch is touched.
 for sw in ',"redaction_switch":"off"' ''; do
-    printf '#!/bin/sh\necho '\''{"redacted":false%s,"results":[{"text":"key %s","ocr_status":"ok","retried":false}]}'\''\n' "$sw" "$fake" > "$d/fake-cheapshot"
-    chmod +x "$d/fake-cheapshot"
-    binary="$d/fake-cheapshot"
+    printf '#!/bin/sh\necho '\''{"redacted":false%s,"results":[{"text":"key %s","ocr_status":"ok","retried":false}]}'\''\n' "$sw" "$fake" > "$d/fake-cheapturn"
+    chmod +x "$d/fake-cheapturn"
+    binary="$d/fake-cheapturn"
     if [ -n "$sw" ]; then
         submit "$model" "Read $d/test\ image.png" | jq -e --arg fake "$fake" '
             (.systemMessage | contains("redaction is OFF")) and

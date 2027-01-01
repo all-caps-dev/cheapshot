@@ -11,7 +11,8 @@ struct Main {
         _NSGetExecutablePath(nil, &size)
         var path = [CChar](repeating: 0, count: Int(size))
         if _NSGetExecutablePath(&path, &size) == 0 { VisionPool.shared = VisionPool(executable: String(cString: path)) }
-        let code = await CLI.run(arguments: Array(CommandLine.arguments.dropFirst()))
+        let code = await CLI.run(arguments: Array(CommandLine.arguments.dropFirst()),
+                                 io: CLIIO.standard.calledAs(CommandLine.arguments.first))
         exit(code)
     }
 }

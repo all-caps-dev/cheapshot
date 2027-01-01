@@ -1,7 +1,7 @@
 {
   "name": "cheapshot-codex-proxy",
   "private": true,
-  "description": "Stdio pass-through for codex app-server that turns image items into cheapshot's redacted OCR text.",
+  "description": "Stdio pass-through for codex app-server that turns image items into cheapturn's redacted OCR text.",
   "license": "MIT",
   "type": "module",
   "bin": { "cheapshot-codex-proxy": "./src/proxy.ts" },

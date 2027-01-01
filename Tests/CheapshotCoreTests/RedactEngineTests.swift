@@ -992,7 +992,7 @@ final class RedactEngineTests: XCTestCase {
         XCTAssertEqual(image.reason, .masked)
         XCTAssertTrue(image.metadataFound.contains("gps"), "\(image.metadataFound)")
         XCTAssertTrue(image.metadataFound.contains("iptc"), "\(image.metadataFound)")
-        XCTAssertGreaterThan(image.report.total, 0, "the token counts like cheapshot --json would count it")
+        XCTAssertGreaterThan(image.report.total, 0, "the token counts like cheapturn --json would count it")
         var dumped = ""
         dump(image, to: &dumped)
         for secret in [Self.fakeToken, city, "40.75"] {

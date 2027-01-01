@@ -167,7 +167,7 @@ final class LedgerMaskedTests: XCTestCase {
         for flag in ["--raw", "--model", "-x"] {
             let r = await run(["--note-passthrough", "masked", flag])
             XCTAssertEqual(r.code, 2, flag)
-            XCTAssertTrue(r.err.contains("cheapshot: unknown option \(flag)"), r.err)
+            XCTAssertTrue(r.err.contains("cheapturn: unknown option \(flag)"), r.err)
         }
         let p = await run(["--note-passthrough", "masked", "/tmp/shot.png"])
         XCTAssertEqual(p.code, 2)

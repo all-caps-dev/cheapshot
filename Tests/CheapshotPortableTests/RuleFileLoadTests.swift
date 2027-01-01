@@ -84,14 +84,14 @@ final class RuleFileLoadTests: XCTestCase {
 
     /// A key with a newline or U+2028 in it is escaped in the warning, so it cannot split stderr.
     func testIgnoredKeyWarningIsOneLine() throws {
-        let url = try write("split.json", #"{"version": 2, "x\ncheapshot: rule y\u2028z": []}"#)
+        let url = try write("split.json", #"{"version": 2, "x\ncheapturn: rule y\u2028z": []}"#)
         var warnings: [String] = []
         let c = try RuleFile.loadContents(url, strict: false) { warnings.append($0) }
-        XCTAssertEqual(c.ignoredKeys, ["x\ncheapshot: rule y\u{2028}z"])
+        XCTAssertEqual(c.ignoredKeys, ["x\ncheapturn: rule y\u{2028}z"])
         XCTAssertEqual(warnings.count, 1)
         XCTAssertFalse(warnings[0].contains("\n"), warnings[0])
         XCTAssertFalse(warnings[0].contains("\u{2028}"), warnings[0])
-        XCTAssertTrue(warnings[0].contains(#"x\ncheapshot: rule y\u{2028}z"#), warnings[0])
+        XCTAssertTrue(warnings[0].contains(#"x\ncheapturn: rule y\u{2028}z"#), warnings[0])
     }
 
     // MARK: - CHE-840: a rule that requires a literal CR warns (LF normalisation)
@@ -399,17 +399,17 @@ final class RuleFileLoadTests: XCTestCase {
     /// forged `cheapshot: ` line to stderr. Both strictness levels throw these.
     func testEveryHardErrorIsOneLine() throws {
         let files: [(String, String, String)] = [
-            ("name.json", #"{"version": 2, "rules": [{"name": "a\ncheapshot: x", "pattern": "a"}]}"#,
-             #"rule name "a\ncheapshot: x""#),
+            ("name.json", #"{"version": 2, "rules": [{"name": "a\ncheapturn: x", "pattern": "a"}]}"#,
+             #"rule name "a\ncheapturn: x""#),
             ("name2028.json", #"{"version": 2, "rules": [{"name": "a\u2028b\u0085c", "pattern": "a"}]}"#,
              #"rule name "a\u{2028}b\u{0085}c""#),
-            ("pattern.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "(\ncheapshot: y\u2028\u0085"}]}"#,
-             #"rule OK: invalid pattern (\ncheapshot: y\u{2028}\u{0085}"#),
+            ("pattern.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "(\ncheapturn: y\u2028\u0085"}]}"#,
+             #"rule OK: invalid pattern (\ncheapturn: y\u{2028}\u{0085}"#),
             // Printable ASCII in a pattern, backslashes and quotes included, is shown as written.
             ("ascii.json", #"{"version": 2, "rules": [{"name": "ok", "pattern": "\\d{3\"'("}]}"#,
              #"rule OK: invalid pattern \d{3"'("#),
-            ("path.json", #"{"version": 2, "presets": {"p\ncheapshot: z\u2028\u0085": {"disabled": 3}}}"#,
-             #"presets.p\ncheapshot: z\u{2028}\u{0085}.disabled"#),
+            ("path.json", #"{"version": 2, "presets": {"p\ncheapturn: z\u2028\u0085": {"disabled": 3}}}"#,
+             #"presets.p\ncheapturn: z\u{2028}\u{0085}.disabled"#),
         ]
         for (name, body, expected) in files {
             let url = try write(name, body)
@@ -429,14 +429,14 @@ final class RuleFileLoadTests: XCTestCase {
     /// one ASCII line, so a newline, U+2028 or U+0085 cannot forge a `cheapshot: ` line.
     func testEverySoftProblemIsOneLine() throws {
         let files: [(String, String, String)] = [
-            ("preset.json", #"{"version": 2, "preset": "x\ncheapshot: forged\u2028\u0085"}"#,
-             #"unknown preset "x\ncheapshot: forged\u{2028}\u{0085}""#),
-            ("disabled.json", #"{"version": 2, "disabled": ["a\ncheapshot: x\u2028"]}"#,
-             #"disabled: "a\ncheapshot: x\u{2028}""#),
-            ("twice.json", #"{"version": 2, "presets": {"A\ncheapshot: x": {}, "a\ncheapshot: x": {}}}"#,
+            ("preset.json", #"{"version": 2, "preset": "x\ncheapturn: forged\u2028\u0085"}"#,
+             #"unknown preset "x\ncheapturn: forged\u{2028}\u{0085}""#),
+            ("disabled.json", #"{"version": 2, "disabled": ["a\ncheapturn: x\u2028"]}"#,
+             #"disabled: "a\ncheapturn: x\u{2028}""#),
+            ("twice.json", #"{"version": 2, "presets": {"A\ncheapturn: x": {}, "a\ncheapturn: x": {}}}"#,
              #"is defined twice"#),
-            ("context.json", #"{"version": 2, "presets": {"p\ncheapshot: x\u0085": {"disabled": ["NOPE"]}}}"#,
-             #"preset p\ncheapshot: x\u{0085}: "NOPE""#),
+            ("context.json", #"{"version": 2, "presets": {"p\ncheapturn: x\u0085": {"disabled": ["NOPE"]}}}"#,
+             #"preset p\ncheapturn: x\u{0085}: "NOPE""#),
         ]
         for (name, body, expected) in files {
             let url = try write(name, body)

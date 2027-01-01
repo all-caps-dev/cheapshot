@@ -10,48 +10,48 @@ public struct OutputError: Error, CustomStringConvertible {
 public enum Output {
     public static func usage() -> String {
         """
-        cheapshot \(cheapshotVersion) - on-device screenshot OCR for AI agents
+        cheapturn \(cheapshotVersion) - on-device screenshot OCR for AI agents
 
         USAGE
-          cheapshot setup [--yes]          connect cheapshot to Claude Code and the desktop app's Code
+          cheapturn setup [--yes]          connect cheapturn to Claude Code and the desktop app's Code
                                            tab: adds the marketplace and both plugins, then checks.
                                            Shows what it will run and asks first (--yes does not ask)
-          cheapshot <file.png|file.pdf> [more ...]
-          cheapshot [options] -- <file> ...  everything after -- is a file, even one starting with -
-          cheapshot --newest [dir] [n]     a bare number is a count, not a dir (the MCP tool needs an absolute dir)
-          cheapshot --cleanshot [n]
-          cheapshot --video <file.mp4>
-          cheapshot --text <file|->        redact text instead of an image (- is stdin)
-          cheapshot --text <file|-> --cost-of <image|pdf>  and write one ledger line pricing the
+          cheapturn <file.png|file.pdf> [more ...]
+          cheapturn [options] -- <file> ...  everything after -- is a file, even one starting with -
+          cheapturn --newest [dir] [n]     a bare number is a count, not a dir (the MCP tool needs an absolute dir)
+          cheapturn --cleanshot [n]
+          cheapturn --video <file.mp4>
+          cheapturn --text <file|->        redact text instead of an image (- is stdin)
+          cheapturn --text <file|-> --cost-of <image|pdf>  and write one ledger line pricing the
                                            file the text came from
-          cheapshot --clipboard            read the one file copied in Finder, else the image on the clipboard,
-                                           redacted (--raw is refused; see cheapshot redaction
+          cheapturn --clipboard            read the one file copied in Finder, else the image on the clipboard,
+                                           redacted (--raw is refused; see cheapturn redaction
                                            off). Never reads clipboard text: use
-                                           pbpaste | cheapshot --text - for that. macOS only
-          cheapshot --clipboard --clipboard-out  then put the result back as the clipboard's only
+                                           pbpaste | cheapturn --text - for that. macOS only
+          cheapturn --clipboard --clipboard-out  then put the result back as the clipboard's only
                                            item: a masked PNG for an image, redacted text for a
                                            copied PDF (nothing is hidden while redaction is off).
                                            Untouched on any failure or if the clipboard
                                            changed during the read
-          cheapshot --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]
-          cheapshot --list-rules [--json] [--rules <file>] [--preset <name>]
-          cheapshot allow <path>           let the next Claude Code Read of <path> see the pixels (5 minutes;
+          cheapturn --ledger [--json] [--migrate] [--days <n>] [--by-mode] [--by-session]
+          cheapturn --list-rules [--json] [--rules <file>] [--preset <name>]
+          cheapturn allow <path>           let the next Claude Code Read of <path> see the pixels (5 minutes;
                                            needs a foreground terminal; a speed bump, not a sandbox).
                                            An image is shown as a copy: pixels re-encoded as an
                                            8-bit sRGB PNG, first frame, upright, no metadata
                                            (no GPS, camera or date); a PDF as a copy of the
                                            whole file, its metadata included
-          cheapshot mask [--out <f.png>] <image>  write a copy with every redacted or low-confidence
+          cheapturn mask [--out <f.png>] <image>  write a copy with every redacted or low-confidence
                                            line painted black, allow only that copy (5 minutes),
                                            print its path. The copy, default or --out, is mode 0600.
-                                           Default folder: <cheapshot home>/cheapshot-masked/; each run without
+                                           Default folder: <cheapturn home>/cheapshot-masked/; each run without
                                            --out deletes copies there older than 1 hour. Every line of
                                            a hit over several lines is painted (a custom rule over 3+
                                            lines, a secret split by a blank OCR line or a line under
                                            the confidence floor, a rule across the ``` lines the text
                                            output puts around code), those lines in it too; 0.6.0 and
                                            earlier painted none of them
-          cheapshot redaction [on|off]     off turns redaction off for every read (command line, plugins,
+          cheapturn redaction [on|off]     off turns redaction off for every read (command line, plugins,
                                            MCP server, clipboard, paste, #pixels) until on, whatever the
                                            rules file, --preset or --all-rules says; mask and redact
                                            still hide. off needs a foreground terminal and a typed
@@ -59,34 +59,34 @@ public enum Output {
                                            running as you can get around it. Alone, it shows the state.
                                            While off, reads say so on stderr, in --json ("redacted":
                                            false, "redaction_switch": "off") and in the ledger
-          cheapshot warm                   load Vision's models by reading a built-in image, for the
+          cheapturn warm                   load Vision's models by reading a built-in image, for the
                                            Claude Code plugin's warm-up hook. Takes no arguments,
                                            prints nothing, writes no ledger line; exit 3 if it fails
-          cheapshot prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]  plumbing for the
+          cheapturn prompt-pixels [--cwd <dir>] [--session <id>] [--tool <name>]  plumbing for the
                                            plugin's #pixels prompt hook: reads the prompt on stdin,
                                            masks each image it names after #pixels (at most 4, 40
                                            seconds in all) and prints one JSON line. Each masked copy
                                            gets a one-time ticket. With redaction on, nothing is
                                            allowed raw; with it off, the copies hide nothing.
                                            CHEAPSHOT_NO_PIXELS=1 turns #pixels off
-          cheapshot prompt-originals --list | --copy <path> --sha256 <hex> --out <file>  plumbing
+          cheapturn prompt-originals --list | --copy <path> --sha256 <hex> --out <file>  plumbing
                                            for the plugin's #originals hooks: --list reads
                                            {"paths":[...]} on stdin (1 to 4) and prints what the
                                            masker holds back in each, names and counts only; --copy
                                            writes the image, unchanged since it was listed, as a
                                            0600 PNG with no metadata. CHEAPSHOT_NO_ORIGINALS=1 turns
                                            #originals off
-          cheapshot mask --redeem <path> [--via <how>] [--session <id>] [--sha256] [--sealed]  plumbing
+          cheapturn mask --redeem <path> [--via <how>] [--session <id>] [--sha256] [--sealed]  plumbing
                                            for the plugin's view hooks: use the ticket for <path> once
-                                           (only one cheapshot sealed; --sealed says so), print
+                                           (only one cheapturn sealed; --sealed says so), print
                                            its masked copy's path (with --sha256, the ticket's SHA-256
                                            of it on a second line) and write one passthrough ledger line;
-                                           exit 1 with no ticket. A terminal `cheapshot mask` writes
+                                           exit 1 with no ticket. A terminal `cheapturn mask` writes
                                            a ticket too
 
         OPTIONS
           --raw             do not redact this run (redaction is ON by default). To turn it off for
-                            every run, see cheapshot redaction off
+                            every run, see cheapturn redaction off
           --json            emit JSON
           --stats           print token savings to stderr. Image tokens count at Claude 4.7+ limits;
                             $CHEAPSHOT_IMAGE_TIER=standard counts at 4.6 and earlier.
@@ -146,7 +146,7 @@ public enum Output {
           --version
 
         REDACT
-          cheapshot redact (--out-dir <dir> | --beside) [options] [--] <file> ...
+          cheapturn redact (--out-dir <dir> | --beside) [options] [--] <file> ...
             Writes a redacted copy of each image or PDF, every redacted line painted black. The
             original is never changed and nothing is replaced: a copy is <name>-redacted.<ext>.
           --out-dir <dir>   put every copy in this folder (made when the first copy lands)
@@ -205,7 +205,7 @@ public enum Output {
         let head = dryRun ? "dry run, nothing written: \(written) would be written" : "\(written) written"
         let skips = skipped > 0 ? ", \(skipped) skipped" : ""
         let metadata = dryRun ? "metadata to remove from \(metadataFrom)" : "metadata removed from \(metadataFrom)"
-        return "cheapshot: \(head)\(skips), \(refused) refused, \(failed) failed (\(boxes) boxes, \(redactions) redactions, \(metadata))\n"
+        return "cheapturn: \(head)\(skips), \(refused) refused, \(failed) failed (\(boxes) boxes, \(redactions) redactions, \(metadata))\n"
     }
 
     /// The serializer behind `json`, swappable so a test can make it fail.

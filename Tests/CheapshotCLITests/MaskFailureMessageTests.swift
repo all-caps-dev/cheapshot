@@ -30,7 +30,7 @@ final class MaskFailureMessageTests: XCTestCase {
         let missing = tmp.appendingPathComponent("does-not-exist.png").path
         let r = await run(["mask", missing])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: no such file \(missing)\n")
+        XCTAssertEqual(r.err, "cheapturn: no such file \(missing)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -41,7 +41,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
         let r = await run(["mask", pdf.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(pdf.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(pdf.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -55,7 +55,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: pdf)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(link.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -72,7 +72,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: mid)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(link.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -100,7 +100,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try writeRealPDF(to: renamed)
         let r = await run(["mask", renamed.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(renamed.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(renamed.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -113,7 +113,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.linkItem(at: pdf, to: hard)
         let r = await run(["mask", hard.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(hard.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(hard.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -128,7 +128,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: blob)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(link.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -140,7 +140,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: png)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: mask works on images, not PDFs: \(link.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: mask works on images, not PDFs: \(link.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -153,7 +153,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bogus)
         let r = await run(["mask", link.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: cannot read image \(link.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read image \(link.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 
@@ -163,7 +163,7 @@ final class MaskFailureMessageTests: XCTestCase {
         try Data("this is text, not a PNG\n".utf8).write(to: bogus)
         let r = await run(["mask", bogus.path])
         XCTAssertEqual(r.code, 1, r.err)
-        XCTAssertEqual(r.err, "cheapshot: cannot read image \(bogus.path)\n")
+        XCTAssertEqual(r.err, "cheapturn: cannot read image \(bogus.path)\n")
         XCTAssertEqual(r.out, "", "a failure must not claim a masked copy")
     }
 }

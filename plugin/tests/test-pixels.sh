@@ -34,7 +34,7 @@ if [ "$(printf '%s' "$out" | jq -r '.images[0].status // empty' 2>/dev/null)" = 
 fi
 printf '%s\n' "$out"
 EOF
-  chmod +x "$root/bin/cheapshot"
+  chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
   PATH="$root/bin:$PATH"
 else
   mkdir "$root/bin"
@@ -71,7 +71,7 @@ if [ "$1" = prompt-pixels ]; then
 fi
 exec "$FAKE_BIN" "$@"
 EOF
-  chmod +x "$root/bin/cheapshot"
+  chmod +x "$root/bin/cheapshot"; cp "$here/fake-bin/cheapturn" "$root/bin/"
   PATH="$root/bin:$PATH"
 fi
 export PATH
@@ -238,9 +238,9 @@ hinted "$root/shot.png"
 hinted "$shot"
 out=$(submit '#pixels')
 printf '%s' "$out" | jq -e --arg name "${shot##*/}" '
-  (.systemMessage | contains("cheapshot: showing " + $name + ", shot.png\n") and
+  (.systemMessage | contains("cheapturn: showing " + $name + ", shot.png\n") and
     contains("custom rules may be missing")) and
-  (.hookSpecificOutput.additionalContext | (contains($name) or contains("shot.png") or contains("cheapshot: showing")) | not)
+  (.hookSpecificOutput.additionalContext | (contains($name) or contains("shot.png") or contains("cheapturn: showing")) | not)
   and ([.hookSpecificOutput.additionalContext | scan("cheapshot-masked/")] | length == 2)' >/dev/null
 echo 'ok  both original names only to person, warnings and both masked paths preserved'
 copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?:tool on )?(?<path>/[^\\n]*?cheapshot-masked/[^\\n]*?\\.png)").path')
@@ -252,7 +252,7 @@ hinted "$shot"
 out=$(submit '#pixels raw')
 test ! -e "$CHEAPSHOT_HOME/grants/allow"
 if [ -n "${PIXELS_BIN:-}" ]; then
-  check "$out" '.systemMessage|contains("cheapshot allow")'
+  check "$out" '.systemMessage|contains("cheapturn allow")'
   exit 0
 fi
 test "$(cat "$TMPDIR/prompt")" = "#pixels raw
@@ -273,7 +273,7 @@ echo 'ok  raw stays raw, explicit paths and pastes stay unchanged and reset the 
 hinted "$shot"
 test -z "$(submit '#pixels' s2)"
 test -z "$(CHEAPSHOT_NO_PIXELS=1 submit '#pixels')"
-check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapshot allow")'
+check "$(CHEAPSHOT_NO_PIXELS=1 read_copy "$shot")" '.systemMessage|contains("cheapturn allow")'
 mkdir "$root/slow"
 printf '#!/bin/sh\nexec sleep 20\n' > "$root/slow/shasum"
 chmod +x "$root/slow/shasum"
@@ -282,7 +282,7 @@ test -z "$(PATH="$root/slow:$PATH" submit '#pixels')"
 elapsed=$(( $(date +%s) - start ))
 test "$elapsed" -ge 4 && test "$elapsed" -lt 12 || exit 1
 test "$(cat "$TMPDIR/prompt")" = '#pixels'
-check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing ")'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapturn: showing ")'
 no_binding
 echo 'ok  stalled hash leaves the reference available for one successful retry'
 hinted "$shot"
@@ -344,27 +344,27 @@ done
 check "$(FAKE_PAGE=timeout submit '#pixels')" '.systemMessage | contains("4 could not be shown.") and contains("6 remaining.")'
 echo 'ok  all masking timeouts leave the page available'
 out=$(submit '#pixels')
-check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, e.png, d.png, c.png (4 of 6). Type #pixels again for the next 4. 2 remaining.")) and
+check "$out" '(.systemMessage | startswith("cheapturn: showing f.png, e.png, d.png, c.png (4 of 6). Type #pixels again for the next 4. 2 remaining.")) and
   (.hookSpecificOutput.additionalContext | (test("/[a-f]\\.png|#pixels again")|not))'
 test "$(grep -c '^\[Attached image ' "$TMPDIR/prompt")" = 4
 echo 'ok  newest four listed in order with accurate remaining count'
 copy=$(printf '%s' "$out" | jq -er '.hookSpecificOutput.additionalContext | capture("Read (?<path>/[^\\n]*?\\.png)").path')
 check "$(read_copy "$copy")" '.hookSpecificOutput.permissionDecision=="allow"'
 out=$(submit '#pixels')
-check "$out" '(.systemMessage|startswith("cheapshot: showing b.png, a.png\n") and (contains("again")|not))'
+check "$out" '(.systemMessage|startswith("cheapturn: showing b.png, a.png\n") and (contains("again")|not))'
 test "$(grep -c '^\[Attached image ' "$TMPDIR/prompt")" = 2
 no_binding
 echo 'ok  masked Read preserves next page, queue is consumed exactly once'
 for n in a b c d e f; do hinted "$root/$n.png"; done
 out=$(FAKE_PAGE=partial submit '#pixels')
-check "$out" '(.systemMessage | startswith("cheapshot: showing f.png, d.png, c.png (3 of 6). 1 could not be shown.") and contains("3 remaining.")) and
+check "$out" '(.systemMessage | startswith("cheapturn: showing f.png, d.png, c.png (3 of 6). 1 could not be shown.") and contains("3 remaining.")) and
   (.hookSpecificOutput.additionalContext | contains("/e.png") | not)'
-check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing e.png, b.png, a.png\n")'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapturn: showing e.png, b.png, a.png\n")'
 no_binding
 echo 'ok  partial masking consumes only successes and retries the failed image'
 hinted "$root/a.png"
 test -z "$(FAKE_PAGE=fail submit '#pixels raw')"
-check "$(submit '#pixels raw')" '.systemMessage | startswith("cheapshot: showing a.png")'
+check "$(submit '#pixels raw')" '.systemMessage | startswith("cheapturn: showing a.png")'
 no_binding
 test ! -e "$CHEAPSHOT_HOME/grants/allow"
 echo 'ok  raw request failure keeps the reference and grants no raw access'
@@ -380,7 +380,7 @@ hinted "$root/a.png"
 printf changed > "$root/b.png"
 check "$(read_copy "$root/b].png")" '.hookSpecificOutput.permissionDecision=="deny"'
 out=$(submit '#pixels')
-check "$out" '.systemMessage|startswith("cheapshot: showing a.png, c.png\n")'
+check "$out" '.systemMessage|startswith("cheapturn: showing a.png, c.png\n")'
 no_binding
 echo 'ok  duplicate and changed entries skipped, valid same-batch hints survive a failed Read'
 reset_prompt
@@ -396,9 +396,9 @@ echo 'ok  parallel Reads in one batch are both retained'
 hint_line() {
   response=$(read_copy "$1")
   actual=$(printf '%s' "$response" | jq -er '.systemMessage')
-  expected="cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent $2"
+  expected="cheapturn: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent $2"
   # PR #354 review: the model's copy never names the queued files, only "the image".
-  quoted="cheapshot: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent the image"
+  quoted="cheapturn: saved ~981 (96%)  ~37 vs ~1,018 tokens. #pixels to show the agent the image"
   test "$actual" = "$expected" || { echo "FAIL hint: $actual"; exit 1; }
   check "$response" '(.systemMessage | contains("/") | not) and
     (.hookSpecificOutput.permissionDecisionReason | endswith("ask the user to type #pixels. Near the end of your reply to the user, above any closing line their own rules require, put this line, word for word: '"$quoted"'"))'
@@ -425,8 +425,8 @@ while [ "$i" -le 50 ]; do
   hinted "$root/$i.png"
   i=$((i+1))
 done
-check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing 50.png, 49.png, 48.png, 47.png (4 of 50). Type #pixels again for the next 4. 46 remaining.")'
-check "$(submit '#pixels')" '.systemMessage | startswith("cheapshot: showing 46.png, 45.png, 44.png, 43.png (4 of 46). Type #pixels again for the next 4. 42 remaining.")'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapturn: showing 50.png, 49.png, 48.png, 47.png (4 of 50). Type #pixels again for the next 4. 46 remaining.")'
+check "$(submit '#pixels')" '.systemMessage | startswith("cheapturn: showing 46.png, 45.png, 44.png, 43.png (4 of 46). Type #pixels again for the next 4. 42 remaining.")'
 reset_prompt
 no_binding
 echo 'ok  50-image batch pages newest-first and updates the remaining count'

@@ -1,6 +1,6 @@
 # selfcheck
 
-One command that checks a Mac's cheapshot install against the checkout it runs from, then runs
+One command that checks a Mac's cheapturn install against the checkout it runs from, then runs
 the headless checks. It prints one PASS/FAIL/SKIP table and exits 1 when anything failed.
 
 ```sh
@@ -11,20 +11,20 @@ node scripts/selfcheck/selfcheck.mjs --live     # also the live Codex and agy ch
 Run it from an up-to-date clone of `main`: every installed piece is compared with that clone, and
 the first row warns (WARN, exit code unchanged) when the clone has local changes in the compared
 folders or is not at `origin/main` as last fetched.
-Needs Node 22.18 or newer, git and the cheapshot binary. It changes nothing; each FAIL row comes
+Needs Node 22.18 or newer, git and the cheapturn binary. It changes nothing; each FAIL row comes
 with the command that fixes it, printed under the table.
 
 ## What it checks
 
 | Check | Installed copy | Compared with |
 |---|---|---|
-| Claude Code plugins | every `cheapshot` and `cheapshot-paste` entry in each Claude home's `plugins/installed_plugins.json` | `plugin/`, `paste-plugin/` (version and every file but `tests/`) |
+| Claude Code plugins | every `cheapturn` and `cheapturn-paste` entry in each Claude home's `plugins/installed_plugins.json` | `plugin/`, `paste-plugin/` (version and every file but `tests/`) |
 | `--plugin-dir` copies | folders that running `claude` processes load with `--plugin-dir`, plus `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | the same folders |
-| Antigravity plugin | `~/.gemini/config/plugins/cheapshot` | `agy-plugin/` |
+| Antigravity plugin | `~/.gemini/config/plugins/cheapturn` | `agy-plugin/` |
 | Codex image guard | `/etc/codex/cheapshot/guard.py`, `cheapshot-view-image.sh` (sha256) | `codex-guard/guard.py`, `codex-plugin/hooks/cheapshot-view-image.sh` |
 | Proxy clones | the checkout the generated `agy` launcher runs, plus `CHEAPSHOT_SELFCHECK_PROXY_CLONES` (name the codex desktop launcher's checkout there) | `agy-proxy/src/`, `codex-proxy/src/` |
-| cheapshot binary | `cheapshot --version` and `--help` | `cheapshotBaseVersion`; the subcommands the plugins call |
-| cheapshot-mcp | the pin in the three plugin MCP configs | npm: FAIL when the pin is not published, WARN when npm has a newer version |
+| cheapturn binary | `cheapturn --version` and `--help` | `cheapshotBaseVersion`; the subcommands the plugins call |
+| cheapturn-mcp | the pin in the three plugin MCP configs | npm: FAIL when the pin is not published, WARN when npm has a newer version |
 
 Then, unless `--no-local`: the paste plugin's tests (`claude plugin test paste-plugin`) and the
 `#pixels` hook test against the real binary (`plugin/tests/test-pixels.sh` with `PIXELS_BIN`).
@@ -53,7 +53,7 @@ Run `node scripts/selfcheck/selfcheck.mjs --help` for the full list. Lists are c
 |---|---|
 | `CHEAPSHOT_SELFCHECK_CLAUDE_HOMES` | `~/.claude` |
 | `CHEAPSHOT_SELFCHECK_PLUGIN_DIRS` | none (running processes are always read) |
-| `CHEAPSHOT_SELFCHECK_AGY_PLUGIN` | `~/.gemini/config/plugins/cheapshot` |
+| `CHEAPSHOT_SELFCHECK_AGY_PLUGIN` | `~/.gemini/config/plugins/cheapturn` |
 | `CHEAPSHOT_SELFCHECK_CODEX_GUARD` | `/etc/codex/cheapshot` |
 | `CHEAPSHOT_SELFCHECK_AGY_LAUNCHER` | `~/.cheapshot/agy-proxy/agy` |
 | `CHEAPSHOT_SELFCHECK_PROXY_CLONES` | none |

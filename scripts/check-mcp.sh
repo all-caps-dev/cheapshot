@@ -2,8 +2,8 @@
 # Builds and tests the MCP package and checks what npm would publish.
 set -e
 cd "$(dirname "$0")/../mcp"
-test "$(node -p 'require("./package.json").name')" = "cheapshot-mcp" || { echo "package name must be cheapshot-mcp"; exit 1; }
-test "$(node -p 'require("./package.json").bin["cheapshot-mcp"]')" = "./dist/src/index.js" || { echo "bin must be ./dist/src/index.js"; exit 1; }
+test "$(node -p 'require("./package.json").name')" = "cheapturn-mcp" || { echo "package name must be cheapturn-mcp"; exit 1; }
+test "$(node -p 'require("./package.json").bin["cheapturn-mcp"]')" = "dist/src/index.js" || { echo "bin must be dist/src/index.js"; exit 1; }
 if [ -n "$CI" ] || [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
 npm test
 head -1 dist/src/index.js | grep -q '^#!/usr/bin/env node' || { echo "dist/src/index.js lacks the node shebang"; exit 1; }

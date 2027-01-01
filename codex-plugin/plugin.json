@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "cheapshot",
-  "version": "0.1.4",
-  "description": "On-device OCR for Codex. A PreToolUse hook on view_image returns the redacted text of an image instead of its pixels and counts the tokens saved; the cheapshot MCP server reads images, PDFs and screen recordings. Needs the cheapshot binary: brew install all-caps-dev/tap/cheapshot.",
+  "name": "cheapturn",
+  "version": "0.1.5",
+  "description": "On-device OCR for Codex. A PreToolUse hook on view_image returns the redacted text of an image instead of its pixels and counts the tokens saved; the cheapturn MCP server reads images, PDFs and screen recordings. Needs the cheapturn binary: brew install all-caps-dev/tap/cheapturn.",
   "author": { "name": "Ryan Ilano" },
-  "homepage": "https://all-caps-dev.github.io/cheapshot/",
-  "repository": "https://github.com/all-caps-dev/cheapshot",
+  "homepage": "https://cheapturn.app",
+  "repository": "https://github.com/all-caps-dev/cheapturn",
   "license": "MIT",
   "keywords": ["ocr", "screenshot", "redaction", "tokens", "pdf"],
   "extensions": {

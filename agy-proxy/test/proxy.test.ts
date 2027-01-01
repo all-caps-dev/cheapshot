@@ -88,7 +88,7 @@ test('images leave as redacted text, in order, and no image item is forwarded', 
       sessionId: 'sess_1',
       update: {
         sessionUpdate: 'tool_call', toolCallId, kind: 'other', status: 'completed',
-        title: 'cheapshot -80% (150→30 tok, 2 imgs), 2 secrets redacted',
+        title: 'cheapturn -80% (150→30 tok, 2 imgs), 2 secrets redacted',
       },
     },
   }])
@@ -98,8 +98,8 @@ test('images leave as redacted text, in order, and no image item is forwarded', 
   const sent = p.agyLines().find(m => m.method === 'session/prompt')
   assert.deepEqual(sent.params.prompt, [
     { type: 'text', text: 'what does this say?' },
-    { type: 'text', text: '[image 1, read on device by cheapshot: OCR text, secrets redacted]\nfirst image\nkey [AWS_KEY]\n[end of image 1]' },
-    { type: 'text', text: '[image 2, read on device by cheapshot: OCR text, secrets redacted]\nsecond image\nkey [AWS_KEY]\n[end of image 2]' },
+    { type: 'text', text: '[image 1, read on device by cheapturn: OCR text, secrets redacted]\nfirst image\nkey [AWS_KEY]\n[end of image 1]' },
+    { type: 'text', text: '[image 2, read on device by cheapturn: OCR text, secrets redacted]\nsecond image\nkey [AWS_KEY]\n[end of image 2]' },
   ])
 
   const argv = readFileSync(p.ocrArgv, 'utf8').trim().split('\n')
@@ -118,7 +118,7 @@ test('with redaction switched off the text goes on and every line says so; any o
   await off.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
   const sent = off.agyLines().find(m => m.method === 'session/prompt')
   assert.match(sent.params.prompt[1].text, /^\[image 1, .*OCR text, NOT redacted: redaction is OFF\]\n/)
-  assert.equal(off.notifications[0]!.params.update.title, 'cheapshot -80% (150→30 tok, 2 imgs), redaction is OFF')
+  assert.equal(off.notifications[0]!.params.update.title, 'cheapturn -80% (150→30 tok, 2 imgs), redaction is OFF')
   assert.match(readFileSync(off.proxyLog, 'utf8'), /sent as text, redaction OFF;/)
 
   const raw = start({ FAKE_CHEAPSHOT_REDACTED: '"redacted":false' })
@@ -133,7 +133,7 @@ test('when a read fails the whole prompt is rejected and nothing is forwarded', 
 
   const turn = await p.request(2, 'session/prompt', { sessionId: 'sess_1', prompt: PROMPT })
   assert.equal(turn.error.code, 1001)
-  assert.equal(turn.error.message, 'cheapshot: image not read, message not sent')
+  assert.equal(turn.error.message, 'cheapturn: image not read, message not sent')
 
   // Lines go to agy in order, so once this later request is answered the rejected prompt would
   // already be in agy's log if it had been forwarded.

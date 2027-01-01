@@ -32,7 +32,7 @@
       <rect class="blue" x="10" y="24" width="14" height="5"/>
     </g>
     <rect class="grid" x="80" y="110" width="1440" height="2"/>
-    <text class="ink h1" x="78" y="205">Cheapshot reads the image</text>
+    <text class="ink h1" x="78" y="205">Cheapturn reads the image</text>
     <text class="blue h1" x="78" y="291">on your Mac.</text>
     <rect class="tint" y="770" width="1600" height="130"/>
     <path class="line s-blue" stroke-width="5" transform="translate(80 808)" d="M27 2L49 10V26Q49 42 27 53Q5 42 5 26V10Z M16 26L24 34L38 18"/>

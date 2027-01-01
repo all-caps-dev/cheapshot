@@ -119,7 +119,7 @@ public final class VisionPool: @unchecked Sendable {
                 }
                 give(h, ok: ok, answers: answers)
             }
-            t.name = "cheapshot.pool"; t.qualityOfService = .userInitiated
+            t.name = "cheapturn.pool"; t.qualityOfService = .userInitiated
             lanes.enter(); t.start()
         }
         // A failure here ends this process's share: `ReadAhead` keeps it for the read to meet.
@@ -196,7 +196,7 @@ public final class VisionPool: @unchecked Sendable {
                     }
                     give(h, ok: ok, answers: answers, stopped: stopped)
                 }
-                t.name = "cheapshot.pages"; t.qualityOfService = .userInitiated
+                t.name = "cheapturn.pages"; t.qualityOfService = .userInitiated
                 lanes.enter(); t.start()
             }
         }

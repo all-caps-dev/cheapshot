@@ -20,7 +20,7 @@
 # Writes only to a temp dir it removes on exit.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-bin=$(cd "$(dirname "${1:-./cheapshot}")" && pwd)/$(basename "${1:-./cheapshot}")
+bin=$(cd "$(dirname "${1:-./cheapturn}")" && pwd)/$(basename "${1:-./cheapturn}")
 page="${2:-}"
 [ -x "$bin" ] || { echo "no binary at $bin"; exit 2; }
 [ $# -lt 2 ] || [ -s "$page" ] || { echo "no page image at $page"; exit 2; }
@@ -43,10 +43,11 @@ export TMPDIR="$W/tmp"   # the agent temp dir; the default mask folder is under 
 export CHEAPSHOT_HOME="$W/home"   # the grants folder (CHE-798), masked copies (CHE-916) and the hook's ledger notes, never the real ones
 mkdir -m 700 "$TMPDIR" "$CHEAPSHOT_HOME"
 
-# The real hook, with this binary first on PATH.
+# The real hook, with this binary first on PATH under its second name, which hooks call.
+mkdir "$W/bin" && ln -s "$bin" "$W/bin/cheapshot"
 hook="$here/../plugin/hooks/cheapshot-read.sh"
 read_json() { printf '{"session_id":"e2e","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$1"; }
-run_hook() { read_json "$1" | PATH="$(dirname "$bin"):$PATH" sh "$hook" 2>/dev/null; }
+run_hook() { read_json "$1" | PATH="$W/bin:$PATH" sh "$hook" 2>/dev/null; }
 
 # CHE-242: the hook's too-tall message (band_limit_line in cheapshot-read.sh) matches the binary's
 # stderr text, and test-hook.sh only feeds it a handwritten copy. Here the real binary refuses a
@@ -76,7 +77,7 @@ tall="$W/tall.png"
 if swift "$W/tall.swift" "$tall" && [ -s "$tall" ]; then
   "$bin" --no-ledger "$tall" >/dev/null 2>"$W/tall.err"; te=$?
   [ "$te" != 0 ] && pass "binary refuses the 13000 px image (exit $te)" || fail "binary read the 13000 px image"
-  want="cheapshot: $tall: vision: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read"
+  want="cheapturn: $tall: vision: the image is 13000 px tall, over the 40-band limit (12992 px), so it was not read"
   /usr/bin/grep -qxF -- "$want" "$W/tall.err" && pass "binary's band-limit line is the text the hook matches" \
     || fail "binary's band-limit stderr: $(cat "$W/tall.err")"
   he=0; o=$(run_hook "$tall") || he=$?
@@ -172,9 +173,9 @@ again=$(vision_read --json --no-ledger "$masked" | jq -c '.results[0].redactions
 # does not turn the read of the original into a timeout deny. The hook's read of the masked copy
 # below runs straight after it with no warm-up or retry of its own.
 warm_up 1 || true
-echo '{"session_id":"e2e"}' | PATH="$(dirname "$bin"):$PATH" CHEAPSHOT_NO_WARM=1 sh "$here/../plugin/hooks/cheapshot-warm.sh" session
+echo '{"session_id":"e2e"}' | PATH="$W/bin:$PATH" CHEAPSHOT_NO_WARM=1 sh "$here/../plugin/hooks/cheapshot-warm.sh" session
 r=$(run_hook "$W/page.png" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
-case "$r" in *"cheapshot mask "*) fail "hook offered a shell command";; *"#pixels"*) pass "hook asks for #pixels";; *) fail "hook reason: $r";; esac
+case "$r" in *"cheapturn mask "*) fail "hook offered a shell command";; *"#pixels"*) pass "hook asks for #pixels";; *) fail "hook reason: $r";; esac
 # The first copy came from a non-terminal mask and has no ticket.
 d=$(run_hook "$masked" | jq -r '.hookSpecificOutput.permissionDecision // empty')
 [ "$d" = deny ] && pass "no pixels for a legacy mask entry" || fail "unticketed Read: $d"
@@ -212,7 +213,7 @@ left=$(tags "$pm")
 chunks=$(exiftool -s -s -s -PNG:all -EXIF:all "$pm" 2>/dev/null | /usr/bin/grep -c .)
 echo "masked copy PNG/EXIF tags exiftool lists: $chunks ($(exiftool -s -PNG:all -EXIF:all "$pm" 2>/dev/null | cut -d: -f1 | tr -s ' ' | tr '\n' ' '))"
 
-PIXELS_RETRIES="$W/retries" PIXELS_BIN="$bin" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
+PIXELS_RETRIES="$W/retries" PIXELS_BIN="$W/bin/cheapshot" sh "$here/../plugin/tests/test-pixels.sh" || fail "real prompt and Read hooks (CHE-836)"
 
 echo "$fails failure(s), $( [ -f "$W/retries" ] && /usr/bin/grep -c . "$W/retries" || echo 0) timed-out read(s) retried"
 echo "rerun: sh scripts/check-mask.sh $bin${page:+ $page}"

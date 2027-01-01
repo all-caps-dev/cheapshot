@@ -53,7 +53,7 @@ final class LedgerRecordWarningTests: XCTestCase {
         let r = await run([pdf.path], cheapshotHome: home.path)
         XCTAssertEqual(r.code, 0, "a failed ledger write must not fail the read: \(r.err)")
         XCTAssertTrue(r.out.contains("readable text"), "the read itself still prints its text: \(r.out)")
-        XCTAssertTrue(r.err.contains("cheapshot: ledger not written:"), "no warning on stderr: \(r.err)")
+        XCTAssertTrue(r.err.contains("cheapturn: ledger not written:"), "no warning on stderr: \(r.err)")
     }
 
     /// `--no-ledger` opts out before the write, so the same broken home prints no warning.
@@ -77,7 +77,7 @@ final class LedgerRecordWarningTests: XCTestCase {
 
         let r = await run(["--ledger", "--by-mode", "--by-session"], cheapshotHome: tmp.path)
         XCTAssertEqual(r.code, 0, r.err)
-        let tables = r.out.components(separatedBy: "cheapshot ledger  (").count - 1
+        let tables = r.out.components(separatedBy: "cheapturn ledger  (").count - 1
         XCTAssertEqual(tables, 2, "expected both tables, got \(tables):\n\(r.out)")
         XCTAssertTrue(r.out.contains("by mode)"), r.out)
         XCTAssertTrue(r.out.contains("by session)"), r.out)
